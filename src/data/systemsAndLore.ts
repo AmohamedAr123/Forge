@@ -86,7 +86,7 @@ export const QUALITY_CLASSES: QualityClassSpec[] = [
     borderClass: 'border-violet-500/50',
     statProfile: 'Exceptional craft (+65–90% stats), 2+ potent traits, emerging passive combat resonance.',
     howItHappens:
-      'High 3-tier XP, custom forged Hammer, Pure/Radiant alloys, and at least one successful Risk Modifier.',
+      'Genuinely rare (~1–18% when unlocked): requires strong 3-Tier XP, solid Hammer & Tempering, and fortunate Luck.',
     valuationNote:
       'First tier eligible for the Grand Forge Auction! Sparks competitive bidding for higher gold and Total Fame.',
   },
@@ -99,7 +99,7 @@ export const QUALITY_CLASSES: QualityClassSpec[] = [
     borderClass: 'border-amber-500/50',
     statProfile: 'Bespoke named signature trait (+95–130% stats), distinct metallic/arcane luster, zero structural flaws.',
     howItHappens:
-      'Master-tier Forge Hammer + high Blueprint XP + Monster Core or Gemstone fusion executed cleanly.',
+      'Scarce breakthrough (~0.2–6%) requiring advanced Mastery, Risk Modifiers or Pure/Radiant alloys, and high Luck.',
     valuationNote:
       'Rarely placed on ordinary shelves—named champions and Guild collectors bid fiercely at Auction.',
   },
@@ -112,7 +112,7 @@ export const QUALITY_CLASSES: QualityClassSpec[] = [
     borderClass: 'border-orange-500/60',
     statProfile: 'Peak mortal mastery (+140–195% stats), multi-material synergy burst, commanding aura.',
     howItHappens:
-      'Near-perfect heat, hammer, and quench execution with Radiant/Primordial inputs and stacked Risk Modifiers.',
+      'One-of-a-kind miracle (~0.05–1.5%): locked until Tier 6+ Hammer, high 3-Tier XP (up to 200), elite Tempering, and Luck converge.',
     valuationNote:
       'Realm-famous creation. Selling at Auction triggers massive Fame surges and attracts Grand Guild envoys.',
   },
@@ -125,7 +125,7 @@ export const QUALITY_CLASSES: QualityClassSpec[] = [
     borderClass: 'border-cyan-400/60',
     statProfile: 'Anomalous hidden attributes (+200%+ ceiling), reality-bending resonance, uncapped Endless potential.',
     howItHappens:
-      'An ultra-rare forge breakthrough during high-risk Legendary attempts using Abyssal/Primordial essences.',
+      'True mythical anomaly (≤0.40% even at Lv 200 & 100 Luck): demands Tier 7+ Hammer, elite Tempering, Risk/Primordial catalyst, and extraordinary Luck.',
     valuationNote:
       'Priceless to ordinary shopgoers; Grand Auctions ignite bidding wars among Archmages, Warlords, and Royal Crowns.',
   },

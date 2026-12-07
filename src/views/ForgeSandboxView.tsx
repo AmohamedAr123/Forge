@@ -21,6 +21,7 @@ import { PURITY_TIERS, QUALITY_CLASSES, RISK_MODIFIERS } from '../data/systemsAn
 import type { Blueprint, EquipmentTypeId, MaterialPurityId } from '../types/wiki';
 import {
   computeForgeProjection,
+  computeWorkshopLuck,
   executeSimulatedForge,
   type SimulatedForgeOutcome,
   type SlotSelection,
@@ -87,6 +88,7 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
   const [sandboxHammerTier, setSandboxHammerTier] = useState<number>(4);
 
   const [executionSkill, setExecutionSkill] = useState<number>(74);
+  const [sandboxLuck, setSandboxLuck] = useState<number>(35);
   const [activeRiskIds, setActiveRiskIds] = useState<string[]>([]);
   const [lastOutcome, setLastOutcome] = useState<SimulatedForgeOutcome | null>(null);
   const [forgeStatusMsg, setForgeStatusMsg] = useState<string | null>(null);
@@ -215,6 +217,56 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
     return { craftingSpeedPct, qualityBonusPct };
   }, [state.workers, state.gearVault]);
 
+  const workshopLuck = useMemo(() => {
+    const equippedIds = [
+      state.playerLoadout.weaponId,
+      state.playerLoadout.armorId,
+      state.playerLoadout.offhandId,
+      state.playerLoadout.trinketId,
+    ].filter((id): id is string => Boolean(id));
+    let loadoutBonus = 0;
+    equippedIds.forEach((id) => {
+      const item = state.gearVault.find((g) => g.id === id);
+      if (!item || item.durability <= 0) return;
+      loadoutBonus += 2;
+      if (item.typeId === 'jewelry' || item.typeId === 'orbs' || item.typeId === 'staves') loadoutBonus += 3;
+      if ((item.rpgStats.critChance ?? 0) >= 12) loadoutBonus += 2;
+      if (item.auctionEligible) loadoutBonus += 4;
+    });
+
+    let displayBonus = 0;
+    state.shopFurniture.forEach((f) => {
+      if (f.kind === 'arcane_pedestal') displayBonus += 3;
+      f.displayedGearIds.forEach((gid) => {
+        if (!gid) return;
+        const gear = state.gearVault.find((g) => g.id === gid);
+        if (gear?.auctionEligible) displayBonus += 2;
+      });
+    });
+
+    const guildBonus =
+      ((state.guildStandings.arcanum ?? 0) + (state.guildStandings.cartel ?? 0)) / 30;
+
+    return computeWorkshopLuck({
+      fame: state.fame,
+      loadoutBonus,
+      displayBonus,
+      guildBonus,
+      quenchId: quench?.id ?? null,
+      activeRiskIds,
+    });
+  }, [
+    state.playerLoadout,
+    state.gearVault,
+    state.shopFurniture,
+    state.guildStandings,
+    state.fame,
+    quench?.id,
+    activeRiskIds,
+  ]);
+
+  const activeLuck = freeTestMode ? sandboxLuck : workshopLuck.totalLuck;
+
   const projection = useMemo(
     () =>
       computeForgeProjection({
@@ -236,6 +288,7 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
         hammerTier: activeHammerTier,
         activeRiskIds,
         executionSkill,
+        luck: activeLuck,
       }),
     [
       blueprint,
@@ -252,6 +305,7 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
       activeHammerTier,
       activeRiskIds,
       executionSkill,
+      activeLuck,
     ]
   );
 
@@ -297,6 +351,7 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
       hammerTier: activeHammerTier,
       activeRiskIds,
       executionSkill,
+      luck: activeLuck,
     });
     setLastOutcome(result);
 
@@ -792,21 +847,21 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
             {freeTestMode ? (
               <div className="grid sm:grid-cols-2 gap-4">
                 {[
-                  { label: 'Main Blacksmith XP', value: sandboxMainXp, set: setSandboxMainXp, max: 120 },
-                  { label: `${blueprint.typeName} Type XP`, value: sandboxTypeXp, set: setSandboxTypeXp, max: 120 },
-                  { label: 'Blueprint-Specific XP', value: sandboxBlueprintXp, set: setSandboxBlueprintXp, max: 100 },
-                  { label: 'Equipped Forge Hammer Tier', value: sandboxHammerTier, set: setSandboxHammerTier, max: 10 },
+                  { label: 'Main Blacksmith XP', value: sandboxMainXp, set: setSandboxMainXp, min: 1, max: 200, unit: 'Lv' },
+                  { label: `${blueprint.typeName} Type XP`, value: sandboxTypeXp, set: setSandboxTypeXp, min: 1, max: 200, unit: 'Lv' },
+                  { label: 'Blueprint-Specific XP', value: sandboxBlueprintXp, set: setSandboxBlueprintXp, min: 0, max: 150, unit: 'Lv' },
+                  { label: 'Equipped Forge Hammer Tier', value: sandboxHammerTier, set: setSandboxHammerTier, min: 1, max: 10, unit: 'Tier' },
                 ].map((ctrl) => (
                   <div key={ctrl.label} className="space-y-1.5">
                     <div className="flex justify-between text-xs">
                       <span className="text-stone-300">{ctrl.label}</span>
                       <span className="font-mono tabular-nums text-amber-400">
-                        {ctrl.label.includes('Hammer') ? `Tier +${ctrl.value}` : `Lv ${ctrl.value}`}
+                        {ctrl.unit === 'Tier' ? `Tier +${ctrl.value} / ${ctrl.max}` : `Lv ${ctrl.value} / ${ctrl.max}`}
                       </span>
                     </div>
                     <input
                       type="range"
-                      min={1}
+                      min={ctrl.min}
                       max={ctrl.max}
                       value={ctrl.value}
                       onChange={(e) => ctrl.set(Number(e.target.value))}
@@ -816,49 +871,83 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                 ))}
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                <div className="rounded-lg bg-[#181C24] p-3">
-                  <div className="text-stone-400">Main XP</div>
-                  <div className="font-mono text-base font-semibold text-amber-300">
-                    Lv {activeMainXp}
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div className="rounded-lg bg-[#181C24] p-3">
+                    <div className="text-stone-400">Main XP</div>
+                    <div className="font-mono text-base font-semibold text-amber-300">
+                      Lv {activeMainXp} <span className="text-[11px] text-stone-500">/200</span>
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-[#181C24] p-3">
+                    <div className="text-stone-400 truncate">{blueprint.typeName} XP</div>
+                    <div className="font-mono text-base font-semibold text-amber-300">
+                      Lv {activeTypeXp} <span className="text-[11px] text-stone-500">/200</span>
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-[#181C24] p-3">
+                    <div className="text-stone-400">Blueprint XP</div>
+                    <div className="font-mono text-base font-semibold text-amber-300">
+                      Lv {activeBlueprintXp} <span className="text-[11px] text-stone-500">/150</span>
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-[#181C24] p-3">
+                    <div className="text-stone-400">Hammer Tier</div>
+                    <div className="font-mono text-base font-semibold text-sky-300">
+                      Tier +{activeHammerTier} <span className="text-[11px] text-stone-500">/10</span>
+                    </div>
                   </div>
                 </div>
-                <div className="rounded-lg bg-[#181C24] p-3">
-                  <div className="text-stone-400 truncate">{blueprint.typeName} XP</div>
-                  <div className="font-mono text-base font-semibold text-amber-300">
-                    Lv {activeTypeXp}
-                  </div>
-                </div>
-                <div className="rounded-lg bg-[#181C24] p-3">
-                  <div className="text-stone-400">Blueprint XP</div>
-                  <div className="font-mono text-base font-semibold text-amber-300">
-                    Lv {activeBlueprintXp}
-                  </div>
-                </div>
-                <div className="rounded-lg bg-[#181C24] p-3">
-                  <div className="text-stone-400">Hammer Tier</div>
-                  <div className="font-mono text-base font-semibold text-sky-300">
-                    Tier +{activeHammerTier}
-                  </div>
+                <div className="rounded-lg bg-[#181C24] border border-emerald-500/20 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-emerald-300 font-semibold flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Workshop Luck: {workshopLuck.totalLuck} / 100 ({projection.qualityDrivers.luckMultiplier}× Rare Surge)
+                  </span>
+                  <span className="text-[11px] font-mono text-stone-400">
+                    Base {workshopLuck.baseLuck} · Gear +{workshopLuck.loadoutLuck} · Displays +{workshopLuck.displayLuck} · Fame/Guild +{workshopLuck.fameLuck} · Quench/Risks +{workshopLuck.catalystLuck}
+                  </span>
                 </div>
               </div>
             )}
 
-            <div className="space-y-1.5 pt-2 border-t border-slate-400/10">
-              <div className="flex justify-between text-xs">
-                <span className="text-stone-300">
-                  Simulated Heat &amp; Hammer Minigame Accuracy
-                </span>
-                <span className="font-mono tabular-nums text-amber-400">{executionSkill}%</span>
+            <div className="grid sm:grid-cols-2 gap-4 pt-2 border-t border-slate-400/10">
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-xs">
+                  <span className="text-stone-300">
+                    Tempering &amp; Hammer Execution Timing
+                  </span>
+                  <span className="font-mono tabular-nums text-amber-400">{executionSkill}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={10}
+                  max={100}
+                  value={executionSkill}
+                  onChange={(e) => setExecutionSkill(Number(e.target.value))}
+                  className="w-full accent-amber-500 cursor-pointer"
+                />
               </div>
-              <input
-                type="range"
-                min={10}
-                max={100}
-                value={executionSkill}
-                onChange={(e) => setExecutionSkill(Number(e.target.value))}
-                className="w-full accent-amber-500 cursor-pointer"
-              />
+
+              {freeTestMode && (
+                <div className="space-y-1.5">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-emerald-300 font-medium">
+                      Sandbox Luck (Breakthrough Fortune)
+                    </span>
+                    <span className="font-mono tabular-nums text-emerald-400">
+                      {sandboxLuck} / 100 ({projection.qualityDrivers.luckMultiplier}×)
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={sandboxLuck}
+                    onChange={(e) => setSandboxLuck(Number(e.target.value))}
+                    className="w-full accent-emerald-500 cursor-pointer"
+                  />
+                </div>
+              )}
             </div>
 
             <div className="space-y-2 pt-2 border-t border-slate-400/10">
@@ -980,6 +1069,30 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                 </p>
               </div>
 
+              {/* 5 Quality Drivers Summary */}
+              <div className="grid grid-cols-5 gap-1.5 text-[10px]">
+                <div className="rounded-md bg-[#181C24] border border-slate-400/15 p-2 text-center">
+                  <div className="text-stone-400">3-Tier XP</div>
+                  <div className="font-mono font-semibold text-amber-300">{projection.qualityDrivers.xpScore}/100</div>
+                </div>
+                <div className="rounded-md bg-[#181C24] border border-slate-400/15 p-2 text-center">
+                  <div className="text-stone-400">Tools</div>
+                  <div className="font-mono font-semibold text-sky-300">{projection.qualityDrivers.toolsScore}/35</div>
+                </div>
+                <div className="rounded-md bg-[#181C24] border border-slate-400/15 p-2 text-center">
+                  <div className="text-stone-400">Tempering</div>
+                  <div className="font-mono font-semibold text-cyan-300">{projection.qualityDrivers.temperScore}/35</div>
+                </div>
+                <div className="rounded-md bg-[#181C24] border border-slate-400/15 p-2 text-center">
+                  <div className="text-stone-400">Risks</div>
+                  <div className="font-mono font-semibold text-orange-300">{projection.qualityDrivers.riskScore}/32</div>
+                </div>
+                <div className="rounded-md bg-[#181C24] border border-emerald-500/25 p-2 text-center">
+                  <div className="text-emerald-300">Luck</div>
+                  <div className="font-mono font-semibold text-emerald-400">{projection.qualityDrivers.luckScore}/100</div>
+                </div>
+              </div>
+
               <div className="border-t border-slate-400/10 pt-2.5 space-y-1">
                 <div className="grid grid-cols-12 text-[10px] font-mono uppercase tracking-wider text-stone-400 pb-1">
                   <span className="col-span-4">If Rolled Class</span>
@@ -989,6 +1102,14 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                 </div>
                 {projection.classForecasts.map((cf) => {
                   const qSpec = QUALITY_CLASSES.find((q) => q.id === cf.qualityClass);
+                  const oddsLabel =
+                    cf.probabilityPct <= 0
+                      ? 'Locked'
+                      : cf.probabilityPct < 1
+                      ? `${cf.probabilityPct.toFixed(2)}%`
+                      : cf.probabilityPct < 10
+                      ? `${cf.probabilityPct.toFixed(1)}%`
+                      : `${Math.round(cf.probabilityPct)}%`;
                   return (
                     <div
                       key={cf.qualityClass}
@@ -999,8 +1120,16 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                       <span className={`col-span-4 font-semibold truncate ${qSpec?.colorClass ?? 'text-stone-200'}`}>
                         {cf.qualityClass === 'Ruined' ? 'Ruined / Slag' : cf.qualityClass}
                       </span>
-                      <span className="col-span-2 text-right font-mono text-stone-300">
-                        {cf.probabilityPct > 0 ? `~${cf.probabilityPct}%` : '<1%'}
+                      <span
+                        className={`col-span-2 text-right font-mono ${
+                          cf.probabilityPct <= 0
+                            ? 'text-stone-600'
+                            : cf.qualityClass === 'Legendary' || cf.qualityClass === 'Mysterious'
+                            ? 'text-cyan-300'
+                            : 'text-stone-300'
+                        }`}
+                      >
+                        {oddsLabel}
                       </span>
                       <span
                         className={`col-span-3 text-right font-mono ${
@@ -1057,12 +1186,12 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
               )}
 
               <div className="space-y-2 pt-2 border-t border-slate-400/10">
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="font-semibold text-stone-200">
                     Possible Material Trait Manifestations
                   </span>
                   <span className="font-mono tabular-nums text-amber-400">
-                    Epic+ ~{projection.epicPlusOddsPercent}%
+                    Epic+ {projection.epicPlusOddsPercent}% · Leg {projection.legendaryOddsPercent}% · Myst {projection.mysteriousOddsPercent}%
                   </span>
                 </div>
                 <div className="space-y-1.5">

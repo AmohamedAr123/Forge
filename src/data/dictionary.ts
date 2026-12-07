@@ -37,10 +37,10 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'Forging & Risk',
     shortTag: 'Core Forging Check',
     definition:
-      'Before striking the anvil, the forge weighs your Three-Tier Experience, Forge Hammer Tier, Workshop Heat & Temper synergies, and hired Blacksmith quality bonuses against the blueprint’s Difficulty. Positive Readiness lowers Slag risk and raises Epic+ odds; negative Readiness sharply increases failure.',
+      'Before striking the anvil, the forge weighs your Three-Tier Experience (Main up to 200, Type up to 200, Blueprint up to 150), Forge Hammer Tier, Workshop Heat & Temper synergies, and hired Blacksmith quality bonuses against the blueprint’s Difficulty. Positive Readiness lowers Slag risk and opens Epic+ eligibility; negative Readiness sharply raises failure risk.',
     formulaOrRule:
-      'Readiness = (MainXP×0.55) + (TypeXP×0.75) + (BlueprintXP×0.45) + (HammerTier×4.5) + Workshop & Staff Bonuses - Difficulty',
-    relatedTerms: ['Three-Tier Experience', 'Forge Hammers', 'Workshop Floor Layout'],
+      'Readiness = (MainXP×0.36) + (TypeXP×0.44) + (BlueprintXP×0.28) + (HammerTier×3.6) + Workshop & Staff Bonuses - Difficulty',
+    relatedTerms: ['Three-Tier Experience', 'Forge Hammers', 'Luck & Quality Breakthroughs'],
   },
   {
     id: 'dict_three_tier_xp',
@@ -114,10 +114,21 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'Forging & Risk',
     shortTag: 'Ruined → Mysterious',
     definition:
-      'Every forge attempt rolls a Quality Score (from Execution, Readiness, Hammer Tier, Blueprint XP, Quench, and Risk Modifiers) into 9 classes: Ruined (0.35×), Common (1.0×), Uncommon (1.25×), Rare (1.55×), Very Rare (1.85×), Epic (2.25×), Unique (2.6×), Legendary (3.0×), and Mysterious (3.6×). Epic and above qualify for Grand Forge Auctions.',
+      'Every forge attempt rolls across 9 tiers driven by Five Pillars: Three-Tier Experience (caps 200/200/150), Tools (Hammer Tier 1–10 + staff hammers), Tempering (Quench, Flux, Heat & Execution Timing), Risks (Risk Modifiers + Material Purity), and most importantly Luck. Common–Very Rare form your reliable progression, Epic (2.25×) is genuinely rare (~1–18% when unlocked), Unique (2.6×) demands mastery, while Legendary (3.0×, ≤1.5%) and Mysterious (3.6×, ≤0.4%) are true one-of-a-kind miracles.',
     formulaOrRule:
-      'Thresholds: Common <36 · Uncommon 36+ · Rare 52+ · Very Rare 68+ · Epic 84+ · Unique 98+ · Legendary 112+ · Mysterious 122+ (35% roll).',
-    relatedTerms: ['Grand Forge Auction', 'Mysterious Quality Class', 'Risk Modifiers'],
+      'Mastery Index gates eligibility (Epic ≥44, Unique ≥72, Legendary ≥96 + T6 Hammer, Mysterious ≥114 + T7 + Catalyst); Luck multiplies breakthrough odds.',
+    relatedTerms: ['Luck & Quality Breakthroughs', 'Grand Forge Auction', 'Mysterious Quality Class'],
+  },
+  {
+    id: 'dict_forge_luck',
+    term: 'Luck & Quality Breakthroughs',
+    category: 'Forging & Risk',
+    shortTag: '5th Quality Driver',
+    definition:
+      'Craft Mastery (3-Tier XP, Tools, Tempering, and Risks) sets your floor and unlocks higher-tier thresholds, but Luck is the decisive multiplier that makes lightning strike for Epic, Unique, Legendary, and Mysterious rolls. In Workshop Mode, Luck (0–100) rises from equipped Jewelry/Orbs/Epic+ gear, Arcane Pedestals displaying masterworks in your 3D shop, Realm Fame, Guild standing, Star-Tallow/Glacial Amber Quenches, and Volatile/Abyssal catalysts.',
+    formulaOrRule:
+      'Luck Multiplier = 0.20× (0 Luck) up to 2.10× (100 Luck) on rare breakthroughs · Also trims Slag by up to -6%.',
+    relatedTerms: ['Quality Classes', 'Mysterious Quality Class', 'Quench Baths'],
   },
   {
     id: 'dict_research',
@@ -572,12 +583,12 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     id: 'dict_mysterious',
     term: 'Mysterious Quality Class (Tier 8)',
     category: 'Progression & Endless',
-    shortTag: 'Class 8 of 8',
+    shortTag: 'Class 8 of 8 · One of a Kind',
     definition:
-      'The pinnacle anomalous tier beyond Legendary. Only triggers when a forge reaches Quality Score 122+ (35% breakthrough chance), usually by combining high Three-Tier XP, Masterwork Hammers, Star-Tallow Quench, stacked Risk Modifiers, and Radiant/Primordial materials.',
+      'The pinnacle anomalous tier beyond Legendary—a true one-of-a-kind miracle (~0.02% to 0.40% even for master smiths). Unlocks only when Mastery Index reaches 114+ with a Tier 7+ Forge Hammer, strong Tempering (≥21), and an active Risk Modifier, Primordial purity, or Star-Tallow/Glacial Amber Quench, then scales sharply with your Luck.',
     formulaOrRule:
-      '3.6× Base Value · Uncapped Auction prestige · Bonus "Anomalous Resonance" trait.',
-    relatedTerms: ['Quality Classes', 'Risk Modifiers', 'Material Purity'],
+      '3.6× Base Value · Max ~0.40% (~1 in 250) at Lv 200 + T10 Hammer + 100 Luck · Bonus "Anomalous Resonance" trait.',
+    relatedTerms: ['Quality Classes', 'Luck & Quality Breakthroughs', 'Material Purity'],
   },
   {
     id: 'dict_endless',

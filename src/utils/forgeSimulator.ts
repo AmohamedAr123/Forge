@@ -39,6 +39,7 @@ export interface ForgeSimInputs {
   hammerTier: number; // 1 to 10
   activeRiskIds: string[];
   executionSkill: number; // 0 to 100 simulated heat & hammer timing
+  luck: number; // 0 to 100 fortune governing rare-to-mysterious breakthroughs
 }
 
 export interface QualityClassForecast {
@@ -51,6 +52,16 @@ export interface QualityClassForecast {
   isHazy: boolean;
 }
 
+export interface QualityDriversBreakdown {
+  xpScore: number; // 0 - 100 (from Main/200, Type/200, Bp/150 & readiness)
+  toolsScore: number; // 0 - 35 (Hammer Tier + Staff Hammer + Workshop tools)
+  temperScore: number; // 0 - 35 (Execution + Quench + Flux + Heat Match)
+  riskScore: number; // 0 - 32 (Risk Modifiers + Material Purity + Tier)
+  luckScore: number; // 0 - 100 (Player/Workshop Luck)
+  masteryIndex: number; // Combined Craft Mastery Index
+  luckMultiplier: number; // Applied rare breakthrough multiplier
+}
+
 export interface ForgeProjection {
   materialCost: number;
   projectedPowerMin: number;
@@ -59,10 +70,13 @@ export interface ForgeProjection {
   projectedWeightMax: number;
   slagRiskPercent: number;
   epicPlusOddsPercent: number;
+  legendaryOddsPercent: number;
+  mysteriousOddsPercent: number;
   readinessDelta: number;
   appraisalSkill: number;
   appraisalRank: string;
   appraisalMarginPct: number;
+  qualityDrivers: QualityDriversBreakdown;
   classForecasts: QualityClassForecast[];
   traitOdds: { trait: string; probability: number; source: string }[];
   heatMatchWarning: string | null;
@@ -121,6 +135,15 @@ const PURITY_RISK_DELTA: Record<MaterialPurityId, number> = {
   Pure: -6,
   Radiant: -10,
   Primordial: 8,
+};
+
+const PURITY_MASTERY_BONUS: Record<MaterialPurityId, number> = {
+  Cracked: -6,
+  Impure: -3,
+  Standard: 0,
+  Pure: 3.5,
+  Radiant: 7,
+  Primordial: 11,
 };
 
 const QUALITY_EXEC_MULT: Record<QualityClassId, [number, number]> = {
@@ -193,13 +216,14 @@ function getBaseWeaponSpeedAndRange(typeId: EquipmentTypeId): { speed: number; r
 function getFuelMaxHeat(fuel: Material): number {
   if (fuel.id === 'wood_charcoal') return 55;
   if (fuel.id === 'deep_coal') return 82;
-  if (fuel.id === 'dragon_coke' || fuel.id === 'world_soul_coal') return 100;
+  if (fuel.id === 'dragon_coke') return 100;
+  if (fuel.id === 'world_soul_coal') return 116;
   return 78;
 }
 
 function getFluxMitigation(flux?: Material | null): { slagReduction: number; instabilityScale: number } {
   if (!flux) return { slagReduction: 0, instabilityScale: 1.0 };
-  if (flux.id === 'nether_sulfur') return { slagReduction: 14, instabilityScale: 0.68 };
+  if (flux.id === 'nether_sulfur') return { slagReduction: 16, instabilityScale: 0.65 };
   if (flux.id === 'borax_flux') return { slagReduction: 12, instabilityScale: 0.72 };
   if (flux.id === 'limestone_flux') return { slagReduction: 5, instabilityScale: 0.88 };
   return { slagReduction: Math.max(0, -flux.instability), instabilityScale: 0.85 };
@@ -208,27 +232,74 @@ function getFluxMitigation(flux?: Material | null): { slagReduction: number; ins
 function getQuenchModifiers(quench?: Material | null): {
   crackMitigation: number;
   traitAwakenBonus: number;
+  overheatRelief: number;
   preventsObsidianChip: boolean;
 } {
   if (!quench) {
-    return { crackMitigation: 0, traitAwakenBonus: 0, preventsObsidianChip: false };
-  }
-  if (quench.id === 'star_tallow') {
-    return { crackMitigation: 15, traitAwakenBonus: 16, preventsObsidianChip: true };
+    return { crackMitigation: 0, traitAwakenBonus: 0, overheatRelief: 0, preventsObsidianChip: false };
   }
   if (quench.id === 'glacial_amber') {
-    return { crackMitigation: 11, traitAwakenBonus: 12, preventsObsidianChip: true };
+    return { crackMitigation: 20, traitAwakenBonus: 24, overheatRelief: 10, preventsObsidianChip: true };
+  }
+  if (quench.id === 'star_tallow') {
+    return { crackMitigation: 15, traitAwakenBonus: 16, overheatRelief: 4, preventsObsidianChip: true };
   }
   if (quench.id === 'tempering_oil') {
-    return { crackMitigation: 9, traitAwakenBonus: 9, preventsObsidianChip: true };
+    return { crackMitigation: 9, traitAwakenBonus: 9, overheatRelief: 0, preventsObsidianChip: true };
   }
   if (quench.id === 'cold_brine') {
-    return { crackMitigation: 4, traitAwakenBonus: 5, preventsObsidianChip: false };
+    return { crackMitigation: 4, traitAwakenBonus: 5, overheatRelief: 0, preventsObsidianChip: false };
   }
   return {
     crackMitigation: Math.max(0, -quench.instability),
     traitAwakenBonus: 6,
+    overheatRelief: 0,
     preventsObsidianChip: false,
+  };
+}
+
+export interface WorkshopLuckBreakdown {
+  totalLuck: number;
+  baseLuck: number;
+  loadoutLuck: number;
+  displayLuck: number;
+  fameLuck: number;
+  catalystLuck: number;
+}
+
+export function computeWorkshopLuck(params: {
+  fame: number;
+  loadoutBonus: number; // from equipped weapons/armor/jewelry/trinket
+  displayBonus: number; // from Arcane Pedestals & showcased Epic+ gear
+  guildBonus: number; // from Arcanum + Cartel standing
+  quenchId?: string | null;
+  activeRiskIds?: string[];
+}): WorkshopLuckBreakdown {
+  const baseLuck = 8;
+  const loadoutLuck = Math.min(28, Math.max(0, Math.round(params.loadoutBonus)));
+  const displayLuck = Math.min(14, Math.max(0, Math.round(params.displayBonus)));
+  const fameLuck = Math.min(18, Math.floor(Math.max(0, params.fame) / 180)) + Math.min(8, Math.max(0, Math.round(params.guildBonus)));
+  let catalystLuck = 0;
+  if (params.quenchId === 'glacial_amber') catalystLuck += 12;
+  else if (params.quenchId === 'star_tallow') catalystLuck += 9;
+  else if (params.quenchId === 'tempering_oil') catalystLuck += 4;
+  else if (params.quenchId === 'cold_brine') catalystLuck += 2;
+
+  const risks = params.activeRiskIds ?? [];
+  if (risks.includes('volatile_flux')) catalystLuck += 6;
+  if (risks.includes('abyssal_quench')) catalystLuck += 8;
+
+  const totalLuck = Math.max(
+    4,
+    Math.min(100, baseLuck + loadoutLuck + displayLuck + fameLuck + catalystLuck)
+  );
+  return {
+    totalLuck,
+    baseLuck,
+    loadoutLuck,
+    displayLuck,
+    fameLuck,
+    catalystLuck,
   };
 }
 
@@ -587,17 +658,23 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
   const riskTrait = activeRisks.reduce((acc, r) => acc + r.traitBonusChance, 0);
   const riskWeightShift = activeRisks.reduce((acc, r) => acc + r.weightShift, 0);
 
+  const mainNorm = Math.min(200, Math.max(0, mainXp)) / 200;
+  const typeNorm = Math.min(200, Math.max(0, typeXp)) / 200;
+  const bpNorm = Math.min(150, Math.max(0, blueprintXp)) / 150;
+  const luckScore = Math.max(0, Math.min(100, Math.round(input.luck ?? 20)));
+  const executionSkill = Math.max(10, Math.min(100, input.executionSkill));
+
   const effectiveReadiness =
-    mainXp * 0.55 +
-    typeXp * 0.75 +
-    blueprintXp * 0.45 +
-    hammerTier * 4.5 +
-    heatSyn * 0.15 +
-    temperSyn * 0.15 +
-    staffQualityBonus * 0.35;
+    mainXp * 0.36 +
+    typeXp * 0.44 +
+    blueprintXp * 0.28 +
+    hammerTier * 3.6 +
+    heatSyn * 0.14 +
+    temperSyn * 0.14 +
+    staffQualityBonus * 0.3;
   const readinessDelta = Math.round(effectiveReadiness - blueprint.difficulty);
 
-  const fuelMaxHeat = Math.min(100, getFuelMaxHeat(fuel) + Math.floor(heatSyn * 0.18));
+  const fuelMaxHeat = Math.min(120, getFuelMaxHeat(fuel) + Math.floor(heatSyn * 0.18) + quenchMod.overheatRelief);
 
   let heatMatchWarning: string | null = null;
   let heatPenalty = 0;
@@ -623,7 +700,7 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     quenchMod.crackMitigation * 0.85 -
     temperSyn * 0.35 -
     heatSyn * 0.25 -
-    readinessDelta * 0.62 -
+    readinessDelta * 0.42 -
     hammerTier * 1.4 -
     staffQualityBonus * 0.28;
 
@@ -646,22 +723,63 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
   const projectedWeightMin = Number((baseWeight * 0.91).toFixed(2));
   const projectedWeightMax = Number((baseWeight * 1.11).toFixed(2));
 
-  const rawEpicOdds =
-    8 +
-    readinessDelta * 0.55 +
-    hammerTier * 3.5 +
-    riskCeiling * 0.8 +
-    temperSyn * 0.25 +
-    quenchMod.traitAwakenBonus * 0.35 +
-    staffQualityBonus * 0.45 -
-    slagRiskPercent * 0.45;
-  const epicPlusOddsPercent = Math.max(1, Math.min(82, Math.round(rawEpicOdds)));
+  // 5 Quality Drivers: 3-Tier XP (up to 200/200/150), Tools, Tempering, Risks & Purity, and Luck
+  const xpScore = Math.max(
+    0,
+    Math.min(
+      100,
+      Math.round(mainNorm * 28 + typeNorm * 38 + bpNorm * 24 + Math.max(-22, Math.min(10, readinessDelta * 0.22)))
+    )
+  );
+  const toolsScore = Math.max(
+    0,
+    Math.min(
+      35,
+      Number((hammerTier * 2.4 + Math.min(8, staffQualityBonus * 0.16) + Math.min(3, (heatSyn + temperSyn) * 0.05)).toFixed(1))
+    )
+  );
+  const temperScore = Math.max(
+    0,
+    Math.min(
+      35,
+      Number(
+        (
+          (executionSkill / 100) * 18 +
+          (quenchMod.traitAwakenBonus / 24) * 9 +
+          Math.min(5, temperSyn * 0.15) +
+          Math.min(3, fluxMod.slagReduction * 0.2) -
+          (heatPenalty > 0 ? 8 : 0)
+        ).toFixed(1)
+      )
+    )
+  );
+  const avgPurityMastery =
+    slots.reduce((acc, s, idx) => acc + PURITY_MASTERY_BONUS[s.purity] * (blueprint.slotQuantities[idx] ?? 1), 0) / denom;
+  const avgMaterialTier =
+    slots.reduce((acc, s, idx) => acc + s.material.tier * (blueprint.slotQuantities[idx] ?? 1), 0) / denom;
+  const riskScore = Math.max(
+    0,
+    Math.min(
+      32,
+      Number(
+        (
+          Math.min(19, riskCeiling * 0.38) +
+          Math.max(-6, Math.min(10, avgPurityMastery)) +
+          Math.min(4, avgMaterialTier * 0.65) +
+          (fuel.id === 'world_soul_coal' ? 3 : 0)
+        ).toFixed(1)
+      )
+    )
+  );
+
+  const masteryIndex = Number((xpScore * 0.7 + toolsScore + temperScore + riskScore).toFixed(1));
+  const luckMultiplier = Number((0.2 + Math.pow(luckScore / 100, 1.2) * 1.9).toFixed(2));
 
   const traitOdds = Array.from(traitMap.entries()).map(([trait, info]) => ({
     trait,
     probability: Math.max(
       12,
-      Math.min(95, Math.round(info.score + riskTrait * 0.65 + blueprintXp * 0.4 + temperSyn * 0.2))
+      Math.min(95, Math.round(info.score + riskTrait * 0.65 + blueprintXp * 0.28 + temperSyn * 0.2 + luckScore * 0.08))
     ),
     source: info.source,
   }));
@@ -680,17 +798,17 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
       ? `Defense · Magic Res · Block Chance & Power`
       : `Defense · Magic Res · Max Health · Dodge`;
 
-  // Smith Appraisal Precision Skill (0-100): higher smith XP & hammer tighten forecast bands
+  // Smith Appraisal Precision Skill (0-100): higher smith XP (up to 200) & hammer tighten forecast bands
   const appraisalSkill = Math.max(
     5,
     Math.min(
       100,
       Math.round(
-        mainXp * 0.4 +
-          typeXp * 0.32 +
-          blueprintXp * 0.28 +
-          hammerTier * 3.2 +
-          staffQualityBonus * 0.25
+        mainNorm * 26 +
+          typeNorm * 24 +
+          bpNorm * 18 +
+          hammerTier * 2.4 +
+          staffQualityBonus * 0.2
       )
     )
   );
@@ -704,19 +822,53 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
       : 'Novice Eye';
   const appraisalMarginPct = Math.max(3, Math.round((100 - appraisalSkill) * 0.36 + 3));
 
-  // Class-dependent probability & min-max bounds
-  const executionSkill = input.executionSkill;
+  // Probability distribution driven by 3-Tier XP, Tools, Tempering, Risks & Luck
   const adjustedSlagThreshold = Math.max(
     1,
-    Math.min(95, slagRiskPercent + (55 - executionSkill) * 0.42)
+    Math.min(94, slagRiskPercent + (55 - executionSkill) * 0.38 - luckScore * 0.06)
   );
-  const skillPart = executionSkill * 0.55;
-  const readinessPart = Math.max(-15, Math.min(35, readinessDelta * 0.45));
-  const hammerPart = hammerTier * 3.2;
-  const bpMasteryPart = Math.min(18, blueprintXp * 0.35);
-  const quenchPart = quenchMod.traitAwakenBonus * 0.25 + temperSyn * 0.15 + staffQualityBonus * 0.35;
-  const deterministicScore =
-    24 + skillPart + readinessPart + hammerPart + bpMasteryPart + quenchPart + riskCeiling * 0.65;
+  const nonSlagPool = Math.max(1, 100 - adjustedSlagThreshold);
+
+  const epicBase =
+    masteryIndex < 44 ? 0 : Math.min(11.5, Math.pow((masteryIndex - 44) / 120, 1.15) * 11.5);
+  const epicShare = Math.min(
+    nonSlagPool * 0.22,
+    epicBase * (0.22 + Math.pow(luckScore / 100, 1.1) * 1.48)
+  );
+
+  const uniqueBase =
+    masteryIndex < 72 ? 0 : Math.min(3.8, Math.pow((masteryIndex - 72) / 96, 1.25) * 3.8);
+  const uniqueShare = Math.min(
+    nonSlagPool * 0.075,
+    uniqueBase * (0.15 + Math.pow(luckScore / 100, 1.25) * 1.5)
+  );
+
+  const legendaryUnlocked = masteryIndex >= 96 && hammerTier >= 6 && temperScore >= 18;
+  const legendaryBase = !legendaryUnlocked
+    ? 0
+    : Math.min(0.85, Math.pow((masteryIndex - 96) / 74, 1.35) * 0.85);
+  const legendaryShare = Math.min(
+    1.55,
+    legendaryBase * (0.08 + Math.pow(luckScore / 100, 1.45) * 1.65)
+  );
+
+  const hasMysteriousCatalyst =
+    activeRisks.length > 0 ||
+    slots.some((s) => s.purity === 'Primordial') ||
+    quench?.id === 'star_tallow' ||
+    quench?.id === 'glacial_amber';
+  const mysteriousUnlocked =
+    masteryIndex >= 114 && hammerTier >= 7 && temperScore >= 21 && hasMysteriousCatalyst;
+  const mysteriousBase = !mysteriousUnlocked
+    ? 0
+    : Math.min(0.22, Math.pow((masteryIndex - 114) / 56, 1.5) * 0.22);
+  const mysteriousShare = Math.min(
+    0.4,
+    mysteriousBase * (0.05 + Math.pow(luckScore / 100, 1.6) * 1.75)
+  );
+
+  const highTierTotal = epicShare + uniqueShare + legendaryShare + mysteriousShare;
+  const standardPool = Math.max(0, nonSlagPool - highTierTotal);
 
   const classWeights: Record<QualityClassId, number> = {
     Ruined: adjustedSlagThreshold,
@@ -724,37 +876,36 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     Uncommon: 0,
     Rare: 0,
     'Very Rare': 0,
-    Epic: 0,
-    Unique: 0,
-    Legendary: 0,
-    Mysterious: 0,
+    Epic: epicShare,
+    Unique: uniqueShare,
+    Legendary: legendaryShare,
+    Mysterious: mysteriousShare,
   };
 
-  const samples = 40;
-  const nonSlagPool = Math.max(0, 100 - adjustedSlagThreshold);
+  const samples = 48;
+  const baseCenter = masteryIndex * 0.62 + luckScore * 0.14;
   for (let i = 0; i < samples; i++) {
     const u = (i + 0.5) / samples;
-    const score = Math.round(deterministicScore + (u - 0.38) * 34);
-    const share = nonSlagPool / samples;
-    if (score >= 122) {
-      classWeights.Mysterious += share * 0.35;
-      classWeights.Legendary += share * 0.65;
-    } else if (score >= 112) {
-      classWeights.Legendary += share;
-    } else if (score >= 98) {
-      classWeights.Unique += share;
-    } else if (score >= 84) {
-      classWeights.Epic += share;
-    } else if (score >= 68) {
+    // Stratified spread for Common -> Very Rare consistency
+    const bellBias = (u - 0.5) * 38;
+    const score = baseCenter + bellBias;
+    const share = standardPool / samples;
+    if (score >= 76) {
       classWeights['Very Rare'] += share;
     } else if (score >= 52) {
       classWeights.Rare += share;
-    } else if (score >= 36) {
+    } else if (score >= 30) {
       classWeights.Uncommon += share;
     } else {
       classWeights.Common += share;
     }
   }
+
+  const epicPlusOddsPercent = Number(
+    Math.min(35, epicShare + uniqueShare + legendaryShare + mysteriousShare).toFixed(1)
+  );
+  const legendaryOddsPercent = Number(legendaryShare.toFixed(2));
+  const mysteriousOddsPercent = Number(mysteriousShare.toFixed(2));
 
   const midPower = (projectedPowerMin + projectedPowerMax) / 2;
   const err = appraisalMarginPct / 100;
@@ -782,9 +933,19 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
       (qc === 'Legendary' && appraisalSkill < 50) ||
       (qc === 'Unique' && appraisalSkill < 30);
 
+    const rawProb = classWeights[qc];
+    const probabilityPct =
+      rawProb <= 0
+        ? 0
+        : rawProb < 1
+        ? Number(rawProb.toFixed(2))
+        : rawProb < 10
+        ? Number(rawProb.toFixed(1))
+        : Math.round(rawProb);
+
     return {
       qualityClass: qc,
-      probabilityPct: Math.round(classWeights[qc]),
+      probabilityPct,
       minPower,
       maxPower,
       valueEstimateMin: baseEstMin,
@@ -793,9 +954,9 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     };
   });
 
-  // Normalize rounded probabilities to sum cleanly to 100%
+  // Normalize probabilities to sum cleanly to 100%
   const sumPct = classForecasts.reduce((acc, c) => acc + c.probabilityPct, 0);
-  if (sumPct !== 100 && classForecasts.length > 0) {
+  if (Math.abs(sumPct - 100) > 0.001 && classForecasts.length > 0) {
     let bestIdx = 1;
     let bestProb = -1;
     classForecasts.forEach((c, idx) => {
@@ -804,9 +965,8 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
         bestIdx = idx;
       }
     });
-    classForecasts[bestIdx].probabilityPct = Math.max(
-      0,
-      classForecasts[bestIdx].probabilityPct + (100 - sumPct)
+    classForecasts[bestIdx].probabilityPct = Number(
+      Math.max(0, classForecasts[bestIdx].probabilityPct + (100 - sumPct)).toFixed(2)
     );
   }
 
@@ -816,12 +976,23 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     projectedPowerMax,
     projectedWeightMin,
     projectedWeightMax,
-    slagRiskPercent,
+    slagRiskPercent: Math.round(adjustedSlagThreshold),
     epicPlusOddsPercent,
+    legendaryOddsPercent,
+    mysteriousOddsPercent,
     readinessDelta,
     appraisalSkill,
     appraisalRank,
     appraisalMarginPct,
+    qualityDrivers: {
+      xpScore,
+      toolsScore,
+      temperScore,
+      riskScore,
+      luckScore,
+      masteryIndex,
+      luckMultiplier,
+    },
     classForecasts,
     traitOdds,
     heatMatchWarning,
@@ -836,66 +1007,22 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
     blueprint,
     slots,
     quench = null,
-    executionSkill,
-    activeRiskIds,
-    hammerTier,
-    blueprintXp,
-    workshopSynergies,
-    blacksmithBonus,
     marketEvent,
   } = input;
 
-  const activeRisks = RISK_MODIFIERS.filter((r) => activeRiskIds.includes(r.id));
-  const riskCeiling = activeRisks.reduce((acc, r) => acc + r.ceilingBonus, 0);
   const quenchMod = getQuenchModifiers(quench);
-  const temperSyn = workshopSynergies?.temperPrecisionPct ?? 0;
-  const staffQualityBonus = blacksmithBonus?.qualityBonusPct ?? 0;
 
-  const fateRoll = Math.random() * 100;
-  const adjustedSlagThreshold = Math.max(
-    1,
-    Math.min(95, proj.slagRiskPercent + (55 - executionSkill) * 0.42)
-  );
-
-  let qualityClass: QualityClassId;
-
-  if (fateRoll < adjustedSlagThreshold) {
-    qualityClass = 'Ruined';
-  } else {
-    const skillPart = executionSkill * 0.55;
-    const readinessPart = Math.max(-15, Math.min(35, proj.readinessDelta * 0.45));
-    const hammerPart = hammerTier * 3.2;
-    const bpMasteryPart = Math.min(18, blueprintXp * 0.35);
-    const quenchPart = quenchMod.traitAwakenBonus * 0.25 + temperSyn * 0.15 + staffQualityBonus * 0.35;
-    const randomSwing = (Math.random() - 0.38) * 34;
-
-    const qualityScore = Math.round(
-      24 +
-        skillPart +
-        readinessPart +
-        hammerPart +
-        bpMasteryPart +
-        quenchPart +
-        riskCeiling * 0.65 +
-        randomSwing
-    );
-
-    if (qualityScore >= 122 && Math.random() < 0.35) {
-      qualityClass = 'Mysterious';
-    } else if (qualityScore >= 112) {
-      qualityClass = 'Legendary';
-    } else if (qualityScore >= 98) {
-      qualityClass = 'Unique';
-    } else if (qualityScore >= 84) {
-      qualityClass = 'Epic';
-    } else if (qualityScore >= 68) {
-      qualityClass = 'Very Rare';
-    } else if (qualityScore >= 52) {
-      qualityClass = 'Rare';
-    } else if (qualityScore >= 36) {
-      qualityClass = 'Uncommon';
-    } else {
-      qualityClass = 'Common';
+  // Roll directly against exact classForecasts distribution so odds & outcomes match 1:1
+  const totalProb = proj.classForecasts.reduce((acc, cf) => acc + cf.probabilityPct, 0);
+  const fateRoll = Math.random() * Math.max(1, totalProb);
+  let cumulative = 0;
+  let qualityClass: QualityClassId = 'Common';
+  for (const cf of proj.classForecasts) {
+    if (cf.probabilityPct <= 0) continue;
+    cumulative += cf.probabilityPct;
+    qualityClass = cf.qualityClass;
+    if (fateRoll <= cumulative) {
+      break;
     }
   }
 
