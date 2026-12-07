@@ -38,6 +38,7 @@ import {
   GUILD_CONTRACTS,
   QUALITY_CLASSES,
   STORAGE_TIERS,
+  WORLD_ENTITIES,
 } from '../data/systemsAndLore';
 import type { MaterialPurityId, WorkerRole } from '../types/wiki';
 
@@ -291,11 +292,22 @@ export function NpcsWorldView() {
     const victory = Math.random() * 100 <= winChance;
 
     const biomeDrops: Record<string, string[]> = {
-      sootwood: ['bog_iron', 'ashwood', 'boarhide', 'wood_charcoal'],
-      frostpeak: ['carbon_steel', 'frostsilver', 'sapphire', 'frost_marrow'],
-      cinder_rift: ['embersteel', 'obsidian_iron', 'drake_carapace', 'cinder_heart'],
-      sunken_vault: ['mithril', 'petrified_yew', 'astral_silk', 'titan_spark'],
-      endless_abyss: ['void_titanium', 'star_iron', 'heart_ebony', 'abyssal_shard'],
+      sootwood: ['bog_iron', 'ashwood', 'boarhide', 'malachite_ore', 'pyrite_dust', 'alpha_tusk_ivory'],
+      frostpeak: ['carbon_steel', 'frostsilver', 'sapphire', 'glacial_amber', 'frost_marrow', 'glacier_heart'],
+      cinder_rift: ['embersteel', 'obsidian_iron', 'drake_carapace', 'pyroclast_ruby', 'cinder_heart', 'phoenix_ash_plume'],
+      sunken_vault: ['mithril', 'petrified_yew', 'lumina_sap', 'astral_silk', 'orichalcum_ore', 'titan_spark'],
+      endless_abyss: [
+        'void_titanium',
+        'star_iron',
+        'heart_ebony',
+        'celestial_cypress',
+        'shadow_pelt',
+        'void_opal',
+        'celestial_iridium',
+        'world_soul_coal',
+        'abyssal_shard',
+        'chronos_core',
+      ],
     };
 
     const pool = biomeDrops[biome.id] ?? ['bog_iron'];
@@ -865,7 +877,7 @@ export function NpcsWorldView() {
                 </div>
 
                 {activeZone && (
-                  <div className="rounded-lg bg-[#181C24] p-3.5 space-y-1.5">
+                  <div className="rounded-lg bg-[#181C24] p-3.5 space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="font-semibold text-[#F3EFE6]">{activeZone.name}</span>
                       <span className="font-mono text-amber-300">
@@ -881,6 +893,20 @@ export function NpcsWorldView() {
                       {activeZone.secondaryDropIds
                         .map((id) => MATERIALS.find((m) => m.id === id)?.name ?? id)
                         .join(', ')}
+                    </div>
+                    <div className="pt-1.5 border-t border-slate-400/10 flex flex-wrap gap-1.5">
+                      {activeZone.entityIds.map((eid) => {
+                        const ent = WORLD_ENTITIES.find((e) => e.id === eid);
+                        if (!ent) return null;
+                        return (
+                          <span
+                            key={eid}
+                            className="px-2 py-0.5 rounded bg-[#0B0D11] border border-slate-400/20 text-[10px] text-stone-300 font-mono"
+                          >
+                            {ent.name} ({ent.entityType.replace('_', ' ')} · {ent.requiredPower}+ Pwr)
+                          </span>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -1235,7 +1261,7 @@ export function NpcsWorldView() {
                     ? b.dangerRating + (state.endlessDepthUnlocked - 1) * 28
                     : b.dangerRating;
                 return (
-                  <div className="rounded-lg bg-[#181C24] p-3.5 space-y-1.5">
+                  <div className="rounded-lg bg-[#181C24] p-3.5 space-y-2">
                     <div className="flex justify-between font-semibold text-[#F3EFE6]">
                       <span>{b.name}</span>
                       <span className="font-mono text-amber-300">Boss Core: {b.bossCore}</span>
@@ -1245,6 +1271,24 @@ export function NpcsWorldView() {
                     </div>
                     <div className="text-emerald-300">
                       Harvestable: {b.harvestableMaterials.join(' · ')}
+                    </div>
+                    <div className="flex flex-wrap gap-1 pt-1 border-t border-slate-400/10">
+                      {b.entityIds.map((eid) => {
+                        const ent = WORLD_ENTITIES.find((e) => e.id === eid);
+                        if (!ent) return null;
+                        return (
+                          <span
+                            key={eid}
+                            className={`px-2 py-0.5 rounded text-[10px] font-mono border bg-[#0B0D11] ${
+                              ent.entityType === 'boss'
+                                ? 'border-rose-500/40 text-rose-300'
+                                : 'border-slate-400/20 text-stone-300'
+                            }`}
+                          >
+                            {ent.name}
+                          </span>
+                        );
+                      })}
                     </div>
                   </div>
                 );

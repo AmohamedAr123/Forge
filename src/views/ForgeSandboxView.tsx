@@ -894,11 +894,13 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
         {/* Right: Uncertain Pre-Forge Forecast & Forge Outcome */}
         <div className="lg:col-span-5 space-y-5 sticky top-20">
           <section className="rounded-xl border border-amber-500/15 bg-[#12151C] p-6 space-y-5">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h2 className="font-display text-lg font-bold text-[#F3EFE6]">
                 Pre-Forge Uncertain Forecast
               </h2>
-              <span className="text-xs font-mono text-stone-400">Bands Only</span>
+              <span className="text-xs font-mono text-amber-300">
+                {projection.appraisalRank} · ±{projection.appraisalMarginPct}%
+              </span>
             </div>
 
             {projection.heatMatchWarning && (
@@ -925,7 +927,7 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                 </div>
               </div>
               <div className="rounded-lg bg-[#181C24] p-3.5">
-                <div className="text-xs text-stone-400">Projected {blueprint.primaryStatLabel}</div>
+                <div className="text-xs text-stone-400">Overall {blueprint.primaryStatLabel}</div>
                 <div className="font-mono tabular-nums text-lg font-semibold text-stone-100">
                   {projection.projectedPowerMin} – {projection.projectedPowerMax}
                 </div>
@@ -952,6 +954,78 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                 >
                   {projection.slagRiskPercent}% Risk
                 </div>
+              </div>
+            </div>
+
+            {/* Smith Appraisal Skill & Class-Dependent Min-Max Forecast */}
+            <div className="rounded-lg bg-[#181C24] border border-amber-500/20 p-3.5 space-y-3">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-stone-200">
+                    Smith Appraisal Precision (Lv {projection.appraisalSkill}/100)
+                  </span>
+                  <span className="font-mono text-amber-300">
+                    {projection.appraisalRank} (±{projection.appraisalMarginPct}% Error)
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-[#0B0D11] overflow-hidden">
+                  <div
+                    className="h-full bg-amber-400 transition-all"
+                    style={{ width: `${projection.appraisalSkill}%` }}
+                  />
+                </div>
+                <p className="text-[11px] text-stone-400">
+                  Higher Main, Type &amp; Blueprint XP and Forge Hammers sharpen per-class min–max
+                  predictions and clear high-tier haze.
+                </p>
+              </div>
+
+              <div className="border-t border-slate-400/10 pt-2.5 space-y-1">
+                <div className="grid grid-cols-12 text-[10px] font-mono uppercase tracking-wider text-stone-400 pb-1">
+                  <span className="col-span-4">If Rolled Class</span>
+                  <span className="col-span-2 text-right">Odds</span>
+                  <span className="col-span-3 text-right">{blueprint.primaryStatLabel}</span>
+                  <span className="col-span-3 text-right">Est. Gold</span>
+                </div>
+                {projection.classForecasts.map((cf) => {
+                  const qSpec = QUALITY_CLASSES.find((q) => q.id === cf.qualityClass);
+                  return (
+                    <div
+                      key={cf.qualityClass}
+                      className={`grid grid-cols-12 items-center text-[11px] py-1 rounded px-1.5 ${
+                        cf.probabilityPct >= 15 ? 'bg-[#0B0D11]/80' : ''
+                      }`}
+                    >
+                      <span className={`col-span-4 font-semibold truncate ${qSpec?.colorClass ?? 'text-stone-200'}`}>
+                        {cf.qualityClass === 'Ruined' ? 'Ruined / Slag' : cf.qualityClass}
+                      </span>
+                      <span className="col-span-2 text-right font-mono text-stone-300">
+                        {cf.probabilityPct > 0 ? `~${cf.probabilityPct}%` : '<1%'}
+                      </span>
+                      <span
+                        className={`col-span-3 text-right font-mono ${
+                          cf.isHazy ? 'text-stone-400 italic' : 'text-stone-100'
+                        }`}
+                        title={
+                          cf.isHazy
+                            ? 'Raise Smith XP & Hammer Tier to narrow this high-tier estimate'
+                            : 'Predicted stat bounds for this quality class'
+                        }
+                      >
+                        {cf.isHazy ? '~' : ''}
+                        {cf.minPower}–{cf.maxPower}
+                      </span>
+                      <span
+                        className={`col-span-3 text-right font-mono ${
+                          cf.isHazy ? 'text-amber-300/60 italic' : 'text-amber-300'
+                        }`}
+                      >
+                        {cf.isHazy ? '~' : ''}
+                        {cf.valueEstimateMin}–{cf.valueEstimateMax}g
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 

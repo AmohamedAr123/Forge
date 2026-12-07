@@ -101,6 +101,33 @@ export type MaterialPurityId =
   | 'Radiant'
   | 'Primordial';
 
+export type MaterialRarityLabel =
+  | 'Common'
+  | 'Uncommon'
+  | 'Rare'
+  | 'Very Rare'
+  | 'Super Rare'
+  | 'Mythic Artifact';
+
+export type WorldEntityType = 'ore_vein' | 'mob' | 'boss' | 'harvest_node';
+
+export interface WorldEntitySpec {
+  id: string;
+  name: string;
+  entityType: WorldEntityType;
+  biomeId: string;
+  expeditionZoneId?: string;
+  tier: number;
+  difficulty: number;
+  requiredRole: 'Miner' | 'Hunter' | 'Adventurer';
+  requiredPower: number;
+  requirementText: string;
+  dropMaterialIds: string[];
+  rareDropMaterialId?: string;
+  behaviors: string;
+  lore: string;
+}
+
 export interface Material {
   id: string;
   name: string;
@@ -110,6 +137,10 @@ export interface Material {
   shopTier: 1 | 2 | 3; // 1 = Basic (3x-4x markup), 2 = Rare/Limited, 3 = Expedition/Crucible Only
   shopAvailable: boolean;
   isAlloy?: boolean;
+  rarityLabel: MaterialRarityLabel;
+  obtainDifficulty: number; // 1 to 100 scale
+  requirements: string;
+  sourceEntityIds: string[];
   density: number; // kg per unit volume
   baseMarketCost: number;
   optimalHeat: number; // 1-100
@@ -200,6 +231,7 @@ export interface BiomeSpec {
   recommendedWeightClass: string;
   keyHazards: string[];
   harvestableMaterials: string[];
+  entityIds: string[];
   bossCore: string;
 }
 
@@ -272,6 +304,7 @@ export interface ExpeditionZoneSpec {
   rareDropTargetId: string;
   rareDropBaseRate: number; // percentage e.g. 12 = 12%
   secondaryDropIds: string[];
+  entityIds: string[];
   summary: string;
 }
 

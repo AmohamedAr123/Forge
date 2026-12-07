@@ -55,14 +55,14 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
   },
   {
     id: 'dict_uncertainty',
-    term: 'Non-Deterministic Forecast',
+    term: 'Class-Dependent Forecast & Appraisal Skill',
     category: 'Forging & Risk',
-    shortTag: 'Uncertain Outcomes',
+    shortTag: 'Skill-Scaled Per-Tier Bands',
     definition:
-      'The anvil never guarantees exact final numbers before you strike. Prior to forging, the simulator projects Min–Max Power bands, expected Weight range, Slag Risk %, Epic+ % odds, and Trait emergence probabilities—final stats depend on your execution skill, quality roll, and fate variance.',
+      'Before striking the anvil, the Forge Simulator projects separate outcomes for every Quality Class you can roll (Ruined through Mysterious)—listing each class’s probability %, Min–Max Primary Stat, and Est. Gold value. How tight those Min–Max bands are depends on your Smith Appraisal Precision Skill (0–100), grown from Main XP, Type XP, Blueprint XP, Forge Hammer Tier, and hired Blacksmiths: novices see hazy guesses on Unique–Mysterious tiers, while master smiths narrow bands to crisp ±2–4% margins.',
     formulaOrRule:
-      'Final Stats = Projected Band × Execution Timing × Quality Class Roll × Fate Variance',
-    relatedTerms: ['Quality Classes', 'Quench Baths', 'Material Purity'],
+      'Appraisal Skill = MainXP×0.24 + TypeXP×0.34 + BlueprintXP×0.26 + HammerTier×2.5 + BlacksmithBonus · Margin narrows from ±34% down to ±2%.',
+    relatedTerms: ['Quality Classes', 'Three-Tier Experience', 'Forge Hammers'],
   },
   {
     id: 'dict_fixed_slots',
@@ -92,7 +92,7 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'Forging & Risk',
     shortTag: 'Thermal Control',
     definition:
-      'Every slotted material has an Optimal Heat rating. Wood Charcoal caps at 55°, Deep-Seam Coal reaches 82°, and Dragon-Coke hits 100° (boosted further by Workshop Heat Retention). If your slotted material heat exceeds fuel capacity by more than 8°, you suffer a +22% Slag penalty. Limestone (-5% Slag) and Borax (-12% Slag, 0.72× instability) Fluxes tame volatile blends.',
+      'Every slotted material has an Optimal Heat rating. Wood Charcoal caps at 55°, Deep-Seam Coal reaches 82°, Dragon-Coke hits 100°, and mythic World-Forge Soul Coal burns up to 116° while lifting Quality Ceiling (+12). If your slotted material heat exceeds fuel capacity by more than 8°, you suffer a +22% Slag penalty. Limestone (-5% Slag), Borax (-12% Slag), and Nether-Vein Sulfur (-16% Slag, +8% Fire/Armor Pen) tame volatile blends.',
     formulaOrRule:
       'Fuel Units Needed = ceil(Difficulty / 28) · Over-Heat Gap > 8° adds +22% Slag Risk.',
     relatedTerms: ['Quench Baths', 'Workshop Floor Layout', 'Crucible Alloy Smelting'],
@@ -103,7 +103,7 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'Forging & Risk',
     shortTag: 'Heat & Hammer Skill',
     definition:
-      'After shaping the metal, your Quench medium cools the piece and locks in traits: Cold Brine (+4% crack guard, +5% traits), Tempering Oil (+9% crack guard, +9% traits), and Star-Tallow (+15% crack guard, +16% traits). Both Tempering Oil and Star-Tallow cut Obsidian micro-chip risk from 35% down to 8%. Your Execution Skill (0–100) also shifts Slag threshold and Quality Score.',
+      'After shaping the metal, your Quench medium cools the piece and locks in traits: Cold Brine (+4% crack guard, +5% traits), Tempering Oil (+9% crack guard, +9% traits), Star-Tallow (+15% crack guard, +16% traits), and Glacial Amber Oil (+20% crack guard, +24% traits, -10° overheat relief). Tempering Oil, Star-Tallow, and Glacial Amber all cut Obsidian micro-chip risk. Your Execution Skill (0–100) also shifts Slag threshold and Quality Score.',
     formulaOrRule:
       'Adjusted Slag Threshold = Base Slag + (55 - ExecutionSkill) × 0.42 · Skill adds up to +55 Quality Score.',
     relatedTerms: ['Furnace Fuels', 'Armor Shred', 'Quality Classes'],
@@ -151,10 +151,21 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'Materials & Effects',
     shortTag: 'Shop vs Expeditions',
     definition:
-      'Raw resources follow three strict economic tiers so Expeditions remain the smartest supply line. Tier 1 Basic materials (Copper, Bog Iron, Ashwood, Boarhide, Charcoal) are always sold in town at a steep 3.4× markup fallback. Tier 2 Mid-Tier materials rotate only 4 items at 3.8× markup with 2–4 unit stock caps. Tier 3 Boss, Abyssal, and Crucible materials are completely unavailable in shops.',
+      'All 58 materials follow three strict economic tiers so Expeditions and World Entities remain the smartest supply line. Tier 1 Basic materials (Copper, Bog Iron, Ashwood, Boarhide, Charcoal) are always sold in town at a steep 3.4× markup fallback. Tier 2 Mid-Tier materials rotate only 4 items at 3.8× markup with 2–4 unit stock caps. Tier 3 Boss, Super Rare, Mythic Artifact, and Crucible materials are completely unavailable in shops.',
     formulaOrRule:
-      'Tier 1 = 3.4× Fallback · Tier 2 = 4 Rotated Items (2–4 cap, 3.8×) · Tier 3 = Expedition / Biome / Crucible Only.',
-    relatedTerms: ['Paid Worker Expeditions', 'Dynamic Market Events', 'Crucible Alloy Smelting'],
+      'Tier 1 = 3.4× Fallback · Tier 2 = 4 Rotated Items (2–4 cap, 3.8×) · Tier 3 = World Entities / Expeditions / Crucible Only.',
+    relatedTerms: ['Material Rarity Tiers, Difficulty & Requirements', 'Paid Worker Expeditions', 'Crucible Alloy Smelting'],
+  },
+  {
+    id: 'dict_rare_materials',
+    term: 'Material Rarity Tiers, Difficulty & Requirements',
+    category: 'Materials & Effects',
+    shortTag: '58 Materials · 6 Rarities',
+    definition:
+      'Every material across all 7 families displays a Rarity Tier (Common, Uncommon, Rare, Very Rare, Super Rare, or Mythic Artifact), an Obtain Difficulty score (1–100), explicit gathering/smelting Requirements, stat & elemental Effects, and clickable links to exact World Entities. Super Rare & Mythic Artifact finds—like Sun-Forged Orichalcum, Celestial Iridium, Glacier Heart, Phoenix Ash Plume, Void Opal, Chronos Heart Fragment, and World-Forge Soul Coal—require high-power Miners, Hunters, or Boss victories.',
+    formulaOrRule:
+      '58 Total Materials · Rarity scales Stat Weight, Elemental Affinity, Heat Demand, and Instability risk.',
+    relatedTerms: ['World Entities, Mobs, Bosses & Ore Veins', 'Tiered Material Scarcity', 'Crucible Alloy Smelting'],
   },
   {
     id: 'dict_purity',
@@ -180,14 +191,14 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
   },
   {
     id: 'dict_alloy',
-    term: 'Crucible Alloy Smelting',
+    term: 'Crucible Alloy Smelting (6 Composites)',
     category: 'Materials & Effects',
     shortTag: 'Composite Metals',
     definition:
-      'Combine refined base metals, flux, and fuel inside the Crucible to create 4 composite alloys: High-Carbon Steel (2× Bog Iron + Charcoal), Blazemithril (Embersteel + Mithril + Borax + Coal), Glacial Obsidian-Iron (Frostsilver + Obsidian + Star-Tallow + Coal), and Astral Adamant (Adamant + Star-Iron + Star-Tallow + Dragon-Coke).',
+      'Combine refined base metals, flux, and fuel inside the Crucible to create 6 composite alloys: High-Carbon Steel, Blazemithril, Glacial Obsidian-Iron, Solar Orichalcum Alloy (Orichalcum + Embersteel + Sunstone + Dragon-Coke), Astral Adamant (Adamant + Star-Iron + Star-Tallow + Dragon-Coke), and pinnacle Chrono-Void Titanium (Celestial Iridium + Astral Adamant + Void Opal + World-Forge Soul Coal).',
     formulaOrRule:
-      'Crucible Power = (Furnaces×1) + (Crucibles×2) · Astral Adamant requires Crucible Power ≥ 2.',
-    relatedTerms: ['Tiered Material Scarcity', 'Workshop Floor Layout', 'Featherweight Balance'],
+      'Crucible Power = (Furnaces×1) + (Crucibles×2) · Solar Orichalcum & Astral Adamant need Power ≥ 2; Chrono-Void needs Power ≥ 3.',
+    relatedTerms: ['Tiered Material Scarcity', 'Workshop Floor Layout', 'Material Rarity Tiers, Difficulty & Requirements'],
   },
   {
     id: 'dict_ignite',
@@ -463,7 +474,18 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
       'Before departure, every expedition displays three transparent checks: (1) Worker Level vs Zone Difficulty, (2) Equipped Gear Power vs Vein Hardness / Beast Threat (if unmet, survival caps at 38%!), and (3) Rare Drop Rate + Tracking Pity. Missing the target rare drop grants consolation secondary loot and adds +5% Tracking Pity (up to +60%) to that zone until the rare material drops.',
     formulaOrRule:
       'Tracking Pity = +5% per rare miss (max +60%, resets to 0% on drop) · Gear < Req caps success at 38%.',
-    relatedTerms: ['Paid Worker Expeditions', 'Mining Pickaxes', 'Gear Durability'],
+    relatedTerms: ['Paid Worker Expeditions', 'Mining Pickaxes', 'World Entities, Mobs, Bosses & Ore Veins'],
+  },
+  {
+    id: 'dict_world_entities',
+    term: 'World Entities, Mobs, Bosses & Ore Veins',
+    category: 'NPCs, Staff & Guilds',
+    shortTag: '24 Biotic & Mineral Sources',
+    definition:
+      'Every non-alloy material originates from 24 named Ore Veins, Harvest Nodes, Field Mobs, and Apex Bosses distributed across the 5 Biomes and 10 Expedition Zones (such as Sun-Crown Titan, Glacier-Wyrm Sovereign, Chronos Leviathan, Solar Orichalcum Vein, and World-Tree Petrified Seam). Browse Entities & Veins to inspect spawn biomes, difficulty, Miner/Hunter gear thresholds, and exact drop tables with direct links back to each material.',
+    formulaOrRule:
+      '24 World Entities (Ore Veins · Harvest Nodes · Mobs · Apex Bosses) linked 1:1 with Material Drop Tables.',
+    relatedTerms: ['Material Rarity Tiers, Difficulty & Requirements', 'Paid Worker Expeditions', 'Player Loadout & Biome Combat'],
   },
   {
     id: 'dict_guild_calibration',

@@ -42,7 +42,6 @@ function createFlagstoneTextures(maxAniso: number, quality: TextureQuality) {
   }
   const rCtx = rough ? rough.getContext('2d') : null;
 
-  // Deep recessed mortar base
   ctx.fillStyle = '#0D1017';
   ctx.fillRect(0, 0, size, size);
   if (bCtx) {
@@ -82,7 +81,6 @@ function createFlagstoneTextures(maxAniso: number, quality: TextureQuality) {
       ctx.roundRect(x, y, w, h, 6 * scale);
       ctx.fill();
 
-      // Subtle mineral speckles
       const speckles = isHigh ? 18 : 8;
       for (let d = 0; d < speckles; d++) {
         const dx = x + 4 * scale + seededRand(s + d * 5) * Math.max(4, w - 8 * scale);
@@ -92,7 +90,6 @@ function createFlagstoneTextures(maxAniso: number, quality: TextureQuality) {
         ctx.fillRect(dx, dy, 3 * scale, 2 * scale);
       }
 
-      // Highlight top/left bevel edge on stone
       ctx.strokeStyle = 'rgba(226,232,240,0.08)';
       ctx.lineWidth = Math.max(1, 2 * scale);
       ctx.beginPath();
@@ -187,7 +184,6 @@ function createAshlarWallTextures(maxAniso: number, quality: TextureQuality) {
       ctx.fillStyle = wg;
       ctx.fillRect(x, y, w, h);
 
-      // Horizontal chisel grain
       ctx.fillStyle = 'rgba(255,255,255,0.035)';
       const chiselLines = isHigh ? 10 : 5;
       for (let k = 0; k < chiselLines; k++) {
@@ -233,11 +229,10 @@ function createRichWoodTexture(maxAniso: number): THREE.CanvasTexture {
   const plankH = 64;
   for (let p = 0; p < size / plankH; p++) {
     const y = p * plankH;
-    const tone = (p % 3 - 1) * 8;
+    const tone = ((p % 3) - 1) * 8;
     ctx.fillStyle = `rgb(${75 + tone}, ${48 + Math.round(tone * 0.6)}, ${29 + Math.round(tone * 0.4)})`;
     ctx.fillRect(0, y + 1, size, plankH - 2);
 
-    // Wood grain streaks
     for (let g = 0; g < 14; g++) {
       const gy = y + 4 + seededRand(p * 17 + g) * (plankH - 8);
       ctx.strokeStyle = g % 2 === 0 ? 'rgba(24,12,5,0.28)' : 'rgba(245,190,130,0.08)';
@@ -248,7 +243,6 @@ function createRichWoodTexture(maxAniso: number): THREE.CanvasTexture {
       ctx.stroke();
     }
 
-    // Plank seam
     ctx.fillStyle = '#1D1008';
     ctx.fillRect(0, y + plankH - 2, size, 2);
   }
@@ -271,7 +265,6 @@ function createRunnerRugTexture(maxAniso: number): THREE.CanvasTexture {
   ctx.fillStyle = '#5C1419';
   ctx.fillRect(0, 0, w, h);
 
-  // Outer gold & dark border
   ctx.strokeStyle = '#D97706';
   ctx.lineWidth = 16;
   ctx.strokeRect(20, 20, w - 40, h - 40);
@@ -279,7 +272,6 @@ function createRunnerRugTexture(maxAniso: number): THREE.CanvasTexture {
   ctx.lineWidth = 6;
   ctx.strokeRect(38, 38, w - 76, h - 76);
 
-  // Geometric forge diamonds down the runner
   for (let y = 110; y < h - 80; y += 160) {
     ctx.strokeStyle = '#F59E0B';
     ctx.lineWidth = 4;
@@ -295,7 +287,6 @@ function createRunnerRugTexture(maxAniso: number): THREE.CanvasTexture {
     ctx.fill();
   }
 
-  // Woven fabric noise lines
   ctx.fillStyle = 'rgba(0,0,0,0.14)';
   for (let y = 0; y < h; y += 6) {
     ctx.fillRect(0, y, w, 2);
@@ -310,11 +301,14 @@ function createRunnerRugTexture(maxAniso: number): THREE.CanvasTexture {
 export function buildShopEnvironment(
   scene: THREE.Scene,
   maxAniso: number,
-  initialQuality: TextureQuality = 'high'
+  initialQuality: TextureQuality = 'performance',
+  initialExpansionLevel: 0 | 1 | 2 = 0
 ): {
   mats: ShopEnvironmentMaterials;
   torches: THREE.PointLight[];
+  floorClickMesh: THREE.Mesh;
   setTextureQuality: (quality: TextureQuality) => void;
+  setExpansionLevel: (level: 0 | 1 | 2) => void;
   cleanup: () => void;
 } {
   const disposables: Array<{ dispose: () => void }> = [];
@@ -342,6 +336,16 @@ export function buildShopEnvironment(
       metalness: 0.06,
     })
   );
+  const wingFloorMat = track(
+    new THREE.MeshStandardMaterial({
+      map: activeFloorMaps.map,
+      bumpMap: activeFloorMaps.bumpMap,
+      bumpScale: initialQuality === 'high' ? 0.035 : 0,
+      color: 0xcbd5e1,
+      roughness: 0.88,
+      metalness: 0.06,
+    })
+  );
   const wallMat = track(
     new THREE.MeshStandardMaterial({
       map: activeWallMaps.map,
@@ -353,6 +357,7 @@ export function buildShopEnvironment(
   );
   const timberMat = track(new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.72, metalness: 0.06 }));
   const darkWoodMat = track(new THREE.MeshStandardMaterial({ map: woodTex, color: 0x8b6e56, roughness: 0.76, metalness: 0.05 }));
+  const ceilingMat = track(new THREE.MeshStandardMaterial({ map: woodTex, color: 0x453224, roughness: 0.88 }));
   const stoneTrimMat = track(new THREE.MeshStandardMaterial({ color: 0x3b404d, roughness: 0.82, metalness: 0.1 }));
   const ironMat = track(new THREE.MeshStandardMaterial({ color: 0x222730, roughness: 0.36, metalness: 0.88 }));
   const steelMat = track(new THREE.MeshStandardMaterial({ color: 0xbac6d2, roughness: 0.2, metalness: 0.94 }));
@@ -386,126 +391,14 @@ export function buildShopEnvironment(
       opacity: 0.55,
     })
   );
-
-  const roomW = 9.4;
-  const roomD = 9.8;
-  const roomH = 4.4;
-
-  // 1. Flagstone Floor + Hearth Soot Zone + Woven Runner Rug
-  const floor = new THREE.Mesh(track(new THREE.PlaneGeometry(roomW, roomD)), floorMat);
-  floor.rotation.x = -Math.PI / 2;
-  floor.receiveShadow = true;
-  scene.add(floor);
-
-  const hearthSoot = new THREE.Mesh(track(new THREE.CircleGeometry(1.9, 24)), sootMat);
-  hearthSoot.rotation.x = -Math.PI / 2;
-  hearthSoot.position.set(-2.9, 0.004, -0.7);
-  scene.add(hearthSoot);
-
-  const runnerRug = new THREE.Mesh(track(new THREE.BoxGeometry(1.65, 0.014, 4.4)), rugMat);
-  runnerRug.position.set(0.1, 0.008, 0.15);
-  runnerRug.receiveShadow = true;
-  scene.add(runnerRug);
-
-  // 2. Exterior Cobble Courtyard & Lantern Posts
-  const plazaMat = track(
-    new THREE.MeshStandardMaterial({ map: activeFloorMaps.map, color: 0x7a8294, roughness: 0.92 })
+  const reservePlotMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x1e2530,
+      roughness: 0.94,
+      metalness: 0.04,
+    })
   );
-  const plaza = new THREE.Mesh(track(new THREE.PlaneGeometry(38, 28)), plazaMat);
-  plaza.rotation.x = -Math.PI / 2;
-  plaza.position.set(0, -0.04, 14);
-  scene.add(plaza);
 
-  const threshold = new THREE.Mesh(track(new THREE.BoxGeometry(4.4, 0.1, 0.65)), stoneTrimMat);
-  threshold.position.set(0, 0.02, roomD / 2 + 0.1);
-  scene.add(threshold);
-
-  [-2.4, 2.4].forEach((lx) => {
-    const post = new THREE.Mesh(track(new THREE.BoxGeometry(0.24, 2.9, 0.24)), timberMat);
-    post.position.set(lx, 1.45, 7.6);
-    const lantern = new THREE.Mesh(track(new THREE.BoxGeometry(0.3, 0.4, 0.3)), emberMat);
-    lantern.position.set(lx, 2.95, 7.6);
-    const cap = new THREE.Mesh(track(new THREE.ConeGeometry(0.28, 0.22, 4)), ironMat);
-    cap.rotation.y = Math.PI / 4;
-    cap.position.set(lx, 3.24, 7.6);
-    scene.add(post, lantern, cap);
-  });
-
-  // 3. Stone Walls + Wainscot Wood Trim + Stone Corner Pilasters
-  const northWall = new THREE.Mesh(track(new THREE.BoxGeometry(roomW, roomH, 0.35)), wallMat);
-  northWall.position.set(0, roomH / 2, -roomD / 2);
-  northWall.receiveShadow = true;
-
-  const westWall = new THREE.Mesh(track(new THREE.BoxGeometry(0.35, roomH, roomD)), wallMat);
-  westWall.position.set(-roomW / 2, roomH / 2, 0);
-  westWall.receiveShadow = true;
-
-  const eastWall = new THREE.Mesh(track(new THREE.BoxGeometry(0.35, roomH, roomD)), wallMat);
-  eastWall.position.set(roomW / 2, roomH / 2, 0);
-  eastWall.receiveShadow = true;
-
-  const southLeft = new THREE.Mesh(track(new THREE.BoxGeometry(2.6, roomH, 0.35)), wallMat);
-  southLeft.position.set(-3.4, roomH / 2, roomD / 2);
-  const southRight = new THREE.Mesh(track(new THREE.BoxGeometry(2.6, roomH, 0.35)), wallMat);
-  southRight.position.set(3.4, roomH / 2, roomD / 2);
-  const southLintel = new THREE.Mesh(track(new THREE.BoxGeometry(4.4, 1.1, 0.44)), darkWoodMat);
-  southLintel.position.set(0, roomH - 0.55, roomD / 2);
-  scene.add(northWall, westWall, eastWall, southLeft, southRight, southLintel);
-
-  // Wainscot paneling & molded rails
-  const wainscotN = new THREE.Mesh(track(new THREE.BoxGeometry(roomW - 0.3, 1.05, 0.08)), darkWoodMat);
-  wainscotN.position.set(0, 0.525, -roomD / 2 + 0.19);
-  const wainscotRailN = new THREE.Mesh(track(new THREE.BoxGeometry(roomW - 0.25, 0.09, 0.13)), timberMat);
-  wainscotRailN.position.set(0, 1.06, -roomD / 2 + 0.2);
-
-  const wainscotE = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, 1.05, roomD - 0.3)), darkWoodMat);
-  wainscotE.position.set(roomW / 2 - 0.19, 0.525, 0);
-  const wainscotRailE = new THREE.Mesh(track(new THREE.BoxGeometry(0.13, 0.09, roomD - 0.25)), timberMat);
-  wainscotRailE.position.set(roomW / 2 - 0.2, 1.06, 0);
-
-  const wainscotW = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, 1.05, roomD - 0.3)), darkWoodMat);
-  wainscotW.position.set(-roomW / 2 + 0.19, 0.525, 0);
-  const wainscotRailW = new THREE.Mesh(track(new THREE.BoxGeometry(0.13, 0.09, roomD - 0.25)), timberMat);
-  wainscotRailW.position.set(-roomW / 2 + 0.2, 1.06, 0);
-  scene.add(wainscotN, wainscotRailN, wainscotE, wainscotRailE, wainscotW, wainscotRailW);
-
-  // Corner Stone Pilasters
-  [
-    [-roomW / 2 + 0.26, -roomD / 2 + 0.26],
-    [roomW / 2 - 0.26, -roomD / 2 + 0.26],
-    [-roomW / 2 + 0.26, roomD / 2 - 0.26],
-    [roomW / 2 - 0.26, roomD / 2 - 0.26],
-  ].forEach(([px, pz]) => {
-    const pilaster = new THREE.Mesh(track(new THREE.BoxGeometry(0.42, roomH, 0.42)), stoneTrimMat);
-    pilaster.position.set(px, roomH / 2, pz);
-    scene.add(pilaster);
-  });
-
-  // 4. Timber Ceiling, Chamfered Rafters & Corbels
-  const ceiling = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(roomW, roomD)),
-    track(new THREE.MeshStandardMaterial({ map: woodTex, color: 0x453224, roughness: 0.88 }))
-  );
-  ceiling.rotation.x = Math.PI / 2;
-  ceiling.position.y = roomH;
-  scene.add(ceiling);
-
-  for (let bz = -3.6; bz <= 3.6; bz += 2.4) {
-    const beam = new THREE.Mesh(track(new THREE.BoxGeometry(roomW - 0.2, 0.3, 0.28)), darkWoodMat);
-    beam.position.set(0, roomH - 0.15, bz);
-    beam.castShadow = true;
-    scene.add(beam);
-
-    [-roomW / 2 + 0.36, roomW / 2 - 0.36].forEach((cx) => {
-      const corbel = new THREE.Mesh(track(new THREE.BoxGeometry(0.36, 0.38, 0.22)), timberMat);
-      corbel.position.set(cx, roomH - 0.42, bz);
-      scene.add(corbel);
-    });
-  }
-
-  // 5. Arched Moonlit Window on East Wall
-  const winGroup = new THREE.Group();
-  winGroup.position.set(roomW / 2 - 0.18, 2.5, 2.2);
   const winGlassMat = track(
     new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
@@ -514,18 +407,37 @@ export function buildShopEnvironment(
       roughness: 0.15,
     })
   );
-  const winPane = new THREE.Mesh(track(new THREE.BoxGeometry(0.06, 1.35, 1.05)), winGlassMat);
-  const winFrameTop = new THREE.Mesh(track(new THREE.BoxGeometry(0.14, 0.12, 1.2)), stoneTrimMat);
-  winFrameTop.position.y = 0.72;
-  const winFrameBot = new THREE.Mesh(track(new THREE.BoxGeometry(0.18, 0.12, 1.24)), stoneTrimMat);
-  winFrameBot.position.y = -0.72;
-  const winMullionV = new THREE.Mesh(track(new THREE.BoxGeometry(0.1, 1.35, 0.06)), ironMat);
-  const winMullionH = new THREE.Mesh(track(new THREE.BoxGeometry(0.1, 0.06, 1.05)), ironMat);
-  winGroup.add(winPane, winFrameTop, winFrameBot, winMullionV, winMullionH);
-  scene.add(winGroup);
 
-  // 6. Wrought-Iron Wall Torch Sconces (North + East + West)
-  const addSconce = (x: number, y: number, z: number, rotY: number) => {
+  const roomW = 9.4;
+  const roomD = 9.8;
+  const roomH = 4.4;
+
+  // Invisible full-interior floor click plane for Move Mode
+  const floorClickMesh = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(22, 16)),
+    track(new THREE.MeshBasicMaterial({ visible: false }))
+  );
+  floorClickMesh.rotation.x = -Math.PI / 2;
+  floorClickMesh.position.set(0, 0.02, -2.1);
+  floorClickMesh.userData = { isShopFloor: true };
+  scene.add(floorClickMesh);
+
+  const addWindowToGroup = (parent: THREE.Group, x: number, y: number, z: number, rotY = 0) => {
+    const winGroup = new THREE.Group();
+    winGroup.position.set(x, y, z);
+    winGroup.rotation.y = rotY;
+    const winPane = new THREE.Mesh(track(new THREE.BoxGeometry(0.06, 1.35, 1.05)), winGlassMat);
+    const winFrameTop = new THREE.Mesh(track(new THREE.BoxGeometry(0.14, 0.12, 1.2)), stoneTrimMat);
+    winFrameTop.position.y = 0.72;
+    const winFrameBot = new THREE.Mesh(track(new THREE.BoxGeometry(0.18, 0.12, 1.24)), stoneTrimMat);
+    winFrameBot.position.y = -0.72;
+    const winMullionV = new THREE.Mesh(track(new THREE.BoxGeometry(0.1, 1.35, 0.06)), ironMat);
+    const winMullionH = new THREE.Mesh(track(new THREE.BoxGeometry(0.1, 0.06, 1.05)), ironMat);
+    winGroup.add(winPane, winFrameTop, winFrameBot, winMullionV, winMullionH);
+    parent.add(winGroup);
+  };
+
+  const addSconceToGroup = (parent: THREE.Group, x: number, y: number, z: number, rotY: number) => {
     const sc = new THREE.Group();
     sc.position.set(x, y, z);
     sc.rotation.y = rotY;
@@ -537,44 +449,73 @@ export function buildShopEnvironment(
     const flame = new THREE.Mesh(track(new THREE.ConeGeometry(0.065, 0.16, 8)), emberMat);
     flame.position.set(0, 0.18, 0.22);
     sc.add(plate, arm, cup, flame);
-    scene.add(sc);
+    parent.add(sc);
 
-    const torchLight = new THREE.PointLight(0xff7b29, 1.85, 6.2, 1.7);
+    const torchLight = new THREE.PointLight(0xff7b29, 1.85, 6.5, 1.7);
     const worldOffset = new THREE.Vector3(0, 0.22, 0.3).applyAxisAngle(new THREE.Vector3(0, 1, 0), rotY);
     torchLight.position.set(x + worldOffset.x, y + worldOffset.y, z + worldOffset.z);
-    scene.add(torchLight);
+    parent.add(torchLight);
     torches.push(torchLight);
   };
 
-  addSconce(-2.8, 2.15, -roomD / 2 + 0.2, 0);
-  addSconce(2.4, 2.15, -roomD / 2 + 0.2, 0);
-  addSconce(roomW / 2 - 0.2, 2.15, -0.6, -Math.PI / 2);
+  // ==================================================================
+  // BASE STARTER HALL (Always Visible)
+  // ==================================================================
+  const baseGroup = new THREE.Group();
+  scene.add(baseGroup);
 
-  // 7. Decorative North Wall Weapon Rack & Heraldic Shield
-  const rackGroup = new THREE.Group();
-  rackGroup.position.set(2.1, 2.05, -roomD / 2 + 0.24);
-  const rackBar = new THREE.Mesh(track(new THREE.BoxGeometry(1.5, 0.12, 0.08)), darkWoodMat);
-  rackGroup.add(rackBar);
-  [-0.5, 0.5].forEach((sx) => {
-    const blade = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, 0.92, 0.025)), steelMat);
-    blade.position.set(sx, -0.1, 0.05);
-    const guard = new THREE.Mesh(track(new THREE.BoxGeometry(0.28, 0.045, 0.05)), brassMat);
-    guard.position.set(sx, 0.26, 0.05);
-    const hilt = new THREE.Mesh(track(new THREE.CylinderGeometry(0.024, 0.024, 0.18, 8)), leatherMat);
-    hilt.position.set(sx, 0.37, 0.05);
-    rackGroup.add(blade, guard, hilt);
+  const floor = new THREE.Mesh(track(new THREE.PlaneGeometry(roomW, roomD)), floorMat);
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  baseGroup.add(floor);
+
+  const hearthSoot = new THREE.Mesh(track(new THREE.CircleGeometry(1.9, 24)), sootMat);
+  hearthSoot.rotation.x = -Math.PI / 2;
+  hearthSoot.position.set(-2.9, 0.004, -0.7);
+  baseGroup.add(hearthSoot);
+
+  const runnerRug = new THREE.Mesh(track(new THREE.BoxGeometry(1.65, 0.014, 4.4)), rugMat);
+  runnerRug.position.set(0.1, 0.008, 0.15);
+  runnerRug.receiveShadow = true;
+  baseGroup.add(runnerRug);
+
+  const threshold = new THREE.Mesh(track(new THREE.BoxGeometry(4.4, 0.1, 0.65)), stoneTrimMat);
+  threshold.position.set(0, 0.02, roomD / 2 + 0.1);
+  baseGroup.add(threshold);
+
+  [-2.4, 2.4].forEach((lx) => {
+    const post = new THREE.Mesh(track(new THREE.BoxGeometry(0.24, 2.9, 0.24)), timberMat);
+    post.position.set(lx, 1.45, 7.6);
+    const lantern = new THREE.Mesh(track(new THREE.BoxGeometry(0.3, 0.4, 0.3)), emberMat);
+    lantern.position.set(lx, 2.95, 7.6);
+    const cap = new THREE.Mesh(track(new THREE.ConeGeometry(0.28, 0.22, 4)), ironMat);
+    cap.rotation.y = Math.PI / 4;
+    cap.position.set(lx, 3.24, 7.6);
+    baseGroup.add(post, lantern, cap);
   });
-  const shield = new THREE.Mesh(track(new THREE.CylinderGeometry(0.32, 0.32, 0.05, 16)), velvetMat);
-  shield.rotation.x = Math.PI / 2;
-  shield.position.set(0, -0.05, 0.06);
-  const shieldRim = new THREE.Mesh(track(new THREE.TorusGeometry(0.32, 0.028, 8, 20)), steelMat);
-  shieldRim.position.set(0, -0.05, 0.08);
-  const shieldBoss = new THREE.Mesh(track(new THREE.SphereGeometry(0.08, 10, 8)), brassMat);
-  shieldBoss.position.set(0, -0.05, 0.09);
-  rackGroup.add(shield, shieldRim, shieldBoss);
-  scene.add(rackGroup);
 
-  // 8. Hanging Forged Iron Chandelier
+  // South Front Wall + Doorway
+  const southLeft = new THREE.Mesh(track(new THREE.BoxGeometry(2.6, roomH, 0.35)), wallMat);
+  southLeft.position.set(-3.4, roomH / 2, roomD / 2);
+  const southRight = new THREE.Mesh(track(new THREE.BoxGeometry(2.6, roomH, 0.35)), wallMat);
+  southRight.position.set(3.4, roomH / 2, roomD / 2);
+  const southLintel = new THREE.Mesh(track(new THREE.BoxGeometry(4.4, 1.1, 0.44)), darkWoodMat);
+  southLintel.position.set(0, roomH - 0.55, roomD / 2);
+  baseGroup.add(southLeft, southRight, southLintel);
+
+  const ceiling = new THREE.Mesh(track(new THREE.PlaneGeometry(roomW, roomD)), ceilingMat);
+  ceiling.rotation.x = Math.PI / 2;
+  ceiling.position.y = roomH;
+  baseGroup.add(ceiling);
+
+  for (let bz = -3.6; bz <= 3.6; bz += 2.4) {
+    const beam = new THREE.Mesh(track(new THREE.BoxGeometry(roomW - 0.2, 0.3, 0.28)), darkWoodMat);
+    beam.position.set(0, roomH - 0.15, bz);
+    beam.castShadow = true;
+    baseGroup.add(beam);
+  }
+
+  // Hanging Forged Iron Chandelier
   const chandGroup = new THREE.Group();
   chandGroup.position.set(0, 3.38, 0.3);
   const chain = new THREE.Mesh(track(new THREE.CylinderGeometry(0.03, 0.03, 1.05, 8)), ironMat);
@@ -595,7 +536,264 @@ export function buildShopEnvironment(
     flame.position.set(Math.cos(a) * 0.82, 0.25, Math.sin(a) * 0.82);
     chandGroup.add(spoke, candle, flame);
   }
-  scene.add(chandGroup);
+  baseGroup.add(chandGroup);
+
+  // ==================================================================
+  // REMOVABLE WALLS FOR EXPANSION LEVEL 0 / 1
+  // ==================================================================
+  // Starter East Wall (Removed when expansionLevel >= 1)
+  const starterEastGroup = new THREE.Group();
+  const eastWall = new THREE.Mesh(track(new THREE.BoxGeometry(0.35, roomH, roomD)), wallMat);
+  eastWall.position.set(roomW / 2, roomH / 2, 0);
+  eastWall.receiveShadow = true;
+  const wainscotE = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, 1.05, roomD - 0.3)), darkWoodMat);
+  wainscotE.position.set(roomW / 2 - 0.19, 0.525, 0);
+  const wainscotRailE = new THREE.Mesh(track(new THREE.BoxGeometry(0.13, 0.09, roomD - 0.25)), timberMat);
+  wainscotRailE.position.set(roomW / 2 - 0.2, 1.06, 0);
+  starterEastGroup.add(eastWall, wainscotE, wainscotRailE);
+  addWindowToGroup(starterEastGroup, roomW / 2 - 0.18, 2.5, 2.2, 0);
+  addSconceToGroup(starterEastGroup, roomW / 2 - 0.2, 2.15, -0.6, -Math.PI / 2);
+  scene.add(starterEastGroup);
+
+  // Starter West Wall (Removed when expansionLevel >= 2)
+  const starterWestGroup = new THREE.Group();
+  const westWall = new THREE.Mesh(track(new THREE.BoxGeometry(0.35, roomH, roomD)), wallMat);
+  westWall.position.set(-roomW / 2, roomH / 2, 0);
+  westWall.receiveShadow = true;
+  const wainscotW = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, 1.05, roomD - 0.3)), darkWoodMat);
+  wainscotW.position.set(-roomW / 2 + 0.19, 0.525, 0);
+  const wainscotRailW = new THREE.Mesh(track(new THREE.BoxGeometry(0.13, 0.09, roomD - 0.25)), timberMat);
+  wainscotRailW.position.set(-roomW / 2 + 0.2, 1.06, 0);
+  starterWestGroup.add(westWall, wainscotW, wainscotRailW);
+  addSconceToGroup(starterWestGroup, -roomW / 2 + 0.2, 2.15, 1.4, Math.PI / 2);
+  scene.add(starterWestGroup);
+
+  // Starter North Wall (Base width, removed when expansionLevel >= 2)
+  const starterNorthGroup = new THREE.Group();
+  const northWall = new THREE.Mesh(track(new THREE.BoxGeometry(roomW, roomH, 0.35)), wallMat);
+  northWall.position.set(0, roomH / 2, -roomD / 2);
+  northWall.receiveShadow = true;
+  const wainscotN = new THREE.Mesh(track(new THREE.BoxGeometry(roomW - 0.3, 1.05, 0.08)), darkWoodMat);
+  wainscotN.position.set(0, 0.525, -roomD / 2 + 0.19);
+  const wainscotRailN = new THREE.Mesh(track(new THREE.BoxGeometry(roomW - 0.25, 0.09, 0.13)), timberMat);
+  wainscotRailN.position.set(0, 1.06, -roomD / 2 + 0.2);
+  starterNorthGroup.add(northWall, wainscotN, wainscotRailN);
+  addSconceToGroup(starterNorthGroup, -2.8, 2.15, -roomD / 2 + 0.2, 0);
+  addSconceToGroup(starterNorthGroup, 2.4, 2.15, -roomD / 2 + 0.2, 0);
+
+  // Decorative North Wall Weapon Rack & Shield
+  const buildWallRack = (zPos: number) => {
+    const rackGroup = new THREE.Group();
+    rackGroup.position.set(2.1, 2.05, zPos);
+    const rackBar = new THREE.Mesh(track(new THREE.BoxGeometry(1.5, 0.12, 0.08)), darkWoodMat);
+    rackGroup.add(rackBar);
+    [-0.5, 0.5].forEach((sx) => {
+      const blade = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, 0.92, 0.025)), steelMat);
+      blade.position.set(sx, -0.1, 0.05);
+      const guard = new THREE.Mesh(track(new THREE.BoxGeometry(0.28, 0.045, 0.05)), brassMat);
+      guard.position.set(sx, 0.26, 0.05);
+      const hilt = new THREE.Mesh(track(new THREE.CylinderGeometry(0.024, 0.024, 0.18, 8)), leatherMat);
+      hilt.position.set(sx, 0.37, 0.05);
+      rackGroup.add(blade, guard, hilt);
+    });
+    const shield = new THREE.Mesh(track(new THREE.CylinderGeometry(0.32, 0.32, 0.05, 16)), velvetMat);
+    shield.rotation.x = Math.PI / 2;
+    shield.position.set(0, -0.05, 0.06);
+    const shieldRim = new THREE.Mesh(track(new THREE.TorusGeometry(0.32, 0.028, 8, 20)), steelMat);
+    shieldRim.position.set(0, -0.05, 0.08);
+    const shieldBoss = new THREE.Mesh(track(new THREE.SphereGeometry(0.08, 10, 8)), brassMat);
+    shieldBoss.position.set(0, -0.05, 0.09);
+    rackGroup.add(shield, shieldRim, shieldBoss);
+    return rackGroup;
+  };
+  starterNorthGroup.add(buildWallRack(-roomD / 2 + 0.24));
+  scene.add(starterNorthGroup);
+
+  // ==================================================================
+  // EXTERIOR RESERVED EXPANSION LOTS (Surveyor Plots before Expansion)
+  // ==================================================================
+  const addSurveyorPost = (parent: THREE.Group, x: number, z: number) => {
+    const post = new THREE.Mesh(track(new THREE.BoxGeometry(0.14, 0.95, 0.14)), timberMat);
+    post.position.set(x, 0.45, z);
+    const cap = new THREE.Mesh(track(new THREE.BoxGeometry(0.18, 0.1, 0.18)), brassMat);
+    cap.position.set(x, 0.96, z);
+    parent.add(post, cap);
+  };
+
+  const eastReserveGroup = new THREE.Group();
+  const eastPad = new THREE.Mesh(track(new THREE.BoxGeometry(5.6, 0.06, 9.6)), reservePlotMat);
+  eastPad.position.set(7.6, -0.01, 0);
+  const eastCurbS = new THREE.Mesh(track(new THREE.BoxGeometry(5.8, 0.16, 0.18)), stoneTrimMat);
+  eastCurbS.position.set(7.6, 0.06, 4.85);
+  const eastCurbN = new THREE.Mesh(track(new THREE.BoxGeometry(5.8, 0.16, 0.18)), stoneTrimMat);
+  eastCurbN.position.set(7.6, 0.06, -4.85);
+  const eastCurbE = new THREE.Mesh(track(new THREE.BoxGeometry(0.18, 0.16, 9.8)), stoneTrimMat);
+  eastCurbE.position.set(10.4, 0.06, 0);
+  eastReserveGroup.add(eastPad, eastCurbS, eastCurbN, eastCurbE);
+  addSurveyorPost(eastReserveGroup, 10.3, 4.75);
+  addSurveyorPost(eastReserveGroup, 10.3, -4.75);
+  scene.add(eastReserveGroup);
+
+  const westNorthReserveGroup = new THREE.Group();
+  const westPad = new THREE.Mesh(track(new THREE.BoxGeometry(5.6, 0.06, 9.6)), reservePlotMat);
+  westPad.position.set(-7.6, -0.01, 0);
+  const westCurbS = new THREE.Mesh(track(new THREE.BoxGeometry(5.8, 0.16, 0.18)), stoneTrimMat);
+  westCurbS.position.set(-7.6, 0.06, 4.85);
+  const westCurbW = new THREE.Mesh(track(new THREE.BoxGeometry(0.18, 0.16, 14.4)), stoneTrimMat);
+  westCurbW.position.set(-10.4, 0.06, -2.2);
+  const northPad = new THREE.Mesh(track(new THREE.BoxGeometry(20.6, 0.06, 4.4)), reservePlotMat);
+  northPad.position.set(0, -0.01, -7.2);
+  const northCurb = new THREE.Mesh(track(new THREE.BoxGeometry(20.8, 0.16, 0.18)), stoneTrimMat);
+  northCurb.position.set(0, 0.06, -9.4);
+  westNorthReserveGroup.add(westPad, westCurbS, westCurbW, northPad, northCurb);
+  addSurveyorPost(westNorthReserveGroup, -10.3, 4.75);
+  addSurveyorPost(westNorthReserveGroup, -10.3, -9.3);
+  addSurveyorPost(westNorthReserveGroup, 10.3, -9.3);
+  scene.add(westNorthReserveGroup);
+
+  // ==================================================================
+  // EXPANSION LEVEL 1: EAST SHOWROOM GALLERY WING (x: 4.7 .. 10.4)
+  // ==================================================================
+  const eastWingGroup = new THREE.Group();
+  const eastFloor = new THREE.Mesh(track(new THREE.PlaneGeometry(5.7, roomD)), wingFloorMat);
+  eastFloor.rotation.x = -Math.PI / 2;
+  eastFloor.position.set(7.55, 0.002, 0);
+  eastFloor.receiveShadow = true;
+
+  const eastOuterWall = new THREE.Mesh(track(new THREE.BoxGeometry(0.35, roomH, roomD)), wallMat);
+  eastOuterWall.position.set(10.4, roomH / 2, 0);
+  eastOuterWall.receiveShadow = true;
+  const eastOuterWain = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, 1.05, roomD - 0.3)), darkWoodMat);
+  eastOuterWain.position.set(10.21, 0.525, 0);
+
+  const eastSouthWall = new THREE.Mesh(track(new THREE.BoxGeometry(5.8, roomH, 0.35)), wallMat);
+  eastSouthWall.position.set(7.55, roomH / 2, roomD / 2);
+
+  // Arch columns & lintel where old East Wall stood (x = 4.7)
+  const archLintelE = new THREE.Mesh(track(new THREE.BoxGeometry(0.45, 0.9, roomD - 0.4)), darkWoodMat);
+  archLintelE.position.set(4.7, roomH - 0.45, 0);
+  [-4.5, 0, 4.5].forEach((pz) => {
+    const col = new THREE.Mesh(track(new THREE.BoxGeometry(0.38, roomH, 0.38)), stoneTrimMat);
+    col.position.set(4.7, roomH / 2, pz);
+    eastWingGroup.add(col);
+  });
+
+  const eastCeil = new THREE.Mesh(track(new THREE.PlaneGeometry(5.8, roomD)), ceilingMat);
+  eastCeil.rotation.x = Math.PI / 2;
+  eastCeil.position.set(7.55, roomH, 0);
+
+  for (let bz = -3.6; bz <= 3.6; bz += 2.4) {
+    const beam = new THREE.Mesh(track(new THREE.BoxGeometry(5.7, 0.3, 0.28)), darkWoodMat);
+    beam.position.set(7.55, roomH - 0.15, bz);
+    eastWingGroup.add(beam);
+  }
+
+  eastWingGroup.add(eastFloor, eastOuterWall, eastOuterWain, eastSouthWall, archLintelE, eastCeil);
+  addWindowToGroup(eastWingGroup, 10.22, 2.45, 1.9, 0);
+  addWindowToGroup(eastWingGroup, 7.6, 2.45, roomD / 2 - 0.18, Math.PI / 2);
+  addSconceToGroup(eastWingGroup, 10.2, 2.15, -1.6, -Math.PI / 2);
+  addSconceToGroup(eastWingGroup, 10.2, 2.15, 0.2, -Math.PI / 2);
+  scene.add(eastWingGroup);
+
+  // North Wall specifically for East Wing when expansionLevel === 1
+  const eastWingNorthClosure = new THREE.Group();
+  const eastNorthWall = new THREE.Mesh(track(new THREE.BoxGeometry(5.8, roomH, 0.35)), wallMat);
+  eastNorthWall.position.set(7.55, roomH / 2, -roomD / 2);
+  const eastNorthWain = new THREE.Mesh(track(new THREE.BoxGeometry(5.6, 1.05, 0.08)), darkWoodMat);
+  eastNorthWain.position.set(7.55, 0.525, -roomD / 2 + 0.19);
+  eastWingNorthClosure.add(eastNorthWall, eastNorthWain);
+  addSconceToGroup(eastWingNorthClosure, 7.6, 2.15, -roomD / 2 + 0.2, 0);
+  scene.add(eastWingNorthClosure);
+
+  // ==================================================================
+  // EXPANSION LEVEL 2: WEST FOUNDRY & NORTH VAULT ANNEX
+  // ==================================================================
+  const westNorthWingGroup = new THREE.Group();
+  const westFloor = new THREE.Mesh(track(new THREE.PlaneGeometry(5.7, 14.5)), wingFloorMat);
+  westFloor.rotation.x = -Math.PI / 2;
+  westFloor.position.set(-7.55, 0.002, -2.35);
+  westFloor.receiveShadow = true;
+
+  const northAnnexFloor = new THREE.Mesh(track(new THREE.PlaneGeometry(15.2, 4.7)), wingFloorMat);
+  northAnnexFloor.rotation.x = -Math.PI / 2;
+  northAnnexFloor.position.set(2.9, 0.002, -7.2);
+  northAnnexFloor.receiveShadow = true;
+
+  const westOuterWall = new THREE.Mesh(track(new THREE.BoxGeometry(0.35, roomH, 14.5)), wallMat);
+  westOuterWall.position.set(-10.4, roomH / 2, -2.35);
+  const westOuterWain = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, 1.05, 14.2)), darkWoodMat);
+  westOuterWain.position.set(-10.21, 0.525, -2.35);
+
+  const westSouthWall = new THREE.Mesh(track(new THREE.BoxGeometry(5.8, roomH, 0.35)), wallMat);
+  westSouthWall.position.set(-7.55, roomH / 2, roomD / 2);
+
+  const fullNorthWall = new THREE.Mesh(track(new THREE.BoxGeometry(20.9, roomH, 0.35)), wallMat);
+  fullNorthWall.position.set(0, roomH / 2, -9.5);
+  const fullNorthWain = new THREE.Mesh(track(new THREE.BoxGeometry(20.5, 1.05, 0.08)), darkWoodMat);
+  fullNorthWain.position.set(0, 0.525, -9.31);
+
+  const eastAnnexWall = new THREE.Mesh(track(new THREE.BoxGeometry(0.35, roomH, 4.7)), wallMat);
+  eastAnnexWall.position.set(10.4, roomH / 2, -7.2);
+
+  const westCeil = new THREE.Mesh(track(new THREE.PlaneGeometry(5.8, 14.6)), ceilingMat);
+  westCeil.rotation.x = Math.PI / 2;
+  westCeil.position.set(-7.55, roomH, -2.35);
+  const northCeil = new THREE.Mesh(track(new THREE.PlaneGeometry(15.2, 4.7)), ceilingMat);
+  northCeil.rotation.x = Math.PI / 2;
+  northCeil.position.set(2.9, roomH, -7.2);
+
+  // Arch pillars between starter hall and West/North expansions
+  const archLintelW = new THREE.Mesh(track(new THREE.BoxGeometry(0.45, 0.9, roomD - 0.4)), darkWoodMat);
+  archLintelW.position.set(-4.7, roomH - 0.45, 0);
+  const archLintelN = new THREE.Mesh(track(new THREE.BoxGeometry(20.2, 0.9, 0.45)), darkWoodMat);
+  archLintelN.position.set(0, roomH - 0.45, -4.9);
+  [
+    [-4.7, 4.5],
+    [-4.7, 0],
+    [-4.7, -4.9],
+    [0, -4.9],
+    [4.7, -4.9],
+  ].forEach(([px, pz]) => {
+    const col = new THREE.Mesh(track(new THREE.BoxGeometry(0.38, roomH, 0.38)), stoneTrimMat);
+    col.position.set(px, roomH / 2, pz);
+    westNorthWingGroup.add(col);
+  });
+
+  westNorthWingGroup.add(
+    westFloor,
+    northAnnexFloor,
+    westOuterWall,
+    westOuterWain,
+    westSouthWall,
+    fullNorthWall,
+    fullNorthWain,
+    eastAnnexWall,
+    westCeil,
+    northCeil,
+    archLintelW,
+    archLintelN
+  );
+  westNorthWingGroup.add(buildWallRack(-9.26));
+  addWindowToGroup(westNorthWingGroup, -7.5, 2.45, roomD / 2 - 0.18, Math.PI / 2);
+  addWindowToGroup(westNorthWingGroup, -10.22, 2.45, -1.2, 0);
+  addSconceToGroup(westNorthWingGroup, -5.2, 2.15, -9.3, 0);
+  addSconceToGroup(westNorthWingGroup, 4.2, 2.15, -9.3, 0);
+  addSconceToGroup(westNorthWingGroup, -10.2, 2.15, 2.0, Math.PI / 2);
+  scene.add(westNorthWingGroup);
+
+  const setExpansionLevel = (level: 0 | 1 | 2) => {
+    starterEastGroup.visible = level === 0;
+    starterWestGroup.visible = level < 2;
+    starterNorthGroup.visible = level < 2;
+
+    eastReserveGroup.visible = level === 0;
+    westNorthReserveGroup.visible = level < 2;
+
+    eastWingGroup.visible = level >= 1;
+    eastWingNorthClosure.visible = level === 1;
+    westNorthWingGroup.visible = level >= 2;
+  };
+  setExpansionLevel(initialExpansionLevel);
 
   const disposeFloorMaps = () => {
     activeFloorMaps.map.dispose();
@@ -623,13 +821,15 @@ export function buildShopEnvironment(
     floorMat.roughnessMap = activeFloorMaps.roughnessMap;
     floorMat.needsUpdate = true;
 
+    wingFloorMat.map = activeFloorMaps.map;
+    wingFloorMat.bumpMap = activeFloorMaps.bumpMap;
+    wingFloorMat.bumpScale = quality === 'high' ? 0.035 : 0;
+    wingFloorMat.needsUpdate = true;
+
     wallMat.map = activeWallMaps.map;
     wallMat.bumpMap = activeWallMaps.bumpMap;
     wallMat.bumpScale = quality === 'high' ? 0.04 : 0;
     wallMat.needsUpdate = true;
-
-    plazaMat.map = activeFloorMaps.map;
-    plazaMat.needsUpdate = true;
   };
 
   return {
@@ -646,7 +846,9 @@ export function buildShopEnvironment(
       leatherMat,
     },
     torches,
+    floorClickMesh,
     setTextureQuality,
+    setExpansionLevel,
     cleanup: () => {
       disposeFloorMaps();
       disposeWallMaps();

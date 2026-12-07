@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react';
-import type { PlacedStation } from '../components/IsometricWorkshop3D';
+import type { PlacedStation, StationType } from '../components/IsometricWorkshop3D';
 import { ALL_BLUEPRINTS, STARTER_BLUEPRINTS } from '../data/blueprints';
 import { ALLOY_RECIPES, MATERIALS } from '../data/materials';
 import { generateRandomNpc, type GeneratedNpc, type NpcTraits } from '../data/npcParts';
@@ -21,6 +21,15 @@ import type {
   RpgItemStats,
   WorkerRole,
 } from '../types/wiki';
+import {
+  DEFAULT_CORE_STATION_TRANSFORMS,
+  getShopInteriorBounds,
+  SHOP_EXPANSION_TIERS,
+  SHOP_FURNITURE_CATALOG,
+  type CoreStationId,
+  type ShopFurnitureKind,
+  type StationTransform,
+} from '../data/shopFurnitureCatalog';
 import { computeRpgBaseValue, getRpgCategory } from '../utils/forgeSimulator';
 
 export type TextureQuality = 'high' | 'performance';
@@ -188,6 +197,20 @@ export interface PlayerXpState {
   hammerTier: number;
 }
 
+export interface PlacedShopFurniture {
+  id: string;
+  catalogId: string;
+  name: string;
+  kind: ShopFurnitureKind;
+  stationType?: StationType;
+  x: number;
+  z: number;
+  rotY: number;
+  slotCapacity: number;
+  displayedGearIds: string[];
+  linkedStationId?: string;
+}
+
 export interface WorkshopSynergies {
   hotAnvils: number;
   quenchedAnvils: number;
@@ -233,6 +256,10 @@ export interface GameState {
   lastLedger: DailyLedgerEntry | null;
   ledgerHistory: DailyLedgerEntry[];
   textureQuality: TextureQuality;
+  textureQualityExplicit?: boolean;
+  shopExpansionLevel: 0 | 1 | 2;
+  coreStationTransforms: Record<CoreStationId, StationTransform>;
+  shopFurniture: PlacedShopFurniture[];
   timeSpeed: TimeSpeed;
   shopClockMinutes: number; // 480 (08:00 AM) to 1320 (10:00 PM)
   customerSeed: number;
@@ -484,7 +511,12 @@ function stationDistance(a: PlacedStation, b: PlacedStation): number {
   return Math.hypot(a.gx - b.gx, a.gz - b.gz);
 }
 
-export function computeWorkshopSynergies(stations: PlacedStation[]): WorkshopSynergies {
+export function computeWorkshopSynergies(
+  stations: PlacedStation[],
+  shopFurniture: PlacedShopFurniture[] = [],
+  expansionLevel: 0 | 1 | 2 = 0,
+  gearVault: VaultGearItem[] = []
+): WorkshopSynergies {
   const furnaces = stations.filter((s) => s.type === 'furnace');
   const anvils = stations.filter((s) => s.type === 'anvil');
   const quenches = stations.filter((s) => s.type === 'quench');
@@ -501,6 +533,17 @@ export function computeWorkshopSynergies(stations: PlacedStation[]): WorkshopSyn
     silos.some((s) => stationDistance(h, s) <= 2.1)
   ).length;
   const southDisplays = shopItems.filter((d) => d.gz >= 5).length;
+
+  const furnitureTraffic = shopFurniture.reduce((sum, f) => {
+    const spec = SHOP_FURNITURE_CATALOG.find((c) => c.id === f.catalogId);
+    const displayedCount = f.displayedGearIds.filter(Boolean).length;
+    const epicBoost = f.displayedGearIds.reduce((acc, gId) => {
+      const g = gearVault.find((v) => v.id === gId);
+      return acc + (g?.auctionEligible ? 4 : 0);
+    }, 0);
+    return sum + (spec?.trafficBonusPct ?? 0) + displayedCount * 6 + epicBoost;
+  }, 0);
+  const expSpec = SHOP_EXPANSION_TIERS[expansionLevel];
 
   let quietDesks = 0;
   let noisyDesks = 0;
@@ -520,7 +563,7 @@ export function computeWorkshopSynergies(stations: PlacedStation[]): WorkshopSyn
     heatRetentionPct: hotAnvils * 12,
     temperPrecisionPct: quenchedAnvils * 10,
     haulingSavingsPct: Math.min(45, fedFurnaces * 15),
-    shopTrafficPct: southDisplays * 18,
+    shopTrafficPct: southDisplays * 18 + furnitureTraffic + (expSpec?.trafficBonusPct ?? 0),
     researchBonusPct: quietDesks * 15 - noisyDesks * 10,
   };
 }
@@ -970,7 +1013,23 @@ function loadInitialGameState(): GameState {
     dailySalesTrack: 0,
     lastLedger: null,
     ledgerHistory: [],
-    textureQuality: 'high',
+    textureQuality: 'performance',
+    textureQualityExplicit: false,
+    shopExpansionLevel: 0,
+    coreStationTransforms: { ...DEFAULT_CORE_STATION_TRANSFORMS },
+    shopFurniture: [
+      {
+        id: 'furn_starter_shelf',
+        catalogId: 'oak_display_shelf',
+        name: 'Oak Display Shelf',
+        kind: 'display_shelf',
+        x: 3.1,
+        z: 2.8,
+        rotY: -Math.PI / 2,
+        slotCapacity: 3,
+        displayedGearIds: [],
+      },
+    ],
     timeSpeed: 1,
     shopClockMinutes: 480,
     customerSeed: 101,
@@ -1054,7 +1113,23 @@ function loadInitialGameState(): GameState {
           dailySalesTrack: typeof parsed.dailySalesTrack === 'number' ? parsed.dailySalesTrack : 0,
           lastLedger: parsed.lastLedger ?? null,
           ledgerHistory: Array.isArray(parsed.ledgerHistory) ? parsed.ledgerHistory : [],
-          textureQuality: parsed.textureQuality === 'performance' ? 'performance' : 'high',
+          textureQuality:
+            parsed.textureQualityExplicit && parsed.textureQuality === 'high'
+              ? 'high'
+              : 'performance',
+          textureQualityExplicit: Boolean(parsed.textureQualityExplicit),
+          shopExpansionLevel:
+            parsed.shopExpansionLevel === 1 || parsed.shopExpansionLevel === 2
+              ? parsed.shopExpansionLevel
+              : 0,
+          coreStationTransforms:
+            parsed.coreStationTransforms && typeof parsed.coreStationTransforms === 'object'
+              ? { ...DEFAULT_CORE_STATION_TRANSFORMS, ...parsed.coreStationTransforms }
+              : { ...DEFAULT_CORE_STATION_TRANSFORMS },
+          shopFurniture:
+            Array.isArray(parsed.shopFurniture)
+              ? parsed.shopFurniture
+              : baseState.shopFurniture,
           timeSpeed:
             parsed.timeSpeed === 0 || parsed.timeSpeed === 1 || parsed.timeSpeed === 2
               ? parsed.timeSpeed
@@ -1177,7 +1252,12 @@ export type GameAction =
       trustDelta: number;
     }
   | { type: 'TOWN_NPC_CHAT'; npcKey: string; currentScore: number }
-  | { type: 'TOWN_NPC_GIFT'; npcKey: string; currentScore: number };
+  | { type: 'TOWN_NPC_GIFT'; npcKey: string; currentScore: number }
+  | { type: 'MOVE_SHOP_OBJECT'; id: string; isCore: boolean; x: number; z: number; rotY?: number }
+  | { type: 'BUY_SHOP_FURNITURE'; catalogId: string }
+  | { type: 'UPGRADE_SHOP_EXPANSION'; targetLevel: 1 | 2 }
+  | { type: 'ASSIGN_SHELF_GEAR'; furnitureId: string; slotIndex: number; gearId: string | null }
+  | { type: 'REFRESH_HIRE_POOL'; costGold: number };
 
 function computeResearchEffortPerDay(state: GameState, synergies: WorkshopSynergies): number {
   const baseEffort = 18;
@@ -1193,7 +1273,8 @@ function computeResearchEffortPerDay(state: GameState, synergies: WorkshopSynerg
     }, 0);
   const arcanumStanding = state.guildStandings['crimson_arcanum'] ?? 0;
   const guildBoost = Math.floor(arcanumStanding * 0.2);
-  return Math.max(8, Math.round(baseEffort * deskFactor + blacksmithEffort + guildBoost));
+  const expResearch = SHOP_EXPANSION_TIERS[state.shopExpansionLevel]?.researchBonus ?? 0;
+  return Math.max(8, Math.round(baseEffort * deskFactor + blacksmithEffort + guildBoost + expResearch));
 }
 
 function computeHearthFuelCost(state: GameState): { goldCost: number; charcoalPotential: number } {
@@ -1205,7 +1286,12 @@ function computeHearthFuelCost(state: GameState): { goldCost: number; charcoalPo
 }
 
 function advanceSingleDay(state: GameState, extraSalesGold = 0): GameState {
-  const synergies = computeWorkshopSynergies(state.workshopStations);
+  const synergies = computeWorkshopSynergies(
+    state.workshopStations,
+    state.shopFurniture,
+    state.shopExpansionLevel,
+    state.gearVault
+  );
   const nextMaterials = { ...state.materials };
   const nextPurities: Record<string, PurityBuckets> = { ...state.materialPurities };
 
@@ -1598,11 +1684,15 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       const target = state.gearVault.find((g) => g.id === action.gearId);
       if (!target) return state;
 
-      // Clear any worker or player loadout references
+      // Clear any worker, shelf display, or player loadout references
       const nextWorkers = state.workers.map((w) => ({
         ...w,
         equippedPrimaryId: w.equippedPrimaryId === action.gearId ? null : w.equippedPrimaryId,
         equippedArmorId: w.equippedArmorId === action.gearId ? null : w.equippedArmorId,
+      }));
+      const nextFurniture = state.shopFurniture.map((f) => ({
+        ...f,
+        displayedGearIds: f.displayedGearIds.map((id) => (id === action.gearId ? '' : id)),
       }));
       const nextLoadout: PlayerLoadout = {
         weaponId: state.playerLoadout.weaponId === action.gearId ? null : state.playerLoadout.weaponId,
@@ -1616,6 +1706,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         fame: Math.max(0, state.fame + action.fameGain),
         gearVault: state.gearVault.filter((g) => g.id !== action.gearId),
         workers: nextWorkers,
+        shopFurniture: nextFurniture,
         playerLoadout: nextLoadout,
       };
 
@@ -1652,7 +1743,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       return { ...state, workshopStations: action.stations };
 
     case 'SET_TEXTURE_QUALITY':
-      return { ...state, textureQuality: action.quality };
+      return { ...state, textureQuality: action.quality, textureQualityExplicit: true };
 
     case 'HIRE_WORKER': {
       const cand = state.hireCandidates.find((c) => c.id === action.candidateId);
@@ -1716,10 +1807,18 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         return g;
       });
 
+      const nextFurniture = action.gearId
+        ? state.shopFurniture.map((f) => ({
+            ...f,
+            displayedGearIds: f.displayedGearIds.map((id) => (id === action.gearId ? '' : id)),
+          }))
+        : state.shopFurniture;
+
       return {
         ...state,
         workers: nextWorkers,
         gearVault: nextVault,
+        shopFurniture: nextFurniture,
       };
     }
 
@@ -1916,6 +2015,10 @@ function gameReducer(state: GameState, action: GameAction): GameState {
           : [...state.completedContractIds, contract.id],
         gearVault: state.gearVault.filter((g) => g.id !== gear.id),
         workers: nextWorkers,
+        shopFurniture: state.shopFurniture.map((f) => ({
+          ...f,
+          displayedGearIds: f.displayedGearIds.map((id) => (id === gear.id ? '' : id)),
+        })),
       };
     }
 
@@ -2051,7 +2154,12 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       const check = evaluateCommissionItemMatch(item, comm);
       if (!check.canDeliver) return state;
 
-      const synergies = computeWorkshopSynergies(state.workshopStations);
+      const synergies = computeWorkshopSynergies(
+        state.workshopStations,
+        state.shopFurniture,
+        state.shopExpansionLevel,
+        state.gearVault
+      );
       const marketSpec =
         DYNAMIC_MARKET_EVENTS.find((e) => e.id === state.activeMarketEvent.eventId) ??
         DYNAMIC_MARKET_EVENTS[0];
@@ -2082,6 +2190,10 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         dailySalesTrack: state.dailySalesTrack + totalGoldEarned,
         fame: state.fame + totalFameGain,
         gearVault: state.gearVault.filter((g) => g.id !== item.id),
+        shopFurniture: state.shopFurniture.map((f) => ({
+          ...f,
+          displayedGearIds: f.displayedGearIds.map((id) => (id === item.id ? '' : id)),
+        })),
         activeCustomer: {
           ...comm,
           deliveredGearIds: nextDelivered,
@@ -2152,6 +2264,205 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       };
     }
 
+    case 'MOVE_SHOP_OBJECT': {
+      const bounds = getShopInteriorBounds(state.shopExpansionLevel);
+      const clampedX = Math.max(bounds.minX + 0.35, Math.min(bounds.maxX - 0.35, action.x));
+      const clampedZ = Math.max(bounds.minZ + 0.35, Math.min(bounds.maxZ - 0.35, action.z));
+
+      if (action.isCore) {
+        const key = action.id as CoreStationId;
+        const prev = state.coreStationTransforms[key];
+        if (!prev) return state;
+        return {
+          ...state,
+          coreStationTransforms: {
+            ...state.coreStationTransforms,
+            [key]: {
+              x: Number(clampedX.toFixed(2)),
+              z: Number(clampedZ.toFixed(2)),
+              rotY: action.rotY !== undefined ? action.rotY : prev.rotY,
+            },
+          },
+        };
+      }
+
+      return {
+        ...state,
+        shopFurniture: state.shopFurniture.map((f) =>
+          f.id === action.id
+            ? {
+                ...f,
+                x: Number(clampedX.toFixed(2)),
+                z: Number(clampedZ.toFixed(2)),
+                rotY: action.rotY !== undefined ? action.rotY : f.rotY,
+              }
+            : f
+        ),
+      };
+    }
+
+    case 'BUY_SHOP_FURNITURE': {
+      const spec = SHOP_FURNITURE_CATALOG.find((c) => c.id === action.catalogId);
+      if (!spec || state.gold < spec.costGold) return state;
+
+      const bounds = getShopInteriorBounds(state.shopExpansionLevel);
+      const occupied = [
+        ...Object.values(state.coreStationTransforms).map((t) => ({ x: t.x, z: t.z })),
+        ...state.shopFurniture.map((f) => ({ x: f.x, z: f.z })),
+      ];
+
+      // Candidate coordinates prioritizing new wing spaces when unlocked
+      const candidateSpots: Array<[number, number]> =
+        state.shopExpansionLevel >= 1
+          ? [
+              [6.2, 1.8],
+              [6.2, -1.6],
+              [8.4, 1.8],
+              [8.4, -1.6],
+              [-6.4, -1.5],
+              [-6.4, 1.5],
+              [0.0, -6.8],
+              [2.6, -6.8],
+              [-2.6, -6.8],
+              [2.2, 3.0],
+              [1.4, -2.8],
+              [-1.4, -1.2],
+            ]
+          : [
+              [2.4, 2.9],
+              [1.8, -3.4],
+              [-2.0, -2.5],
+              [-1.8, 1.4],
+              [2.2, -0.6],
+              [0.4, -2.6],
+            ];
+
+      let spawnX = Math.max(bounds.minX + 0.9, Math.min(bounds.maxX - 0.9, candidateSpots[0][0]));
+      let spawnZ = Math.max(bounds.minZ + 0.9, Math.min(bounds.maxZ - 0.9, candidateSpots[0][1]));
+      for (const [cx, cz] of candidateSpots) {
+        if (cx < bounds.minX + 0.6 || cx > bounds.maxX - 0.6 || cz < bounds.minZ + 0.6 || cz > bounds.maxZ - 0.6) {
+          continue;
+        }
+        const clear = occupied.every((o) => Math.hypot(o.x - cx, o.z - cz) > 1.25);
+        if (clear) {
+          spawnX = cx;
+          spawnZ = cz;
+          break;
+        }
+      }
+
+      const newFurniture: PlacedShopFurniture = {
+        id: `furn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        catalogId: spec.id,
+        name: spec.name,
+        kind: spec.kind,
+        stationType: spec.stationType,
+        x: spawnX,
+        z: spawnZ,
+        rotY: spawnX > 4 ? -Math.PI / 2 : spawnX < -4 ? Math.PI / 2 : 0,
+        slotCapacity: spec.slotCapacity,
+        displayedGearIds: [],
+      };
+
+      let nextStations = state.workshopStations;
+      if (spec.kind === 'workstation' && spec.stationType) {
+        // Also sync onto Isometric Workshop Planner grid
+        let freeGx = 4;
+        let freeGz = 3;
+        outer: for (let gz = 0; gz < 8; gz++) {
+          for (let gx = 0; gx < 8; gx++) {
+            if (!state.workshopStations.some((s) => s.gx === gx && s.gz === gz)) {
+              freeGx = gx;
+              freeGz = gz;
+              break outer;
+            }
+          }
+        }
+        nextStations = [
+          ...state.workshopStations,
+          {
+            id: `ws_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 4)}`,
+            type: spec.stationType,
+            gx: freeGx,
+            gz: freeGz,
+            rotation: 0,
+          },
+        ];
+      }
+
+      return {
+        ...state,
+        gold: state.gold - spec.costGold,
+        shopFurniture: [...state.shopFurniture, newFurniture],
+        workshopStations: nextStations,
+      };
+    }
+
+    case 'UPGRADE_SHOP_EXPANSION': {
+      if (action.targetLevel <= state.shopExpansionLevel) return state;
+      const tier = SHOP_EXPANSION_TIERS[action.targetLevel];
+      if (!tier || state.gold < tier.costGold) return state;
+
+      const nextTransforms = { ...state.coreStationTransforms };
+      if (action.targetLevel >= 1 && nextTransforms.layout_board.x >= 4.0) {
+        nextTransforms.layout_board = { x: 10.15, z: -2.2, rotY: 0 };
+      }
+
+      return {
+        ...state,
+        gold: state.gold - tier.costGold,
+        shopExpansionLevel: action.targetLevel,
+        coreStationTransforms: nextTransforms,
+      };
+    }
+
+    case 'ASSIGN_SHELF_GEAR': {
+      const targetFurn = state.shopFurniture.find((f) => f.id === action.furnitureId);
+      if (!targetFurn || action.slotIndex < 0 || action.slotIndex >= targetFurn.slotCapacity) {
+        return state;
+      }
+
+      if (action.gearId) {
+        const gear = state.gearVault.find((g) => g.id === action.gearId);
+        if (!gear || gear.assignedToWorkerId) return state;
+      }
+
+      const nextFurniture = state.shopFurniture.map((f) => {
+        const slots = Array.from({ length: f.slotCapacity }, (_, idx) => {
+          const existing = f.displayedGearIds[idx] ?? '';
+          if (action.gearId && existing === action.gearId) return '';
+          return existing;
+        });
+        if (f.id === action.furnitureId) {
+          slots[action.slotIndex] = action.gearId ?? '';
+        }
+        return { ...f, displayedGearIds: slots };
+      });
+
+      const displayedSet = new Set(
+        nextFurniture.flatMap((f) => f.displayedGearIds).filter(Boolean)
+      );
+      const nextVault = state.gearVault.map((g) => ({
+        ...g,
+        stockedOnShelf: displayedSet.has(g.id),
+      }));
+
+      return {
+        ...state,
+        shopFurniture: nextFurniture,
+        gearVault: nextVault,
+      };
+    }
+
+    case 'REFRESH_HIRE_POOL': {
+      if (state.gold < action.costGold) return state;
+      return {
+        ...state,
+        gold: state.gold - action.costGold,
+        hireCandidates: generateHirePool(state.day + Math.floor(Math.random() * 500) + 1),
+      };
+    }
+
     default:
       return state;
   }
@@ -2184,6 +2495,11 @@ interface GameStateContextValue {
   sellVaultGear: (gearId: string, saleGold: number, fameGain: number, advanceDay?: boolean) => void;
   repairVaultGear: (gearId: string) => boolean;
   setTextureQuality: (quality: TextureQuality) => void;
+  moveShopObject: (id: string, isCore: boolean, x: number, z: number, rotY?: number) => void;
+  buyShopFurniture: (catalogId: string) => { ok: boolean; message: string };
+  upgradeShopExpansion: (targetLevel: 1 | 2) => { ok: boolean; message: string };
+  assignShelfGear: (furnitureId: string, slotIndex: number, gearId: string | null) => void;
+  refreshHirePool: (costGold?: number) => boolean;
 }
 
 const GameStateContext = createContext<GameStateContextValue | null>(null);
@@ -2209,8 +2525,14 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
   }, [state.timeSpeed]);
 
   const synergies = useMemo(
-    () => computeWorkshopSynergies(state.workshopStations),
-    [state.workshopStations]
+    () =>
+      computeWorkshopSynergies(
+        state.workshopStations,
+        state.shopFurniture,
+        state.shopExpansionLevel,
+        state.gearVault
+      ),
+    [state.workshopStations, state.shopFurniture, state.shopExpansionLevel, state.gearVault]
   );
 
   const activeMarketEventSpec = useMemo(
@@ -2382,6 +2704,47 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
         return true;
       },
       setTextureQuality: (quality) => dispatch({ type: 'SET_TEXTURE_QUALITY', quality }),
+      moveShopObject: (id, isCore, x, z, rotY) =>
+        dispatch({ type: 'MOVE_SHOP_OBJECT', id, isCore, x, z, rotY }),
+      buyShopFurniture: (catalogId) => {
+        const spec = SHOP_FURNITURE_CATALOG.find((c) => c.id === catalogId);
+        if (!spec) return { ok: false, message: 'Catalog item not found.' };
+        if (state.gold < spec.costGold) {
+          return { ok: false, message: `Need ${spec.costGold}g to buy ${spec.name}.` };
+        }
+        dispatch({ type: 'BUY_SHOP_FURNITURE', catalogId });
+        return {
+          ok: true,
+          message: `Purchased ${spec.name} (-${spec.costGold}g) and placed it inside your shop! Toggle Move Mode [M] to reposition anytime.`,
+        };
+      },
+      upgradeShopExpansion: (targetLevel) => {
+        if (targetLevel <= state.shopExpansionLevel) {
+          return { ok: false, message: 'This store wing is already built.' };
+        }
+        if (targetLevel === 2 && state.shopExpansionLevel === 0) {
+          return { ok: false, message: 'Build the East Showroom Gallery Wing (Tier 1) first.' };
+        }
+        const tier = SHOP_EXPANSION_TIERS[targetLevel];
+        if (!tier || state.gold < tier.costGold) {
+          return {
+            ok: false,
+            message: `Need ${tier?.costGold ?? 0}g to expand into ${tier?.name ?? 'next wing'}.`,
+          };
+        }
+        dispatch({ type: 'UPGRADE_SHOP_EXPANSION', targetLevel });
+        return {
+          ok: true,
+          message: `Store Expanded! Built ${tier.name} (-${tier.costGold}g · +${tier.trafficBonusPct}% Show Traffic).`,
+        };
+      },
+      assignShelfGear: (furnitureId, slotIndex, gearId) =>
+        dispatch({ type: 'ASSIGN_SHELF_GEAR', furnitureId, slotIndex, gearId }),
+      refreshHirePool: (costGold = 25) => {
+        if (state.gold < costGold) return false;
+        dispatch({ type: 'REFRESH_HIRE_POOL', costGold });
+        return true;
+      },
     };
   }, [
     state,

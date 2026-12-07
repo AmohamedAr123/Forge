@@ -410,13 +410,27 @@ function paintMaterialIcon(material: Material): string {
       ctx.closePath();
       ctx.fill();
       ctx.restore();
+    } else if (id === 'orichalcum_ore' || id === 'orichalcum_steel') {
+      drawIsoIngot(ctx, 80, 84, 1.06, c, {
+        highlightColor: '#FDE68A',
+        cracks: id === 'orichalcum_steel' ? 'ember' : 'rune',
+        edgeGlow: '#FEF08A',
+      });
+      drawSparks(ctx, '#FBBF24', 18, 23);
+    } else if (id === 'celestial_iridium' || id === 'chrono_void_alloy') {
+      drawIsoIngot(ctx, 80, 84, 1.07, c, {
+        highlightColor: '#E0E7FF',
+        cracks: id === 'chrono_void_alloy' ? 'lightning' : 'star',
+        edgeGlow: '#FFFFFF',
+      });
+      drawSparks(ctx, '#38BDF8', 20, 31);
     } else {
-      // bog_iron, adamant
+      // bog_iron, adamant, malachite_ore
       drawIsoIngot(ctx, 80, 84, 1.05, c, {
         highlightColor: tint(c, 0.45),
         cracks: id === 'adamant' ? 'rune' : undefined,
       });
-      if (id === 'adamant') drawSparks(ctx, '#94A3B8', 8, 17);
+      if (id === 'adamant' || id === 'malachite_ore') drawSparks(ctx, tint(c, 0.4), 8, 17);
     }
   } else if (material.family === 'Hardwoods & Shafts') {
     // Rich 3D Isometric Timber Log / Carved Haft
@@ -721,14 +735,15 @@ function paintMaterialIcon(material: Material): string {
     // FORGE FUELS & FLUXES
     ctx.save();
     ctx.translate(80, 84);
-    if (id === 'star_tallow' || id === 'tempering_oil' || id === 'cold_brine') {
+    if (id === 'star_tallow' || id === 'tempering_oil' || id === 'cold_brine' || id === 'glacial_amber') {
       // Ornate Quench Flask / Vat with Brass Cap & Distinct Liquid Tone
       const isBrine = id === 'cold_brine';
       const isOil = id === 'tempering_oil';
+      const isGlacial = id === 'glacial_amber';
       const fg = ctx.createRadialGradient(-10, -6, 4, 0, 8, 34);
-      fg.addColorStop(0, isBrine ? '#E0F2FE' : isOil ? '#FDE68A' : '#FEF9C3');
-      fg.addColorStop(0.5, isBrine ? '#0284C7' : isOil ? '#D97706' : '#F59E0B');
-      fg.addColorStop(1, isBrine ? '#082F49' : isOil ? '#451A03' : '#78350F');
+      fg.addColorStop(0, isBrine ? '#E0F2FE' : isGlacial ? '#FEF3C7' : isOil ? '#FDE68A' : '#FEF9C3');
+      fg.addColorStop(0.5, isBrine ? '#0284C7' : isGlacial ? '#38BDF8' : isOil ? '#D97706' : '#F59E0B');
+      fg.addColorStop(1, isBrine ? '#082F49' : isGlacial ? '#0C4A6E' : isOil ? '#451A03' : '#78350F');
       ctx.fillStyle = fg;
       ctx.beginPath();
       ctx.arc(0, 10, 30, 0, Math.PI * 2);
@@ -738,7 +753,7 @@ function paintMaterialIcon(material: Material): string {
       ctx.stroke();
 
       // Bottle neck & collar
-      ctx.fillStyle = isBrine ? '#475569' : '#92400E';
+      ctx.fillStyle = isBrine || isGlacial ? '#475569' : '#92400E';
       roundRectPath(ctx, -11, -34, 22, 16, 4);
       ctx.fill();
       ctx.stroke();
@@ -751,11 +766,12 @@ function paintMaterialIcon(material: Material): string {
       ctx.beginPath();
       ctx.ellipse(-11, 0, 6, 12, 0.4, 0, Math.PI * 2);
       ctx.fill();
-      drawSparks(ctx, isBrine ? '#7DD3FC' : isOil ? '#FDBA74' : '#FDE047', 12, 61);
-    } else if (id === 'borax_flux' || id === 'limestone_flux') {
+      drawSparks(ctx, isBrine || isGlacial ? '#7DD3FC' : isOil ? '#FDBA74' : '#FDE047', 12, 61);
+    } else if (id === 'borax_flux' || id === 'limestone_flux' || id === 'nether_sulfur') {
       // Alchemical Bowl overflowing with Sparkling Flux Powder
       const isLime = id === 'limestone_flux';
-      ctx.fillStyle = isLime ? '#475569' : '#64748B';
+      const isSulfur = id === 'nether_sulfur';
+      ctx.fillStyle = isSulfur ? '#7C2D12' : isLime ? '#475569' : '#64748B';
       ctx.beginPath();
       ctx.arc(0, 8, 34, 0, Math.PI);
       ctx.closePath();
@@ -765,9 +781,9 @@ function paintMaterialIcon(material: Material): string {
       ctx.stroke();
 
       const pg = ctx.createRadialGradient(-8, -8, 4, 0, 2, 34);
-      pg.addColorStop(0, isLime ? '#F1F5F9' : '#FFFFFF');
-      pg.addColorStop(0.7, isLime ? '#94A3B8' : '#CBD5E1');
-      pg.addColorStop(1, '#475569');
+      pg.addColorStop(0, isSulfur ? '#FEF08A' : isLime ? '#F1F5F9' : '#FFFFFF');
+      pg.addColorStop(0.7, isSulfur ? '#F59E0B' : isLime ? '#94A3B8' : '#CBD5E1');
+      pg.addColorStop(1, isSulfur ? '#B45309' : '#475569');
       ctx.fillStyle = pg;
       ctx.beginPath();
       ctx.moveTo(-34, 8);
@@ -775,13 +791,18 @@ function paintMaterialIcon(material: Material): string {
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      drawSparks(ctx, isLime ? '#CBD5E1' : '#E0F2FE', 10, 67);
+      drawSparks(ctx, isSulfur ? '#FACC15' : isLime ? '#CBD5E1' : '#E0F2FE', 10, 67);
     } else {
-      // Clustered Faceted Coal / Dragon-Coke Nuggets
+      // Clustered Faceted Coal / Dragon-Coke / World-Soul Coal Nuggets
       const nuggets = [
         { x: -16, y: 10, r: 22, col: c },
         { x: 18, y: 12, r: 20, col: shade(c, 0.85) },
-        { x: 0, y: -12, r: 24, col: id === 'dragon_coke' ? '#B91C1C' : tint(c, 0.12) },
+        {
+          x: 0,
+          y: -12,
+          r: 24,
+          col: id === 'dragon_coke' ? '#B91C1C' : id === 'world_soul_coal' ? '#0284C7' : tint(c, 0.12),
+        },
       ];
       nuggets.forEach((n) => {
         const ng = ctx.createRadialGradient(n.x - 6, n.y - 6, 2, n.x, n.y, n.r);
@@ -802,7 +823,12 @@ function paintMaterialIcon(material: Material): string {
         ctx.stroke();
 
         // Highlight facet
-        ctx.strokeStyle = id === 'dragon_coke' ? '#FDBA74' : 'rgba(255,255,255,0.28)';
+        ctx.strokeStyle =
+          id === 'dragon_coke'
+            ? '#FDBA74'
+            : id === 'world_soul_coal'
+            ? '#7DD3FC'
+            : 'rgba(255,255,255,0.28)';
         ctx.lineWidth = 1.4;
         ctx.beginPath();
         ctx.moveTo(n.x - n.r * 0.6, n.y - n.r * 0.2);
@@ -813,6 +839,8 @@ function paintMaterialIcon(material: Material): string {
 
       if (id === 'dragon_coke') {
         drawSparks(ctx, '#F97316', 16, 71);
+      } else if (id === 'world_soul_coal') {
+        drawSparks(ctx, '#38BDF8', 18, 79);
       }
     }
     ctx.restore();

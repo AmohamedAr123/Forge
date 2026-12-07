@@ -1,23 +1,26 @@
 import { useEffect, useRef, type MutableRefObject } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { MATERIALS } from '../data/materials';
+import type { PlacedShopFurniture, VaultGearItem } from '../context/GameStateContext';
 import type { GeneratedNpc, NpcTraits } from '../data/npcParts';
+import {
+  DEFAULT_CORE_STATION_TRANSFORMS,
+  getShopInteriorBounds,
+  type CoreStationId,
+  type StationTransform,
+} from '../data/shopFurnitureCatalog';
 import { buildOutsideWorld, type WalkingNpcActor } from './outsideWorld3D';
 import { buildShopEnvironment, type TextureQuality } from './shopEnvironment3D';
 import { buildShopCustomer3D, type ShopCustomerRig } from './shopNpc3D';
-import { buildAllShopStations } from './shopStations3D';
+import { buildAllShopStations, buildPurchasedFurnitureGroup } from './shopStations3D';
 
 export type ShopInteractableId =
-  | 'forge_anvil'
-  | 'dictionary_tome'
-  | 'drafting_desk'
-  | 'material_chest'
-  | 'shop_counter'
-  | 'display_pedestal'
-  | 'layout_board'
+  | CoreStationId
   | 'outside_store'
-  | `town_npc_${number}`;
+  | 'furniture_shop'
+  | 'recruit_shop'
+  | `town_npc_${number}`
+  | `furn_${string}`;
 
 export interface ShopInteractableInfo {
   id: ShopInteractableId;
@@ -25,6 +28,8 @@ export interface ShopInteractableInfo {
   subtitle: string;
   actionLabel: string;
   townNpc?: GeneratedNpc;
+  isCore?: boolean;
+  furnitureId?: string;
 }
 
 export const SHOP_INTERACTABLES: Record<string, ShopInteractableInfo> = {
@@ -33,48 +38,67 @@ export const SHOP_INTERACTABLES: Record<string, ShopInteractableInfo> = {
     title: 'Stone Hearth & Master Anvil',
     subtitle: 'Smelt alloys, strike glowing steel, and test heat-risk forging.',
     actionLabel: 'Open Forge Bench',
+    isCore: true,
   },
   dictionary_tome: {
     id: 'dictionary_tome',
     title: 'Codex & Game Dictionary',
     subtitle: 'Search all mechanics, quality rules, weights, and special effects.',
     actionLabel: 'Open Dictionary',
+    isCore: true,
   },
   drafting_desk: {
     id: 'drafting_desk',
     title: 'Research Workstation & Tech Tree',
     subtitle: 'Explore the 6-tier Blueprint Tech Tree and queue time-based drafting research.',
     actionLabel: 'Open Tech Tree',
+    isCore: true,
   },
   material_chest: {
     id: 'material_chest',
     title: 'Workshop Storage Chest (Silo & Vault)',
     subtitle: 'Inspect only your owned materials by purity, gear durability, and auctions.',
     actionLabel: 'Open Storage Chest',
+    isCore: true,
   },
   shop_counter: {
     id: 'shop_counter',
     title: 'Merchant Counter & Visiting NPC',
     subtitle: 'Negotiate prices, fulfill Guild orders, and build real relationships.',
     actionLabel: 'Speak With Customer',
+    isCore: true,
   },
   display_pedestal: {
     id: 'display_pedestal',
     title: 'Grand Set Pedestal & Racks',
     subtitle: 'Inspect armor sets, bundle bonuses, and Epic+ Auction eligibility.',
     actionLabel: 'View Sets & Auctions',
+    isCore: true,
   },
   layout_board: {
     id: 'layout_board',
     title: 'Workshop Floor Plan Board',
     subtitle: 'Rearrange forge stations in Isometric 3D to optimize spatial synergies.',
     actionLabel: 'Open 3D Planner',
+    isCore: true,
   },
   outside_store: {
     id: 'outside_store',
     title: "Alder's Guild Emporium",
     subtitle: 'Buy raw ores, crucible alloys, woods, monster cores & forged gear.',
     actionLabel: 'Browse Town Store',
+  },
+  furniture_shop: {
+    id: 'furniture_shop',
+    title: "Borin's Joinery & Outfitter",
+    subtitle: 'Buy Display Shelves, Weapon Racks, Workstations & Store Expansions.',
+    actionLabel: 'Shop Furniture & Expansions',
+  },
+  recruit_shop: {
+    id: 'recruit_shop',
+    title: 'Crimson Banner Recruitment Hall',
+    subtitle: 'Recruit Blacksmiths, Merchants, Miners & Hunters and outfit crew.',
+    actionLabel: 'Recruit Staff',
   },
 };
 
@@ -102,6 +126,15 @@ interface FirstPersonShop3DProps {
   pointerLockWanted: boolean;
   modalOpen?: boolean;
   textureQuality?: TextureQuality;
+  shopExpansionLevel?: 0 | 1 | 2;
+  coreStationTransforms?: Record<CoreStationId, StationTransform>;
+  shopFurniture?: PlacedShopFurniture[];
+  vaultGear?: VaultGearItem[];
+  moveMode?: boolean;
+  selectedMoveTarget?: { id: string; isCore: boolean } | null;
+  onSelectMoveTarget?: (id: string, isCore: boolean) => void;
+  onPlaceMoveTarget?: (x: number, z: number) => void;
+  onRotateMoveTarget?: () => void;
   touchMoveRef?: MutableRefObject<{ x: number; y: number }>;
   sprintActiveRef?: MutableRefObject<boolean>;
   jumpRequestRef?: MutableRefObject<boolean>;
@@ -114,7 +147,6 @@ interface FirstPersonShop3DProps {
   relockRef?: MutableRefObject<(() => void) | null>;
 }
 
-// Reusable math objects (zero GC in loop)
 const _raycaster = new THREE.Raycaster();
 const _center = new THREE.Vector2(0, 0);
 const _pointer = new THREE.Vector2();
@@ -126,7 +158,16 @@ export function FirstPersonShop3D({
   resetNonce = 0,
   pointerLockWanted,
   modalOpen = false,
-  textureQuality = 'high',
+  textureQuality = 'performance',
+  shopExpansionLevel = 0,
+  coreStationTransforms = DEFAULT_CORE_STATION_TRANSFORMS,
+  shopFurniture = [],
+  vaultGear = [],
+  moveMode = false,
+  selectedMoveTarget = null,
+  onSelectMoveTarget,
+  onPlaceMoveTarget,
+  onRotateMoveTarget,
   touchMoveRef,
   sprintActiveRef,
   jumpRequestRef,
@@ -142,14 +183,33 @@ export function FirstPersonShop3D({
   const onHoverRef = useRef(onHoverChange);
   const onInteractRef = useRef(onInteract);
   const onPointerLockRef = useRef(onPointerLockChange);
+  const onSelectMoveRef = useRef(onSelectMoveTarget);
+  const onPlaceMoveRef = useRef(onPlaceMoveTarget);
+  const onRotateMoveRef = useRef(onRotateMoveTarget);
+
   onHoverRef.current = onHoverChange;
   onInteractRef.current = onInteract;
   onPointerLockRef.current = onPointerLockChange;
+  onSelectMoveRef.current = onSelectMoveTarget;
+  onPlaceMoveRef.current = onPlaceMoveTarget;
+  onRotateMoveRef.current = onRotateMoveTarget;
 
   const pointerLockWantedRef = useRef(pointerLockWanted);
   pointerLockWantedRef.current = pointerLockWanted;
   const modalOpenRef = useRef(modalOpen);
   modalOpenRef.current = modalOpen;
+  const moveModeRef = useRef(moveMode);
+  moveModeRef.current = moveMode;
+  const selectedMoveTargetRef = useRef(selectedMoveTarget);
+  selectedMoveTargetRef.current = selectedMoveTarget;
+  const shopExpansionLevelRef = useRef<0 | 1 | 2>(shopExpansionLevel);
+  shopExpansionLevelRef.current = shopExpansionLevel;
+  const shopFurnitureRef = useRef(shopFurniture);
+  shopFurnitureRef.current = shopFurniture;
+  const coreTransformsRef = useRef(coreStationTransforms);
+  coreTransformsRef.current = coreStationTransforms;
+  const vaultGearRef = useRef(vaultGear);
+  vaultGearRef.current = vaultGear;
 
   const initialTraitsRef = useRef(npcTraits);
   initialTraitsRef.current = npcTraits;
@@ -160,6 +220,9 @@ export function FirstPersonShop3D({
   const lockFnRef = useRef<((want: boolean) => void) | null>(null);
   const rebuildNpcRef = useRef<((traits: NpcTraits) => void) | null>(null);
   const setTextureQualityFnRef = useRef<((quality: TextureQuality) => void) | null>(null);
+  const setExpansionLevelFnRef = useRef<((level: 0 | 1 | 2) => void) | null>(null);
+  const updateCoreTransformsFnRef = useRef<((transforms: Record<CoreStationId, StationTransform>) => void) | null>(null);
+  const rebuildFurnitureFnRef = useRef<((furniture: PlacedShopFurniture[], gear: VaultGearItem[]) => void) | null>(null);
 
   useEffect(() => {
     if (resetNonce > 0) {
@@ -173,8 +236,8 @@ export function FirstPersonShop3D({
     if (modalOpen) {
       clearKeysFnRef.current?.();
     }
-    lockFnRef.current?.(pointerLockWanted && !modalOpen);
-  }, [pointerLockWanted, modalOpen]);
+    lockFnRef.current?.(pointerLockWanted && !modalOpen && !moveMode);
+  }, [pointerLockWanted, modalOpen, moveMode]);
 
   useEffect(() => {
     rebuildNpcRef.current?.(npcTraits);
@@ -183,6 +246,18 @@ export function FirstPersonShop3D({
   useEffect(() => {
     setTextureQualityFnRef.current?.(textureQuality);
   }, [textureQuality]);
+
+  useEffect(() => {
+    setExpansionLevelFnRef.current?.(shopExpansionLevel);
+  }, [shopExpansionLevel]);
+
+  useEffect(() => {
+    updateCoreTransformsFnRef.current?.(coreStationTransforms);
+  }, [coreStationTransforms]);
+
+  useEffect(() => {
+    rebuildFurnitureFnRef.current?.(shopFurniture, vaultGear);
+  }, [shopFurniture, vaultGear]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -207,9 +282,9 @@ export function FirstPersonShop3D({
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x111827);
-    scene.fog = new THREE.FogExp2(0x111827, 0.02);
+    scene.fog = new THREE.FogExp2(0x111827, 0.014);
 
-    const camera = new THREE.PerspectiveCamera(65, width / height, 0.1, 140);
+    const camera = new THREE.PerspectiveCamera(65, width / height, 0.1, 180);
     const eyeHeight = 1.66;
     const playerState = {
       x: 0.25,
@@ -249,18 +324,17 @@ export function FirstPersonShop3D({
     roomEnv.dispose();
     pmrem.dispose();
 
-    // Balanced Lighting (Warm Forge + Cool Twilight + Plaza Lamps)
     const hemi = new THREE.HemisphereLight(0x94a3b8, 0x291d16, 0.8);
     scene.add(hemi);
 
     const keyLight = new THREE.DirectionalLight(0xffddb4, 1.5);
-    keyLight.position.set(6, 11, 10);
+    keyLight.position.set(8, 14, 12);
     keyLight.castShadow = !isSoftwareGl;
     keyLight.shadow.mapSize.set(1024, 1024);
-    keyLight.shadow.camera.left = -16;
-    keyLight.shadow.camera.right = 16;
-    keyLight.shadow.camera.top = 24;
-    keyLight.shadow.camera.bottom = -10;
+    keyLight.shadow.camera.left = -24;
+    keyLight.shadow.camera.right = 24;
+    keyLight.shadow.camera.top = 36;
+    keyLight.shadow.camera.bottom = -14;
     keyLight.shadow.bias = -0.0005;
     keyLight.shadow.normalBias = 0.02;
     scene.add(keyLight);
@@ -274,22 +348,38 @@ export function FirstPersonShop3D({
     scene.add(chandelierLight);
 
     const moonlight = new THREE.DirectionalLight(0x60a5fa, 0.72);
-    moonlight.position.set(-6, 9, 20);
+    moonlight.position.set(-8, 12, 24);
     scene.add(moonlight);
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
     // --------------------------------------------------------
-    // INDOOR SMITHY + STATIONS + OUTSIDE TOWN WORLD
+    // INDOOR SMITHY + CORE STATIONS + PURCHASED FURNITURE + TOWN
     // --------------------------------------------------------
-    const env = buildShopEnvironment(scene, maxAniso, initialTextureQualityRef.current);
+    const env = buildShopEnvironment(
+      scene,
+      maxAniso,
+      initialTextureQualityRef.current,
+      shopExpansionLevelRef.current
+    );
     setTextureQualityFnRef.current = env.setTextureQuality;
-    const stationsData = buildAllShopStations(env.mats, maxAniso);
-    const outside = buildOutsideWorld(scene, env.mats, maxAniso);
 
-    const hitboxes: THREE.Mesh[] = [outside.storeHitbox];
+    const stationsData = buildAllShopStations(env.mats, maxAniso, coreTransformsRef.current);
+    const outside = buildOutsideWorld(scene, env.mats, maxAniso, shopExpansionLevelRef.current);
+
+    setExpansionLevelFnRef.current = (level) => {
+      env.setExpansionLevel(level);
+      outside.setExpansionLevel(level);
+    };
+
+    const baseHitboxes: THREE.Mesh[] = [
+      outside.storeHitbox,
+      outside.furnitureShopHitbox,
+      outside.recruitShopHitbox,
+    ];
     const hitboxDisposables: Array<{ dispose: () => void }> = [];
     let counterGroupRef: THREE.Group | null = null;
+    const coreStationMap = new Map<CoreStationId, THREE.Group>();
 
     stationsData.stations.forEach((st) => {
       st.group.traverse((child) => {
@@ -303,26 +393,98 @@ export function FirstPersonShop3D({
       hitboxDisposables.push(hitGeo, hitMat);
       const hit = new THREE.Mesh(hitGeo, hitMat);
       hit.position.set(st.hitOffset[0], st.hitOffset[1], st.hitOffset[2]);
-      hit.userData = { interactId: st.id };
+      hit.userData = { interactId: st.id, isCore: true };
       st.group.add(hit);
-      hitboxes.push(hit);
+      baseHitboxes.push(hit);
       scene.add(st.group);
+      coreStationMap.set(st.id, st.group);
       if (st.id === 'shop_counter') {
         counterGroupRef = st.group;
       }
     });
 
-    // Register walking town NPC hitboxes
+    updateCoreTransformsFnRef.current = (transforms) => {
+      (Object.keys(transforms) as CoreStationId[]).forEach((key) => {
+        const grp = coreStationMap.get(key);
+        const t = transforms[key];
+        if (!grp || !t) return;
+        const y = key === 'layout_board' ? 1.68 : 0;
+        grp.position.set(t.x, y, t.z);
+        grp.rotation.y = t.rotY;
+      });
+    };
+
+    // Walking Town NPCs
     const walkingMap = new Map<string, WalkingNpcActor>();
     outside.walkingNpcs.forEach((actor) => {
       const id = `town_npc_${actor.npcIndex}`;
       walkingMap.set(id, actor);
-      hitboxes.push(actor.hitbox);
+      baseHitboxes.push(actor.hitbox);
     });
 
-    // --------------------------------------------------------
-    // ARTICULATED 3D VISITING CUSTOMER ACROSS COUNTER
-    // --------------------------------------------------------
+    // Dynamic Purchased Furniture & Shelves Container
+    const furnitureRoot = new THREE.Group();
+    scene.add(furnitureRoot);
+    let furnitureCleanups: Array<() => void> = [];
+    let furnitureHitboxes: THREE.Mesh[] = [];
+    const furnitureMap = new Map<string, PlacedShopFurniture>();
+    let activeHitboxes: THREE.Mesh[] = [...baseHitboxes];
+
+    const rebuildFurniture = (furnitureList: PlacedShopFurniture[], gearList: VaultGearItem[]) => {
+      furnitureCleanups.forEach((fn) => fn());
+      furnitureCleanups = [];
+      furnitureHitboxes = [];
+      furnitureMap.clear();
+      while (furnitureRoot.children.length > 0) {
+        furnitureRoot.remove(furnitureRoot.children[0]);
+      }
+
+      furnitureList.forEach((item) => {
+        furnitureMap.set(item.id, item);
+        const built = buildPurchasedFurnitureGroup(item, gearList, env.mats);
+        built.group.traverse((child) => {
+          if ((child as THREE.Mesh).isMesh) {
+            child.castShadow = true;
+            child.receiveShadow = true;
+          }
+        });
+        const hitGeo = new THREE.BoxGeometry(built.hitSize[0], built.hitSize[1], built.hitSize[2]);
+        const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+        const hit = new THREE.Mesh(hitGeo, hitMat);
+        hit.position.set(built.hitOffset[0], built.hitOffset[1], built.hitOffset[2]);
+        hit.userData = { interactId: item.id, isCore: false };
+        built.group.add(hit);
+
+        furnitureRoot.add(built.group);
+        furnitureHitboxes.push(hit);
+        furnitureCleanups.push(() => {
+          hitGeo.dispose();
+          hitMat.dispose();
+          built.cleanup();
+        });
+      });
+
+      activeHitboxes = [...baseHitboxes, ...furnitureHitboxes];
+    };
+
+    rebuildFurniture(shopFurnitureRef.current, vaultGearRef.current);
+    rebuildFurnitureFnRef.current = rebuildFurniture;
+
+    // Move Mode Gold Selection Halo Ring
+    const selectRingGeo = new THREE.RingGeometry(0.65, 0.85, 28);
+    const selectRingMat = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const selectRing = new THREE.Mesh(selectRingGeo, selectRingMat);
+    selectRing.rotation.x = -Math.PI / 2;
+    selectRing.position.y = 0.04;
+    selectRing.visible = false;
+    scene.add(selectRing);
+
+    // Articulated Visiting Customer
     let activeCustomerRig: ShopCustomerRig | null = null;
     const mountCustomer = (traits: NpcTraits) => {
       if (!counterGroupRef) return;
@@ -343,11 +505,10 @@ export function FirstPersonShop3D({
       counterGroupRef.add(rig.group);
       activeCustomerRig = rig;
     };
-
     mountCustomer(initialTraitsRef.current);
     rebuildNpcRef.current = mountCustomer;
 
-    // Rising Hearth Sparks Pool (InstancedMesh, zero GC)
+    // Rising Hearth Sparks Pool
     const sparkCount = 24;
     const sparkGeo = new THREE.BoxGeometry(0.035, 0.035, 0.035);
     const sparkMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
@@ -364,42 +525,44 @@ export function FirstPersonShop3D({
     const dummy = new THREE.Object3D();
 
     // --------------------------------------------------------
-    // COLLISION SOLVER (Shop Interior -> Doorway -> Town Square)
+    // COLLISION SOLVER (Dynamic Shop Expansions + Furniture + Expanded Town)
     // --------------------------------------------------------
     const resolveCollisions = (nx: number, nz: number): [number, number] => {
-      let px = THREE.MathUtils.clamp(nx, -14.2, 14.2);
-      let pz = THREE.MathUtils.clamp(nz, -2.85, 25.2);
+      let px = THREE.MathUtils.clamp(nx, -26.5, 26.5);
+      let pz = THREE.MathUtils.clamp(nz, -10.5, 43.2);
 
-      // Inside shop bounds & indoor benches
+      const bounds = getShopInteriorBounds(shopExpansionLevelRef.current);
       if (pz < 4.55) {
-        px = THREE.MathUtils.clamp(px, -2.0, 2.5);
-        // Shop counter AABB
-        const cMinX = -1.55;
-        const cMaxX = 1.55;
-        const cMinZ = 2.15;
-        const cMaxZ = 3.35;
-        if (px > cMinX && px < cMaxX && pz > cMinZ && pz < cMaxZ) {
-          const dl = Math.abs(px - cMinX);
-          const dr = Math.abs(cMaxX - px);
-          const dt = Math.abs(pz - cMinZ);
-          const db = Math.abs(cMaxZ - pz);
-          const m = Math.min(dl, dr, dt, db);
-          if (m === dt) pz = cMinZ;
-          else if (m === db) pz = cMaxZ;
-          else if (m === dl) px = cMinX;
-          else px = cMaxX;
+        px = THREE.MathUtils.clamp(px, bounds.minX, bounds.maxX);
+        pz = THREE.MathUtils.clamp(pz, bounds.minZ, 4.55);
+
+        // Collide gently with shop counter
+        const cnt = coreTransformsRef.current.shop_counter;
+        if (cnt) {
+          const dx = px - cnt.x;
+          const dz = pz - cnt.z;
+          const d = Math.hypot(dx, dz);
+          if (d < 1.15 && d > 0.001) {
+            px = cnt.x + (dx / d) * 1.15;
+            pz = cnt.z + (dz / d) * 1.15;
+          }
         }
-        // Customer standing behind counter
-        const cdx = px - 0.05;
-        const cdz = pz - 3.87;
-        const cDist = Math.hypot(cdx, cdz);
-        if (cDist < 0.65 && cDist > 0.001) {
-          px = 0.05 + (cdx / cDist) * 0.65;
-          pz = 3.87 + (cdz / cDist) * 0.65;
+
+        // Collide gently with placed furniture & shelves
+        const furn = shopFurnitureRef.current;
+        for (let i = 0; i < furn.length; i++) {
+          const f = furn[i];
+          const dx = px - f.x;
+          const dz = pz - f.z;
+          const d = Math.hypot(dx, dz);
+          const minR = 0.72;
+          if (d < minR && d > 0.001) {
+            px = f.x + (dx / d) * minR;
+            pz = f.z + (dz / d) * minR;
+          }
         }
       }
 
-      // Doorway funnel + Exterior building AABBs
       for (let i = 0; i < outside.aabbObstacles.length; i++) {
         const b = outside.aabbObstacles[i];
         if (px > b.minX && px < b.maxX && pz > b.minZ && pz < b.maxZ) {
@@ -415,7 +578,6 @@ export function FirstPersonShop3D({
         }
       }
 
-      // Circular obstacles (Fountain, Trees, Lamps, Wagon)
       for (let i = 0; i < outside.circleObstacles.length; i++) {
         const c = outside.circleObstacles[i];
         const dx = px - c.x;
@@ -463,7 +625,7 @@ export function FirstPersonShop3D({
 
     if (relockRef) {
       relockRef.current = () => {
-        if (!pointerLockWantedRef.current) return;
+        if (!pointerLockWantedRef.current || moveModeRef.current) return;
         try {
           if (document.pointerLockElement !== renderer.domElement) {
             renderer.domElement.requestPointerLock?.();
@@ -479,16 +641,15 @@ export function FirstPersonShop3D({
     };
     document.addEventListener('pointerlockchange', onPointerLockChangeEvt);
 
-    // Attempt initial lock if permitted by browser/iframe
-    if (pointerLockWantedRef.current && !modalOpenRef.current) {
+    if (pointerLockWantedRef.current && !modalOpenRef.current && !moveModeRef.current) {
       try {
         renderer.domElement.requestPointerLock?.();
       } catch {
-        // Browser requires user click gesture first
+        // Browser requires click first
       }
     }
 
-    const resolveHoverInfo = (id: ShopInteractableId): ShopInteractableInfo | null => {
+    const resolveHoverInfo = (id: ShopInteractableId, isCore?: boolean): ShopInteractableInfo | null => {
       if (id.startsWith('town_npc_')) {
         const actor = walkingMap.get(id);
         if (!actor) return null;
@@ -500,10 +661,44 @@ export function FirstPersonShop3D({
           townNpc: actor.data,
         };
       }
-      return SHOP_INTERACTABLES[id] ?? null;
+      const furn = furnitureMap.get(id);
+      if (furn) {
+        const count = furn.displayedGearIds.filter(Boolean).length;
+        const isShowcase = furn.slotCapacity > 0;
+        return {
+          id,
+          title: furn.name,
+          subtitle: isShowcase
+            ? `Showcasing ${count}/${furn.slotCapacity} crafted items (+${count * 6}% Shop Traffic)`
+            : 'Purchased workshop station synced with Isometric Floor Layout.',
+          actionLabel: moveModeRef.current
+            ? 'Select to Move'
+            : isShowcase
+            ? 'Manage Displayed Gear'
+            : 'Open Workshop Planner',
+          isCore: false,
+          furnitureId: furn.id,
+        };
+      }
+      const base = SHOP_INTERACTABLES[id];
+      if (!base) return null;
+      if (moveModeRef.current && isCore) {
+        return {
+          ...base,
+          actionLabel: 'Select Station to Move',
+        };
+      }
+      return base;
     };
 
-    const triggerInteract = (id: ShopInteractableId) => {
+    const triggerInteract = (id: ShopInteractableId, isCore?: boolean) => {
+      if (moveModeRef.current) {
+        if (isCore || furnitureMap.has(id)) {
+          onSelectMoveRef.current?.(id, Boolean(isCore));
+        }
+        return;
+      }
+
       if (id.startsWith('town_npc_')) {
         const actor = walkingMap.get(id);
         onInteractRef.current(id, actor?.data);
@@ -515,17 +710,39 @@ export function FirstPersonShop3D({
     const runRaycast = (ndcX: number, ndcY: number) => {
       _pointer.set(ndcX, ndcY);
       _raycaster.setFromCamera(_pointer, camera);
-      const hits = _raycaster.intersectObjects(hitboxes, false);
-      const next =
-        hits.length > 0 && hits[0].distance < 8.5
-          ? (hits[0].object.userData.interactId as ShopInteractableId)
-          : null;
+      const hits = _raycaster.intersectObjects(activeHitboxes, false);
+      const hitObj = hits.length > 0 && hits[0].distance < 10.5 ? hits[0].object : null;
+      const next = hitObj ? (hitObj.userData.interactId as ShopInteractableId) : null;
+      const isCore = hitObj ? Boolean(hitObj.userData.isCore) : false;
+
       if (next !== lastHoveredId) {
         lastHoveredId = next;
-        onHoverRef.current(next ? resolveHoverInfo(next) : null);
+        onHoverRef.current(next ? resolveHoverInfo(next, isCore) : null);
       }
-      renderer.domElement.style.cursor = next ? 'pointer' : 'grab';
-      return next;
+      renderer.domElement.style.cursor = next ? 'pointer' : moveModeRef.current ? 'crosshair' : 'grab';
+      return { id: next, isCore };
+    };
+
+    const tryHandleFloorPlacement = (ndcX: number, ndcY: number) => {
+      if (!moveModeRef.current || !selectedMoveTargetRef.current) return false;
+      _pointer.set(ndcX, ndcY);
+      _raycaster.setFromCamera(_pointer, camera);
+      const floorHits = _raycaster.intersectObject(env.floorClickMesh, false);
+      if (floorHits.length > 0 && floorHits[0].distance < 16) {
+        const pt = floorHits[0].point;
+        const bounds = getShopInteriorBounds(shopExpansionLevelRef.current);
+        let snapX = Math.round(pt.x * 4) / 4;
+        let snapZ = Math.round(pt.z * 4) / 4;
+        snapX = THREE.MathUtils.clamp(snapX, bounds.minX + 0.45, bounds.maxX - 0.45);
+        snapZ = THREE.MathUtils.clamp(snapZ, bounds.minZ + 0.45, bounds.maxZ - 0.45);
+        // Keep central doorway passage clear
+        if (Math.abs(snapX) < 1.35 && snapZ > 3.55) {
+          snapZ = 3.55;
+        }
+        onPlaceMoveRef.current?.(snapX, snapZ);
+        return true;
+      }
+      return false;
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -536,7 +753,11 @@ export function FirstPersonShop3D({
       }
       keys[e.code] = true;
       if (e.code === 'KeyF' && lastHoveredId) {
-        triggerInteract(lastHoveredId);
+        const isCore = Boolean(SHOP_INTERACTABLES[lastHoveredId]?.isCore);
+        triggerInteract(lastHoveredId, isCore);
+      }
+      if (e.code === 'KeyR' && moveModeRef.current && selectedMoveTargetRef.current) {
+        onRotateMoveRef.current?.();
       }
     };
 
@@ -548,6 +769,7 @@ export function FirstPersonShop3D({
       if (modalOpenRef.current) return;
       if (
         pointerLockWantedRef.current &&
+        !moveModeRef.current &&
         e.pointerType !== 'touch' &&
         document.pointerLockElement !== renderer.domElement
       ) {
@@ -562,7 +784,7 @@ export function FirstPersonShop3D({
       try {
         renderer.domElement.setPointerCapture?.(e.pointerId);
       } catch {
-        // ignore capture errors
+        // ignore
       }
       downX = e.clientX;
       downY = e.clientY;
@@ -621,20 +843,31 @@ export function FirstPersonShop3D({
           renderer.domElement.releasePointerCapture(e.pointerId);
         }
       } catch {
-        // ignore capture errors
+        // ignore
       }
       const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
       activePointerId = null;
       if (moved <= 8) {
-        if (document.pointerLockElement === renderer.domElement) {
-          const id = runRaycast(0, 0);
-          if (id) triggerInteract(id);
-        } else {
+        let nx = 0;
+        let ny = 0;
+        if (document.pointerLockElement !== renderer.domElement) {
           const rect = renderer.domElement.getBoundingClientRect();
-          const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-          const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-          const id = runRaycast(nx, ny);
-          if (id) triggerInteract(id);
+          nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+          ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        }
+        const res = runRaycast(nx, ny);
+        if (res.id) {
+          if (
+            moveModeRef.current &&
+            selectedMoveTargetRef.current &&
+            res.id === selectedMoveTargetRef.current.id
+          ) {
+            onRotateMoveRef.current?.();
+          } else {
+            triggerInteract(res.id, res.isCore);
+          }
+        } else if (moveModeRef.current && selectedMoveTargetRef.current) {
+          tryHandleFloorPlacement(nx, ny);
         }
       }
     };
@@ -751,7 +984,8 @@ export function FirstPersonShop3D({
       }
 
       const isMoving = mag > 0.04;
-      const isSprinting = controlsActive && Boolean(keys['ShiftLeft'] || keys['ShiftRight'] || sprintActiveRef?.current);
+      const isSprinting =
+        controlsActive && Boolean(keys['ShiftLeft'] || keys['ShiftRight'] || sprintActiveRef?.current);
 
       if (isMoving) {
         playerState.targetX = null;
@@ -815,21 +1049,53 @@ export function FirstPersonShop3D({
         }
       }
 
-      // Lighting & Indoor Sparks
+      // Move Mode Selection Halo Indicator
+      const selTarget = selectedMoveTargetRef.current;
+      if (moveModeRef.current && selTarget) {
+        let tx = 0;
+        let tz = 0;
+        let found = false;
+        if (selTarget.isCore) {
+          const ct = coreTransformsRef.current[selTarget.id as CoreStationId];
+          if (ct) {
+            tx = ct.x;
+            tz = ct.z;
+            found = true;
+          }
+        } else {
+          const ft = shopFurnitureRef.current.find((f) => f.id === selTarget.id);
+          if (ft) {
+            tx = ft.x;
+            tz = ft.z;
+            found = true;
+          }
+        }
+        selectRing.visible = found;
+        if (found) {
+          selectRing.position.set(tx, 0.04, tz);
+          const pulse = 1 + Math.sin(elapsed * 5) * 0.08;
+          selectRing.scale.set(pulse, pulse, 1);
+        }
+      } else {
+        selectRing.visible = false;
+      }
+
+      const forgeTf = coreTransformsRef.current.forge_anvil;
+      hearthLight.position.set(forgeTf.x, 1.5, forgeTf.z - 0.6);
       hearthLight.intensity = 4.2 + Math.sin(elapsed * 7.5) * 0.65 + Math.cos(elapsed * 13) * 0.25;
       chandelierLight.intensity = 2.35 + Math.sin(elapsed * 4.2) * 0.2;
       for (let i = 0; i < env.torches.length; i++) {
         env.torches[i].intensity = 1.75 + Math.sin(elapsed * 8.2 + i * 1.9) * 0.28;
       }
 
-      // Indoor Customer Idle & Head Tracking
       if (activeCustomerRig) {
+        const cnt = coreTransformsRef.current.shop_counter;
         activeCustomerRig.torsoPivot.position.y = 0.84 + Math.sin(elapsed * 2.1) * 0.01;
         activeCustomerRig.armRightPivot.rotation.x = Math.sin(elapsed * 1.5) * 0.055;
         activeCustomerRig.armLeftPivot.rotation.x = -Math.sin(elapsed * 1.5) * 0.035;
 
-        const dx = playerState.x - 0.05;
-        const dz = 3.87 - playerState.z;
+        const dx = playerState.x - (cnt.x + 0.05);
+        const dz = cnt.z + 1.12 - playerState.z;
         const desiredHeadYaw = THREE.MathUtils.clamp(Math.atan2(-dx, Math.max(0.4, dz)), -0.55, 0.55);
         activeCustomerRig.headPivot.rotation.y = THREE.MathUtils.damp(
           activeCustomerRig.headPivot.rotation.y,
@@ -839,7 +1105,6 @@ export function FirstPersonShop3D({
         );
       }
 
-      // Outside Living World & Walking Town NPCs
       outside.update(elapsed, delta, playerState.x, playerState.z);
 
       scene.traverse((obj) => {
@@ -852,9 +1117,9 @@ export function FirstPersonShop3D({
         const s = sparkSeeds[i];
         const phase = (elapsed * s.speed + s.offset) % 1;
         dummy.position.set(
-          -3.3 + s.rx * 0.48 + Math.sin(elapsed * 3 + i) * 0.08,
+          forgeTf.x - 0.2 + s.rx * 0.48 + Math.sin(elapsed * 3 + i) * 0.08,
           0.95 + phase * 1.7,
-          -1.1 + s.rz * 0.65
+          forgeTf.z - 0.5 + s.rz * 0.65
         );
         const sc = 1 - phase * 0.7;
         dummy.scale.set(sc, sc, sc);
@@ -888,6 +1153,9 @@ export function FirstPersonShop3D({
       disposed = true;
       rebuildNpcRef.current = null;
       setTextureQualityFnRef.current = null;
+      setExpansionLevelFnRef.current = null;
+      updateCoreTransformsFnRef.current = null;
+      rebuildFurnitureFnRef.current = null;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       timer.disconnect();
@@ -906,10 +1174,13 @@ export function FirstPersonShop3D({
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
 
       activeCustomerRig?.cleanup();
+      furnitureCleanups.forEach((fn) => fn());
       outside.cleanup();
       stationsData.cleanup();
       env.cleanup();
       hitboxDisposables.forEach((d) => d.dispose());
+      selectRingGeo.dispose();
+      selectRingMat.dispose();
       sparkGeo.dispose();
       sparkMat.dispose();
       renderer.dispose();

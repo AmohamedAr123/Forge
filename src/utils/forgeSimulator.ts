@@ -41,6 +41,16 @@ export interface ForgeSimInputs {
   executionSkill: number; // 0 to 100 simulated heat & hammer timing
 }
 
+export interface QualityClassForecast {
+  qualityClass: QualityClassId;
+  probabilityPct: number;
+  minPower: number;
+  maxPower: number;
+  valueEstimateMin: number;
+  valueEstimateMax: number;
+  isHazy: boolean;
+}
+
 export interface ForgeProjection {
   materialCost: number;
   projectedPowerMin: number;
@@ -50,6 +60,10 @@ export interface ForgeProjection {
   slagRiskPercent: number;
   epicPlusOddsPercent: number;
   readinessDelta: number;
+  appraisalSkill: number;
+  appraisalRank: string;
+  appraisalMarginPct: number;
+  classForecasts: QualityClassForecast[];
   traitOdds: { trait: string; probability: number; source: string }[];
   heatMatchWarning: string | null;
   projectedCategory: RpgItemStats['category'];
@@ -179,12 +193,13 @@ function getBaseWeaponSpeedAndRange(typeId: EquipmentTypeId): { speed: number; r
 function getFuelMaxHeat(fuel: Material): number {
   if (fuel.id === 'wood_charcoal') return 55;
   if (fuel.id === 'deep_coal') return 82;
-  if (fuel.id === 'dragon_coke') return 100;
+  if (fuel.id === 'dragon_coke' || fuel.id === 'world_soul_coal') return 100;
   return 78;
 }
 
 function getFluxMitigation(flux?: Material | null): { slagReduction: number; instabilityScale: number } {
   if (!flux) return { slagReduction: 0, instabilityScale: 1.0 };
+  if (flux.id === 'nether_sulfur') return { slagReduction: 14, instabilityScale: 0.68 };
   if (flux.id === 'borax_flux') return { slagReduction: 12, instabilityScale: 0.72 };
   if (flux.id === 'limestone_flux') return { slagReduction: 5, instabilityScale: 0.88 };
   return { slagReduction: Math.max(0, -flux.instability), instabilityScale: 0.85 };
@@ -200,6 +215,9 @@ function getQuenchModifiers(quench?: Material | null): {
   }
   if (quench.id === 'star_tallow') {
     return { crackMitigation: 15, traitAwakenBonus: 16, preventsObsidianChip: true };
+  }
+  if (quench.id === 'glacial_amber') {
+    return { crackMitigation: 11, traitAwakenBonus: 12, preventsObsidianChip: true };
   }
   if (quench.id === 'tempering_oil') {
     return { crackMitigation: 9, traitAwakenBonus: 9, preventsObsidianChip: true };
@@ -259,51 +277,108 @@ function deriveElementAndStatusFromSlots(
       critBonus += 4 * pMult;
     }
 
-    if (id === 'embersteel' || id === 'blazemithril' || id === 'cinder_heart' || id === 'drake_carapace' || id === 'sunstone') {
-      fireScore += (id === 'cinder_heart' ? 18 : 11) * pMult;
-      critDmgBonus += 14 * pMult;
-      magicBonus += 12 * pMult;
+    if (
+      id === 'embersteel' ||
+      id === 'blazemithril' ||
+      id === 'cinder_heart' ||
+      id === 'drake_carapace' ||
+      id === 'sunstone' ||
+      id === 'orichalcum_ore' ||
+      id === 'orichalcum_steel' ||
+      id === 'phoenix_ash_plume' ||
+      id === 'pyroclast_ruby' ||
+      id === 'pyrite_dust'
+    ) {
+      const fireW =
+        id === 'phoenix_ash_plume'
+          ? 22
+          : id === 'cinder_heart' || id === 'orichalcum_steel'
+          ? 18
+          : id === 'pyrite_dust'
+          ? 5
+          : 12;
+      fireScore += fireW * pMult;
+      critDmgBonus += (id === 'pyrite_dust' ? 6 : 15) * pMult;
+      magicBonus += (id === 'pyrite_dust' ? 4 : 13) * pMult;
+      if (id === 'phoenix_ash_plume') lifestealScore += 4 * pMult;
     }
-    if (id === 'frostsilver' || id === 'glacial_obsidian' || id === 'frost_marrow') {
-      iceScore += (id === 'frost_marrow' ? 17 : 10) * pMult;
-      critBonus += 5 * pMult;
-      magicBonus += 10 * pMult;
+    if (id === 'frostsilver' || id === 'glacial_obsidian' || id === 'frost_marrow' || id === 'glacier_heart') {
+      iceScore += (id === 'glacier_heart' ? 23 : id === 'frost_marrow' ? 17 : 10) * pMult;
+      critBonus += (id === 'glacier_heart' ? 8 : 5) * pMult;
+      magicBonus += (id === 'glacier_heart' ? 16 : 10) * pMult;
+      if (id === 'glacier_heart') stunScore += 7 * pMult;
     }
-    if (id === 'storm_gland') {
-      lightningScore += 18 * pMult;
-      speedMod += 0.18 * pMult;
-      stunScore += 9 * pMult;
-      magicBonus += 14 * pMult;
+    if (id === 'storm_gland' || id === 'malachite_ore') {
+      lightningScore += (id === 'storm_gland' ? 18 : 6) * pMult;
+      speedMod += (id === 'storm_gland' ? 0.18 : 0.06) * pMult;
+      stunScore += (id === 'storm_gland' ? 9 : 3) * pMult;
+      magicBonus += (id === 'storm_gland' ? 14 : 6) * pMult;
     }
     if (id === 'venom_sac' || id === 'basilisk_hide') {
       poisonScore += 14 * pMult;
       bleedScore += 5 * pMult;
       critBonus += 4 * pMult;
     }
-    if (id === 'silver_alloy' || id === 'void_titanium' || id === 'star_iron' || id === 'astral_adamant' || id === 'sapphire' || id === 'astral_quartz' || id === 'heart_ebony') {
-      arcaneScore += (s.material.tier * 2.6) * pMult;
-      magicBonus += (s.material.tier * 4.5) * pMult;
-      if (id === 'star_iron' || id === 'astral_adamant') critDmgBonus += 24 * pMult;
+    if (
+      id === 'silver_alloy' ||
+      id === 'void_titanium' ||
+      id === 'star_iron' ||
+      id === 'astral_adamant' ||
+      id === 'sapphire' ||
+      id === 'astral_quartz' ||
+      id === 'heart_ebony' ||
+      id === 'celestial_iridium' ||
+      id === 'chrono_void_alloy' ||
+      id === 'lumina_sap' ||
+      id === 'chronos_core' ||
+      id === 'void_opal'
+    ) {
+      arcaneScore += s.material.tier * 2.8 * pMult;
+      magicBonus += s.material.tier * 4.8 * pMult;
+      if (id === 'star_iron' || id === 'astral_adamant' || id === 'celestial_iridium') {
+        critDmgBonus += 24 * pMult;
+      }
+      if (id === 'chronos_core' || id === 'chrono_void_alloy') {
+        speedMod += 0.2 * pMult;
+        critBonus += 9 * pMult;
+        penBonus += 14 * pMult;
+      }
     }
-    if (id === 'carbon_steel' || id === 'bloodoak' || id === 'bloodstone') {
-      bleedScore += (id === 'bloodstone' ? 12 : 7) * pMult;
+    if (
+      id === 'carbon_steel' ||
+      id === 'bloodoak' ||
+      id === 'bloodstone' ||
+      id === 'alpha_tusk_ivory' ||
+      id === 'chitin_plate'
+    ) {
+      bleedScore += (id === 'bloodstone' ? 12 : id === 'chitin_plate' ? 10 : 7) * pMult;
+      if (id === 'chitin_plate') penBonus += 8 * pMult;
     }
-    if (id === 'obsidian_iron' || id === 'glacial_obsidian') {
-      penBonus += 14 * pMult;
+    if (id === 'obsidian_iron' || id === 'glacial_obsidian' || id === 'celestial_iridium') {
+      penBonus += (id === 'celestial_iridium' ? 20 : 14) * pMult;
       if (id === 'obsidian_iron') durabilityMod -= 14;
+      if (id === 'celestial_iridium') durabilityMod += 28 * pMult;
     }
-    if (id === 'titan_spark' || id === 'adamant' || id === 'ironbark' || id === 'bronze') {
-      stunScore += (id === 'titan_spark' ? 12 : 5) * pMult;
+    if (id === 'titan_spark' || id === 'adamant' || id === 'ironbark' || id === 'bronze' || id === 'alpha_tusk_ivory') {
+      stunScore += (id === 'titan_spark' ? 12 : 6) * pMult;
       durabilityMod += 14 * pMult;
     }
-    if (id === 'bloodoak' || id === 'bloodstone' || id === 'abyssal_shard') {
-      lifestealScore += id === 'abyssal_shard' ? 9 * pMult : 4 * pMult;
+    if (id === 'bloodoak' || id === 'bloodstone' || id === 'abyssal_shard' || id === 'shadow_pelt' || id === 'void_opal') {
+      lifestealScore +=
+        id === 'abyssal_shard' ? 9 * pMult : id === 'void_opal' || id === 'shadow_pelt' ? 6 * pMult : 4 * pMult;
     }
-    if (id === 'garnet') {
-      critBonus += 8 * pMult;
-      critDmgBonus += 18 * pMult;
+    if (id === 'garnet' || id === 'pyroclast_ruby') {
+      critBonus += (id === 'pyroclast_ruby' ? 11 : 8) * pMult;
+      critDmgBonus += (id === 'pyroclast_ruby' ? 26 : 18) * pMult;
     }
-    if (id === 'mithril' || id === 'blazemithril' || id === 'whisperwillow' || id === 'astral_silk') {
+    if (
+      id === 'mithril' ||
+      id === 'blazemithril' ||
+      id === 'whisperwillow' ||
+      id === 'astral_silk' ||
+      id === 'celestial_cypress' ||
+      id === 'shadow_pelt'
+    ) {
       speedMod += 0.14 * pMult;
       critBonus += 6 * pMult;
     }
@@ -605,6 +680,136 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
       ? `Defense · Magic Res · Block Chance & Power`
       : `Defense · Magic Res · Max Health · Dodge`;
 
+  // Smith Appraisal Precision Skill (0-100): higher smith XP & hammer tighten forecast bands
+  const appraisalSkill = Math.max(
+    5,
+    Math.min(
+      100,
+      Math.round(
+        mainXp * 0.4 +
+          typeXp * 0.32 +
+          blueprintXp * 0.28 +
+          hammerTier * 3.2 +
+          staffQualityBonus * 0.25
+      )
+    )
+  );
+  const appraisalRank =
+    appraisalSkill >= 85
+      ? 'Grandmaster Appraisal'
+      : appraisalSkill >= 60
+      ? 'Master Appraiser'
+      : appraisalSkill >= 35
+      ? 'Seasoned Estimator'
+      : 'Novice Eye';
+  const appraisalMarginPct = Math.max(3, Math.round((100 - appraisalSkill) * 0.36 + 3));
+
+  // Class-dependent probability & min-max bounds
+  const executionSkill = input.executionSkill;
+  const adjustedSlagThreshold = Math.max(
+    1,
+    Math.min(95, slagRiskPercent + (55 - executionSkill) * 0.42)
+  );
+  const skillPart = executionSkill * 0.55;
+  const readinessPart = Math.max(-15, Math.min(35, readinessDelta * 0.45));
+  const hammerPart = hammerTier * 3.2;
+  const bpMasteryPart = Math.min(18, blueprintXp * 0.35);
+  const quenchPart = quenchMod.traitAwakenBonus * 0.25 + temperSyn * 0.15 + staffQualityBonus * 0.35;
+  const deterministicScore =
+    24 + skillPart + readinessPart + hammerPart + bpMasteryPart + quenchPart + riskCeiling * 0.65;
+
+  const classWeights: Record<QualityClassId, number> = {
+    Ruined: adjustedSlagThreshold,
+    Common: 0,
+    Uncommon: 0,
+    Rare: 0,
+    'Very Rare': 0,
+    Epic: 0,
+    Unique: 0,
+    Legendary: 0,
+    Mysterious: 0,
+  };
+
+  const samples = 40;
+  const nonSlagPool = Math.max(0, 100 - adjustedSlagThreshold);
+  for (let i = 0; i < samples; i++) {
+    const u = (i + 0.5) / samples;
+    const score = Math.round(deterministicScore + (u - 0.38) * 34);
+    const share = nonSlagPool / samples;
+    if (score >= 122) {
+      classWeights.Mysterious += share * 0.35;
+      classWeights.Legendary += share * 0.65;
+    } else if (score >= 112) {
+      classWeights.Legendary += share;
+    } else if (score >= 98) {
+      classWeights.Unique += share;
+    } else if (score >= 84) {
+      classWeights.Epic += share;
+    } else if (score >= 68) {
+      classWeights['Very Rare'] += share;
+    } else if (score >= 52) {
+      classWeights.Rare += share;
+    } else if (score >= 36) {
+      classWeights.Uncommon += share;
+    } else {
+      classWeights.Common += share;
+    }
+  }
+
+  const midPower = (projectedPowerMin + projectedPowerMax) / 2;
+  const err = appraisalMarginPct / 100;
+
+  const classForecasts: QualityClassForecast[] = QUALITY_CLASSES.map((qSpec) => {
+    const qc = qSpec.id;
+    const [execMin, execMax] = QUALITY_EXEC_MULT[qc];
+    const trueMin = Math.max(
+      2,
+      Math.round(midPower * 0.88 * (qc === 'Ruined' ? 0.55 : execMin * 0.88))
+    );
+    const trueMax = Math.max(
+      trueMin + 1,
+      Math.round(midPower * 1.06 * (qc === 'Ruined' ? 0.55 : execMax * 0.88))
+    );
+    const minPower = Math.max(2, Math.round(trueMin * (1 - err * 0.85)));
+    const maxPower = Math.max(minPower + 2, Math.round(trueMax * (1 + err * 0.95)));
+
+    const valMult = QUALITY_VALUE_MULT[qc];
+    const baseEstMin = Math.max(6, Math.round((minPower * 3.1 + materialCost * 0.32) * valMult * 0.85));
+    const baseEstMax = Math.max(baseEstMin + 4, Math.round((maxPower * 3.4 + materialCost * 0.45) * valMult * 1.12));
+
+    const isHazy =
+      (qc === 'Mysterious' && appraisalSkill < 70) ||
+      (qc === 'Legendary' && appraisalSkill < 50) ||
+      (qc === 'Unique' && appraisalSkill < 30);
+
+    return {
+      qualityClass: qc,
+      probabilityPct: Math.round(classWeights[qc]),
+      minPower,
+      maxPower,
+      valueEstimateMin: baseEstMin,
+      valueEstimateMax: baseEstMax,
+      isHazy,
+    };
+  });
+
+  // Normalize rounded probabilities to sum cleanly to 100%
+  const sumPct = classForecasts.reduce((acc, c) => acc + c.probabilityPct, 0);
+  if (sumPct !== 100 && classForecasts.length > 0) {
+    let bestIdx = 1;
+    let bestProb = -1;
+    classForecasts.forEach((c, idx) => {
+      if (c.probabilityPct > bestProb) {
+        bestProb = c.probabilityPct;
+        bestIdx = idx;
+      }
+    });
+    classForecasts[bestIdx].probabilityPct = Math.max(
+      0,
+      classForecasts[bestIdx].probabilityPct + (100 - sumPct)
+    );
+  }
+
   return {
     materialCost,
     projectedPowerMin,
@@ -614,6 +819,10 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     slagRiskPercent,
     epicPlusOddsPercent,
     readinessDelta,
+    appraisalSkill,
+    appraisalRank,
+    appraisalMarginPct,
+    classForecasts,
     traitOdds,
     heatMatchWarning,
     projectedCategory: category,

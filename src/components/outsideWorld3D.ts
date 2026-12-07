@@ -51,8 +51,7 @@ function createSkyDomeTexture(): THREE.CanvasTexture {
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 1024, 512);
 
-  // Subtle twilight stars
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < 280; i++) {
     const sx = seededRand(i * 3 + 1) * 1024;
     const sy = seededRand(i * 5 + 2) * 320;
     const sr = 0.6 + seededRand(i * 7 + 3) * 1.4;
@@ -63,7 +62,6 @@ function createSkyDomeTexture(): THREE.CanvasTexture {
     ctx.fill();
   }
 
-  // Crescent Moon
   ctx.fillStyle = '#FEF3C7';
   ctx.beginPath();
   ctx.arc(780, 130, 22, 0, Math.PI * 2);
@@ -79,7 +77,7 @@ function createSkyDomeTexture(): THREE.CanvasTexture {
 }
 
 function createCobblePlazaTextures(maxAniso: number) {
-  const size = 1024;
+  const size = 512;
   const albedo = document.createElement('canvas');
   albedo.width = size;
   albedo.height = size;
@@ -95,8 +93,8 @@ function createCobblePlazaTextures(maxAniso: number) {
   bCtx.fillStyle = '#202020';
   bCtx.fillRect(0, 0, size, size);
 
-  const rows = 14;
-  const cols = 14;
+  const rows = 10;
+  const cols = 10;
   const cw = size / cols;
   const ch = size / rows;
 
@@ -104,26 +102,26 @@ function createCobblePlazaTextures(maxAniso: number) {
     const shift = (r % 2) * (cw * 0.5);
     for (let c = -1; c <= cols; c++) {
       const s = r * 47 + c * 23;
-      const x = c * cw + shift + 3;
-      const y = r * ch + 3;
-      const w = cw - 6;
-      const h = ch - 6;
+      const x = c * cw + shift + 2;
+      const y = r * ch + 2;
+      const w = cw - 4;
+      const h = ch - 4;
 
       const v = 32 + Math.floor(seededRand(s) * 22);
       const moss = seededRand(s + 9) > 0.8 ? 8 : 0;
       ctx.fillStyle = `rgb(${v + 4}, ${v + 5 + moss}, ${v + 12})`;
       ctx.beginPath();
-      ctx.roundRect(x, y, w, h, 8);
+      ctx.roundRect(x, y, w, h, 5);
       ctx.fill();
 
       ctx.strokeStyle = 'rgba(255,255,255,0.06)';
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1;
       ctx.stroke();
 
       const bh = 160 + Math.floor(seededRand(s + 2) * 65);
       bCtx.fillStyle = `rgb(${bh},${bh},${bh})`;
       bCtx.beginPath();
-      bCtx.roundRect(x + 2, y + 2, w - 4, h - 4, 8);
+      bCtx.roundRect(x + 1, y + 1, w - 2, h - 2, 5);
       bCtx.fill();
     }
   }
@@ -131,18 +129,18 @@ function createCobblePlazaTextures(maxAniso: number) {
   const map = new THREE.CanvasTexture(albedo);
   map.colorSpace = THREE.SRGBColorSpace;
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set(5, 4);
+  map.repeat.set(9, 8);
   map.anisotropy = maxAniso;
 
   const bumpMap = new THREE.CanvasTexture(bump);
   bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.repeat.set(5, 4);
+  bumpMap.repeat.set(9, 8);
   bumpMap.anisotropy = maxAniso;
 
   return { map, bumpMap };
 }
 
-function createAwningTexture(maxAniso: number): THREE.CanvasTexture {
+function createAwningTexture(stripeHex: string, maxAniso: number): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 256;
@@ -150,7 +148,7 @@ function createAwningTexture(maxAniso: number): THREE.CanvasTexture {
   const stripes = 8;
   const sw = 512 / stripes;
   for (let i = 0; i < stripes; i++) {
-    ctx.fillStyle = i % 2 === 0 ? '#881337' : '#E7D7B9';
+    ctx.fillStyle = i % 2 === 0 ? stripeHex : '#E7D7B9';
     ctx.fillRect(i * sw, 0, sw, 256);
   }
   ctx.fillStyle = '#D97706';
@@ -161,20 +159,20 @@ function createAwningTexture(maxAniso: number): THREE.CanvasTexture {
   return tex;
 }
 
-function createSignTexture(title: string, sub: string, maxAniso: number): THREE.CanvasTexture {
+function createSignTexture(title: string, sub: string, maxAniso: number, bgHex = '#2B1B10'): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 192;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#2B1B10';
+  ctx.fillStyle = bgHex;
   ctx.fillRect(0, 0, 512, 192);
   ctx.strokeStyle = '#D97706';
   ctx.lineWidth = 10;
   ctx.strokeRect(10, 10, 492, 172);
   ctx.fillStyle = '#FDE68A';
-  ctx.font = 'bold 42px Georgia, serif';
+  ctx.font = 'bold 40px Georgia, serif';
   ctx.textAlign = 'center';
-  ctx.fillText(title, 256, 88);
+  ctx.fillText(title, 256, 86);
   ctx.fillStyle = '#CBD5E1';
   ctx.font = '24px Georgia, serif';
   ctx.fillText(sub, 256, 138);
@@ -184,15 +182,37 @@ function createSignTexture(title: string, sub: string, maxAniso: number): THREE.
   return tex;
 }
 
+function getSmithyWallAabbs(expansionLevel: 0 | 1 | 2): AabbObstacle[] {
+  const minX = expansionLevel >= 2 ? -10.8 : -5.1;
+  const maxX = expansionLevel >= 1 ? 10.8 : 5.1;
+  const minZ = expansionLevel >= 2 ? -9.85 : -5.2;
+
+  return [
+    // South front wall with central doorway |x| < 1.9
+    { minX, maxX: -1.9, minZ: 4.55, maxZ: 5.35 },
+    { minX: 1.9, maxX, minZ: 4.55, maxZ: 5.35 },
+    // West exterior perimeter
+    { minX, maxX: minX + 0.75, minZ, maxZ: 5.2 },
+    // East exterior perimeter
+    { minX: maxX - 0.75, maxX, minZ, maxZ: 5.2 },
+    // North exterior perimeter
+    { minX, maxX, minZ, maxZ: minZ + 0.75 },
+  ];
+}
+
 export function buildOutsideWorld(
   scene: THREE.Scene,
   mats: ShopEnvironmentMaterials,
-  maxAniso: number
+  maxAniso: number,
+  initialExpansionLevel: 0 | 1 | 2 = 0
 ): {
   walkingNpcs: WalkingNpcActor[];
   storeHitbox: THREE.Mesh;
+  furnitureShopHitbox: THREE.Mesh;
+  recruitShopHitbox: THREE.Mesh;
   aabbObstacles: AabbObstacle[];
   circleObstacles: CircleObstacle[];
+  setExpansionLevel: (level: 0 | 1 | 2) => void;
   update: (elapsed: number, delta: number, playerX: number, playerZ: number) => void;
   cleanup: () => void;
 } {
@@ -210,20 +230,20 @@ export function buildOutsideWorld(
     return t;
   };
 
+  const townAabbObstacles: AabbObstacle[] = [];
   const aabbObstacles: AabbObstacle[] = [];
   const circleObstacles: CircleObstacle[] = [];
 
-  // 1. Twilight Sky Dome
+  // 1. Twilight Sky Dome & Larger Guild District Ground
   const skyTex = trackTex(createSkyDomeTexture());
   const skyMat = trackMat(new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false }));
-  const skyDome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(62, 24, 16)), skyMat);
+  const skyDome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(110, 24, 16)), skyMat);
   scene.add(skyDome);
 
-  // 2. Meadow Grass Floor + Cobblestone Town Square
-  const meadowMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x1a261b, roughness: 0.96, metalness: 0.0 }));
-  const meadow = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(110, 110)), meadowMat);
+  const meadowMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x18241a, roughness: 0.96, metalness: 0.0 }));
+  const meadow = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(170, 170)), meadowMat);
   meadow.rotation.x = -Math.PI / 2;
-  meadow.position.set(0, -0.06, 15);
+  meadow.position.set(0, -0.06, 18);
   meadow.receiveShadow = true;
   scene.add(meadow);
 
@@ -239,15 +259,18 @@ export function buildOutsideWorld(
       metalness: 0.06,
     })
   );
-  const plaza = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(34, 25)), plazaMat);
+  const plaza = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(60, 52)), plazaMat);
   plaza.rotation.x = -Math.PI / 2;
-  plaza.position.set(0, -0.02, 16.5);
+  plaza.position.set(0, -0.02, 22);
   plaza.receiveShadow = true;
   scene.add(plaza);
 
-  // 3. Smithy Exterior Roof, Chimney & Hanging Sign (So looking back at your shop looks heroic!)
+  // 2. Smithy Exterior Roofs (Base + Lv 1 East Wing + Lv 2 West/North Wings)
   const roofMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x2a2d3a, roughness: 0.84, metalness: 0.1 }));
+  const roofAccentMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.82, metalness: 0.12 }));
   const plasterMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x8f826c, roughness: 0.9, metalness: 0.02 }));
+  const slateMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.86, metalness: 0.14 }));
+
   const roofSlopeL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.6, 0.25, 10.6)), roofMat);
   roofSlopeL.position.set(-2.45, 5.45, 0);
   roofSlopeL.rotation.z = 0.44;
@@ -262,7 +285,28 @@ export function buildOutsideWorld(
   extChimney.position.set(-3.95, 5.8, -1.1);
   scene.add(roofSlopeL, roofSlopeR, gableFront, extChimney);
 
-  // Hanging Smithy Sign beside front door
+  const eastWingRoof = new THREE.Group();
+  const eastRoofDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.4, 0.26, 10.6)), roofAccentMat);
+  eastRoofDeck.position.set(7.65, 5.15, 0);
+  eastRoofDeck.rotation.z = -0.32;
+  const eastGable = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(3.5, 1.6, 4)), plasterMat);
+  eastGable.rotation.y = Math.PI / 4;
+  eastGable.scale.set(1.4, 1, 0.08);
+  eastGable.position.set(7.6, 5.0, 4.92);
+  eastWingRoof.add(eastRoofDeck, eastGable);
+  scene.add(eastWingRoof);
+
+  const westNorthWingRoof = new THREE.Group();
+  const westRoofDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.4, 0.26, 15.2)), roofAccentMat);
+  westRoofDeck.position.set(-7.65, 5.15, -2.35);
+  westRoofDeck.rotation.z = 0.32;
+  const northRoofDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(21.4, 0.28, 5.6)), slateMat);
+  northRoofDeck.position.set(0, 5.2, -7.2);
+  northRoofDeck.rotation.x = 0.3;
+  westNorthWingRoof.add(westRoofDeck, northRoofDeck);
+  scene.add(westNorthWingRoof);
+
+  // Hanging Smithy Sign
   const signTex = trackTex(createSignTexture('EMBER & ANVIL', 'Master Smithy', maxAniso));
   const signBoardMat = trackMat(new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.72 }));
   const signPost = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 3.1, 0.14)), mats.timberMat);
@@ -273,16 +317,9 @@ export function buildOutsideWorld(
   signBoard.position.set(-2.05, 2.62, 5.4);
   scene.add(signPost, signArm, signBoard);
 
-  // Smithy Exterior Wall Colliders (Allow passage ONLY through doorway |x| < 1.9 at z = 4.9)
-  aabbObstacles.push({ minX: -5.1, maxX: -1.9, minZ: 4.55, maxZ: 5.35 });
-  aabbObstacles.push({ minX: 1.9, maxX: 5.1, minZ: 4.55, maxZ: 5.35 });
-  aabbObstacles.push({ minX: -5.1, maxX: -4.45, minZ: -5.2, maxZ: 5.2 });
-  aabbObstacles.push({ minX: 4.45, maxX: 5.1, minZ: -5.2, maxZ: 5.2 });
-  aabbObstacles.push({ minX: -5.1, maxX: 5.1, minZ: -5.2, maxZ: -4.45 });
-
-  // 4. Central Octagonal Stone Fountain + Animated Water Spout (x=0, z=14.8)
+  // 3. Central Octagonal Stone Fountain + Water Spout (x=0, z=15.0)
   const fountainGroup = new THREE.Group();
-  fountainGroup.position.set(0, 0, 14.8);
+  fountainGroup.position.set(0, 0, 15.0);
   const fPts = [
     new THREE.Vector2(0.01, 0),
     new THREE.Vector2(2.15, 0),
@@ -305,9 +342,8 @@ export function buildOutsideWorld(
   fFinial.userData.isSpinning = true;
   fountainGroup.add(fountainStone, fWater, fFinial);
   scene.add(fountainGroup);
-  circleObstacles.push({ x: 0, z: 14.8, r: 2.35 });
+  circleObstacles.push({ x: 0, z: 15.0, r: 2.35 });
 
-  // Animated Fountain Water Droplets
   const dropCount = 24;
   const dropGeo = trackGeo(new THREE.SphereGeometry(0.045, 6, 6));
   const dropMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xbae6fd }));
@@ -315,17 +351,16 @@ export function buildOutsideWorld(
   dropInst.frustumCulled = false;
   scene.add(dropInst);
 
-  // 5. OUTSIDE STORE: "Alder's Guild Armory & Material Exchange" (x = -7.6, z = 14.2)
+  // 4. OUTSIDE STORE: "Alder's Guild Emporium" (x = -10.8, z = 14.2)
   const storeGroup = new THREE.Group();
-  storeGroup.position.set(-7.6, 0, 14.2);
-  storeGroup.rotation.y = Math.PI / 2; // Faces +X into town square
+  storeGroup.position.set(-10.8, 0, 14.2);
+  storeGroup.rotation.y = Math.PI / 2;
 
-  const awningTex = trackTex(createAwningTexture(maxAniso));
+  const awningTex = trackTex(createAwningTexture('#881337', maxAniso));
   const awningMat = trackMat(new THREE.MeshStandardMaterial({ map: awningTex, roughness: 0.85, side: THREE.DoubleSide }));
   const storeSignTex = trackTex(createSignTexture("ALDER'S EMPORIUM", 'Ores & Forged Gear', maxAniso));
   const storeSignMat = trackMat(new THREE.MeshStandardMaterial({ map: storeSignTex, roughness: 0.72 }));
 
-  // Floor deck & counter
   const stallDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.4, 0.14, 2.8)), mats.timberMat);
   stallDeck.position.y = 0.07;
   const stallCounter = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.8, 1.0, 0.72)), mats.timberMat);
@@ -333,7 +368,6 @@ export function buildOutsideWorld(
   const counterTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.0, 0.1, 0.88)), mats.timberMat);
   counterTop.position.set(0, 1.15, 0.85);
 
-  // 4 Timber Stall Posts + Sloped Striped Awning + Header Sign
   [
     [-1.95, -1.1],
     [1.95, -1.1],
@@ -350,7 +384,6 @@ export function buildOutsideWorld(
   const storeSign = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.1, 0.62, 0.08)), storeSignMat);
   storeSign.position.set(0, 2.48, 1.38);
 
-  // Store Goods Display (Ingot stacks, crystals, forged weapons rack)
   const ingotStack1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.45, 0.18, 0.24)), mats.brassMat);
   ingotStack1.position.set(-1.1, 1.28, 0.85);
   const ingotStack2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.45, 0.18, 0.24)), mats.steelMat);
@@ -362,7 +395,6 @@ export function buildOutsideWorld(
   const barrel1 = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.32, 0.28, 0.82, 12)), mats.timberMat);
   barrel1.position.set(-1.55, 0.48, 1.45);
 
-  // Side Weapon Rack showcasing Forged Swords & Shield
   const rackPost = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.5, 1.5, 0.12)), mats.timberMat);
   rackPost.position.set(-0.6, 1.25, -1.05);
   [-0.95, -0.55, -0.15].forEach((bx) => {
@@ -376,7 +408,6 @@ export function buildOutsideWorld(
   displayShield.rotation.x = Math.PI / 2;
   displayShield.position.set(0.75, 1.42, -0.92);
 
-  // 3D Shopkeeper NPC standing behind the outside store counter
   const merchantRig = buildShopCustomer3D({
     skinTone: '#D49A73',
     faceShape: 1,
@@ -412,26 +443,155 @@ export function buildOutsideWorld(
     merchantRig.group
   );
 
-  // Store interactive hitbox
-  const storeHitGeo = trackGeo(new THREE.BoxGeometry(4.4, 2.8, 3.0));
-  const storeHitMat = trackMat(new THREE.MeshBasicMaterial({ visible: false }));
-  const storeHitbox = new THREE.Mesh(storeHitGeo, storeHitMat);
+  const storeHitbox = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(4.4, 2.8, 3.0)),
+    trackMat(new THREE.MeshBasicMaterial({ visible: false }))
+  );
   storeHitbox.position.set(0, 1.4, 0.2);
   storeHitbox.userData = { interactId: 'outside_store' };
   storeGroup.add(storeHitbox);
-
-  storeGroup.traverse((c) => {
-    if ((c as THREE.Mesh).isMesh) {
-      c.castShadow = true;
-      c.receiveShadow = true;
-    }
-  });
   scene.add(storeGroup);
-  aabbObstacles.push({ minX: -9.5, maxX: -5.8, minZ: 11.8, maxZ: 16.6 });
+  townAabbObstacles.push({ minX: -12.7, maxX: -8.9, minZ: 11.8, maxZ: 16.6 });
 
-  // 6. TIMBER TAVERN ("The Quenched Tankard", East Plaza x=11.4, z=13.8)
+  // 5. NEW TOWN SHOP: "BORIN'S JOINERY & WORKSHOP OUTFITTER" (Workstations & Furniture, x=11.4, z=13.8)
+  const furnShopGroup = new THREE.Group();
+  furnShopGroup.position.set(11.4, 0, 13.8);
+  furnShopGroup.rotation.y = -Math.PI / 2;
+
+  const furnAwningTex = trackTex(createAwningTexture('#14532D', maxAniso));
+  const furnAwningMat = trackMat(new THREE.MeshStandardMaterial({ map: furnAwningTex, roughness: 0.84, side: THREE.DoubleSide }));
+  const furnSignTex = trackTex(createSignTexture("BORIN'S JOINERY", 'Shelves & Workstations', maxAniso, '#17251A'));
+  const furnSignMat = trackMat(new THREE.MeshStandardMaterial({ map: furnSignTex, roughness: 0.72 }));
+
+  const fWorkshopBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.6, 3.1, 4.0)), plasterMat);
+  fWorkshopBody.position.set(0, 1.55, -0.8);
+  const fRoof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(4.6, 2.1, 4)), roofMat);
+  fRoof.rotation.y = Math.PI / 4;
+  fRoof.position.set(0, 4.05, -0.8);
+  const fPorchDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.2, 0.14, 2.2)), mats.timberMat);
+  fPorchDeck.position.set(0, 0.07, 1.8);
+  const fAwning = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.2, 0.08, 2.3)), furnAwningMat);
+  fAwning.position.set(0, 2.65, 1.75);
+  fAwning.rotation.x = 0.24;
+  const fSign = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.6, 0.68, 0.08)), furnSignMat);
+  fSign.position.set(0, 2.8, 2.85);
+
+  // Sample 3D Shelf, Anvil & Crucible showcased on porch
+  const sampleShelf = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.1, 1.5, 0.42)), mats.timberMat);
+  sampleShelf.position.set(-1.6, 0.9, 1.6);
+  const sampleAnvil = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.6, 0.55, 0.4)), mats.steelMat);
+  sampleAnvil.position.set(1.65, 0.42, 1.8);
+  const samplePed = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.28, 0.34, 0.85, 8)), mats.stoneTrimMat);
+  samplePed.position.set(0.95, 0.52, 1.9);
+  const sampleOrb = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.18, 1)), mats.crystalMat);
+  sampleOrb.position.set(0.95, 1.15, 1.9);
+  sampleOrb.userData.isSpinning = true;
+
+  const carpenterRig = buildShopCustomer3D({
+    skinTone: '#C88D66',
+    faceShape: 2,
+    eyeStyle: 2,
+    eyeColor: '#22C55E',
+    browStyle: 2,
+    noseStyle: 1,
+    mouthStyle: 1,
+    hairStyle: 5,
+    hairColor: '#7C2D12',
+    beardStyle: 3,
+    scarOrMark: 0,
+    outfitStyle: 2,
+    outfitColor: '#14532D',
+    cloakOrPauldron: 2,
+    hatOrHelm: 0,
+    propItem: 1,
+  });
+  carpenterRig.group.position.set(-0.2, 0.14, 1.55);
+
+  const furnitureShopHitbox = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(5.6, 3.2, 4.6)),
+    trackMat(new THREE.MeshBasicMaterial({ visible: false }))
+  );
+  furnitureShopHitbox.position.set(0, 1.6, 0.9);
+  furnitureShopHitbox.userData = { interactId: 'furniture_shop' };
+
+  furnShopGroup.add(
+    fWorkshopBody,
+    fRoof,
+    fPorchDeck,
+    fAwning,
+    fSign,
+    sampleShelf,
+    sampleAnvil,
+    samplePed,
+    sampleOrb,
+    carpenterRig.group,
+    furnitureShopHitbox
+  );
+  scene.add(furnShopGroup);
+  townAabbObstacles.push({ minX: 8.6, maxX: 14.3, minZ: 10.6, maxZ: 17.0 });
+
+  // 6. NEW TOWN BUILDING: "CRIMSON BANNER RECRUITMENT HALL" (Hire Workers, x = -12.6, z = 26.8)
+  const recruitGroup = new THREE.Group();
+  recruitGroup.position.set(-12.6, 0, 26.8);
+  recruitGroup.rotation.y = Math.PI / 2;
+
+  const recSignTex = trackTex(createSignTexture('GUILD RECRUITMENT', 'Hire Smiths & Hunters', maxAniso, '#3B0D14'));
+  const recSignMat = trackMat(new THREE.MeshStandardMaterial({ map: recSignTex, roughness: 0.72 }));
+
+  const rStoneBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.2, 2.0, 5.2)), mats.stoneTrimMat);
+  rStoneBase.position.set(0, 1.0, -0.4);
+  const rUpper = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.5, 2.4, 5.5)), plasterMat);
+  rUpper.position.set(0, 3.2, -0.4);
+  const rRoof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(5.6, 2.4, 4)), roofMat);
+  rRoof.rotation.y = Math.PI / 4;
+  rRoof.position.set(0, 5.55, -0.4);
+
+  const rDesk = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.8, 0.95, 0.8)), mats.timberMat);
+  rDesk.position.set(0, 0.48, 2.95);
+  const rSign = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.0, 0.76, 0.1)), recSignMat);
+  rSign.position.set(0, 3.05, 2.42);
+
+  [-2.2, 2.2].forEach((bx) => {
+    const rBanner = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.65, 2.1, 0.06)), mats.velvetMat);
+    rBanner.position.set(bx, 2.6, 2.42);
+    recruitGroup.add(rBanner);
+  });
+
+  const quartermasterRig = buildShopCustomer3D({
+    skinTone: '#DFAC8B',
+    faceShape: 0,
+    eyeStyle: 1,
+    eyeColor: '#DC2626',
+    browStyle: 3,
+    noseStyle: 2,
+    mouthStyle: 3,
+    hairStyle: 6,
+    hairColor: '#1E293B',
+    beardStyle: 4,
+    scarOrMark: 2,
+    outfitStyle: 8,
+    outfitColor: '#7F1D1D',
+    cloakOrPauldron: 4,
+    hatOrHelm: 3,
+    propItem: 2,
+  });
+  quartermasterRig.group.position.set(0, 0, 2.25);
+
+  const recruitShopHitbox = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(7.5, 4.2, 6.6)),
+    trackMat(new THREE.MeshBasicMaterial({ visible: false }))
+  );
+  recruitShopHitbox.position.set(0, 2.1, 0.5);
+  recruitShopHitbox.userData = { interactId: 'recruit_shop' };
+
+  recruitGroup.add(rStoneBase, rUpper, rRoof, rDesk, rSign, quartermasterRig.group, recruitShopHitbox);
+  scene.add(recruitGroup);
+  townAabbObstacles.push({ minX: -16.2, maxX: -8.9, minZ: 22.8, maxZ: 30.8 });
+
+  // 7. ADDITIONAL TOWN BUILDINGS (Tavern, Arcanum Observatory, Assay Office, Stables, Foundry Yard)
+  // The Quenched Tankard Tavern (x = 14.8, z = 26.5)
   const tavern = new THREE.Group();
-  tavern.position.set(11.4, 0, 13.8);
+  tavern.position.set(14.8, 0, 26.5);
   tavern.rotation.y = -Math.PI / 2;
   const tavStone = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.8, 1.6, 4.8)), mats.stoneTrimMat);
   tavStone.position.y = 0.8;
@@ -449,33 +609,87 @@ export function buildOutsideWorld(
   });
   tavern.add(tavStone, tavUpper, tavRoof, tavDoor);
   scene.add(tavern);
-  aabbObstacles.push({ minX: 8.5, maxX: 14.5, minZ: 10.2, maxZ: 17.4 });
+  townAabbObstacles.push({ minX: 11.8, maxX: 17.8, minZ: 22.7, maxZ: 30.3 });
 
-  // 7. GUILD ARCHWAY & WAVING HERALDIC BANNERS (South Avenue z=27.2)
+  // Arcanum Crystal Observatory (x = -20.5, z = 6.5)
+  const observatory = new THREE.Group();
+  observatory.position.set(-20.5, 0, 6.5);
+  const obsBase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(3.1, 3.5, 5.2, 8)), mats.stoneTrimMat);
+  obsBase.position.y = 2.6;
+  const obsDome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(3.2, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2)), slateMat);
+  obsDome.position.y = 5.2;
+  const obsCrystal = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.65, 0)), mats.crystalMat);
+  obsCrystal.position.y = 9.0;
+  obsCrystal.userData.isSpinning = true;
+  observatory.add(obsBase, obsDome, obsCrystal);
+  scene.add(observatory);
+  circleObstacles.push({ x: -20.5, z: 6.5, r: 3.7 });
+
+  // Miner's Assay Office (x = 20.5, z = 5.5)
+  const assayHouse = new THREE.Group();
+  assayHouse.position.set(20.5, 0, 5.5);
+  const assayBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.4, 3.0, 4.6)), mats.stoneTrimMat);
+  assayBody.position.y = 1.5;
+  const assayRoof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(4.4, 2.0, 4)), roofMat);
+  assayRoof.rotation.y = Math.PI / 4;
+  assayRoof.position.y = 4.0;
+  const oreHeap = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.95, 1)), mats.stoneTrimMat);
+  oreHeap.position.set(-3.1, 0.5, 1.2);
+  assayHouse.add(assayBody, assayRoof, oreHeap);
+  scene.add(assayHouse);
+  townAabbObstacles.push({ minX: 17.2, maxX: 23.5, minZ: 2.8, maxZ: 8.2 });
+
+  // Caravan Stables (x = -20.5, z = 19.5)
+  const stables = new THREE.Group();
+  stables.position.set(-20.5, 0, 19.5);
+  const stBarn = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.6, 2.9, 6.4)), mats.timberMat);
+  stBarn.position.y = 1.45;
+  const stRoof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(5.0, 2.1, 4)), roofMat);
+  stRoof.rotation.y = Math.PI / 4;
+  stRoof.position.y = 3.9;
+  stables.add(stBarn, stRoof);
+  scene.add(stables);
+  townAabbObstacles.push({ minX: -23.6, maxX: -17.4, minZ: 16.0, maxZ: 23.0 });
+
+  // Outdoor Guild Foundry Yard (x = 20.5, z = 19.5)
+  const foundryYard = new THREE.Group();
+  foundryYard.position.set(20.5, 0, 19.5);
+  const fShed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.2, 3.2, 5.4)), mats.stoneTrimMat);
+  fShed.position.y = 1.6;
+  const fShedRoof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(4.4, 2.0, 4)), roofAccentMat);
+  fShedRoof.rotation.y = Math.PI / 4;
+  fShedRoof.position.y = 4.2;
+  const fStack = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.55, 0.72, 6.2, 8)), mats.ironMat);
+  fStack.position.set(1.6, 3.1, -1.5);
+  foundryYard.add(fShed, fShedRoof, fStack);
+  scene.add(foundryYard);
+  townAabbObstacles.push({ minX: 17.6, maxX: 23.4, minZ: 16.4, maxZ: 22.6 });
+
+  // 8. CITADEL SOUTH GATEHOUSE & WAVING BANNERS (z = 38.5)
   const gateGroup = new THREE.Group();
-  gateGroup.position.set(0, 0, 27.2);
-  [-2.6, 2.6].forEach((gx) => {
-    const tower = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.8, 5.2, 1.8)), mats.stoneTrimMat);
-    tower.position.set(gx, 2.6, 0);
-    const cap = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(1.5, 1.6, 4)), roofMat);
+  gateGroup.position.set(0, 0, 38.5);
+  [-3.2, 3.2].forEach((gx) => {
+    const tower = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.1, 5.8, 2.1)), mats.stoneTrimMat);
+    tower.position.set(gx, 2.9, 0);
+    const cap = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(1.75, 1.8, 4)), roofMat);
     cap.rotation.y = Math.PI / 4;
-    cap.position.set(gx, 5.9, 0);
+    cap.position.set(gx, 6.7, 0);
     gateGroup.add(tower, cap);
   });
-  const gateBridge = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.2, 1.3, 1.4)), mats.stoneTrimMat);
-  gateBridge.position.set(0, 4.2, 0);
+  const gateBridge = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.2, 1.5, 1.6)), mats.stoneTrimMat);
+  gateBridge.position.set(0, 4.6, 0);
   gateGroup.add(gateBridge);
 
   const banners: THREE.Mesh[] = [];
-  [-1.7, 1.7].forEach((bx) => {
-    const banner = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.65, 1.85, 1, 4)), mats.velvetMat);
-    banner.position.set(bx, 3.1, -0.78);
+  [-2.0, 2.0].forEach((bx) => {
+    const banner = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.75, 2.0, 1, 4)), mats.velvetMat);
+    banner.position.set(bx, 3.3, -0.88);
     gateGroup.add(banner);
     banners.push(banner);
   });
   scene.add(gateGroup);
 
-  // 8. WROUGHT-IRON STREETLAMPS, CARGO WAGON & BENCHES
+  // 9. WROUGHT-IRON STREETLAMPS & CARGO WAGON
   const addStreetLamp = (x: number, z: number) => {
     const post = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.06, 0.09, 3.1, 8)), mats.ironMat);
     post.position.set(x, 1.55, z);
@@ -486,20 +700,28 @@ export function buildOutsideWorld(
     scene.add(post, arm, bulb);
     circleObstacles.push({ x, z, r: 0.35 });
   };
-  addStreetLamp(-4.5, 9.8);
-  addStreetLamp(4.5, 9.8);
-  addStreetLamp(-4.5, 20.5);
-  addStreetLamp(4.5, 20.5);
+  [
+    [-4.8, 9.8],
+    [4.8, 9.8],
+    [-4.8, 20.5],
+    [4.8, 20.5],
+    [-4.8, 31.5],
+    [4.8, 31.5],
+    [-14.5, 14.2],
+    [14.5, 13.8],
+  ].forEach(([lx, lz]) => addStreetLamp(lx, lz));
 
-  const lampLight1 = new THREE.PointLight(0xf59e0b, 3.2, 13, 1.5);
-  lampLight1.position.set(-4.1, 2.9, 9.8);
-  const lampLight2 = new THREE.PointLight(0xf59e0b, 3.2, 13, 1.5);
-  lampLight2.position.set(4.1, 2.9, 20.5);
-  const fountainGlow = new THREE.PointLight(0x38bdf8, 2.6, 11, 1.6);
-  fountainGlow.position.set(0, 1.8, 14.8);
-  scene.add(lampLight1, lampLight2, fountainGlow);
+  const lampLight1 = new THREE.PointLight(0xf59e0b, 3.4, 15, 1.5);
+  lampLight1.position.set(-4.4, 2.9, 9.8);
+  const lampLight2 = new THREE.PointLight(0xf59e0b, 3.4, 15, 1.5);
+  lampLight2.position.set(4.4, 2.9, 20.5);
+  const lampLight3 = new THREE.PointLight(0xf59e0b, 3.2, 15, 1.5);
+  lampLight3.position.set(-4.4, 2.9, 31.5);
+  const fountainGlow = new THREE.PointLight(0x38bdf8, 2.8, 12, 1.6);
+  fountainGlow.position.set(0, 1.8, 15.0);
+  scene.add(lampLight1, lampLight2, lampLight3, fountainGlow);
 
-  // Cargo Wagon near East-North Plaza (x = 7.4, z = 7.8)
+  // Cargo Wagon (x = 7.4, z = 7.8)
   const wagon = new THREE.Group();
   wagon.position.set(7.4, 0, 7.8);
   wagon.rotation.y = -0.5;
@@ -522,22 +744,24 @@ export function buildOutsideWorld(
   scene.add(wagon);
   circleObstacles.push({ x: 7.4, z: 7.8, r: 1.5 });
 
-  // 9. COMPOSITE TREES & NATURAL BOULDER PERIMETER
+  // 10. PERIMETER TREES (Placed cleanly outside expansion zones!)
   const barkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x3e2718, roughness: 0.94 }));
   const leafMat1 = trackMat(new THREE.MeshStandardMaterial({ color: 0x1e4620, roughness: 0.86 }));
   const leafMat2 = trackMat(new THREE.MeshStandardMaterial({ color: 0x265928, roughness: 0.84 }));
 
   const treeCoords: Array<[number, number, number]> = [
-    [-12.5, 7.5, 1.15],
-    [-13.5, 19.8, 1.25],
-    [-9.2, 24.5, 1.0],
-    [9.4, 24.2, 1.18],
-    [13.8, 7.2, 1.2],
-    [14.2, 20.6, 1.1],
-    [-15.5, 13.5, 1.3],
-    [15.6, 14.5, 1.25],
-    [-11.8, -1.5, 1.1],
-    [11.8, -1.2, 1.15],
+    [-14.5, 5.8, 1.15],
+    [14.5, 5.8, 1.2],
+    [-15.5, 13.5, 1.25],
+    [-25.5, 12.5, 1.3],
+    [25.5, 12.5, 1.25],
+    [-25.5, 28.5, 1.35],
+    [25.5, 28.5, 1.3],
+    [-10.5, 36.5, 1.2],
+    [10.5, 36.5, 1.25],
+    [-15.0, -5.5, 1.15],
+    [15.0, -5.5, 1.15],
+    [0, -13.5, 1.3],
   ];
 
   const treeCanopies: THREE.Group[] = [];
@@ -560,7 +784,7 @@ export function buildOutsideWorld(
     circleObstacles.push({ x: tx, z: tz, r: 0.75 * sc });
   });
 
-  // 10. ANIMATED CHIMNEY SMOKE + FIREFLIES
+  // 11. CHIMNEY SMOKE & FIREFLIES
   const smokeCount = 16;
   const smokeGeo = trackGeo(new THREE.DodecahedronGeometry(0.24, 1));
   const smokeMat = trackMat(new THREE.MeshBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.24 }));
@@ -568,14 +792,14 @@ export function buildOutsideWorld(
   smokeInst.frustumCulled = false;
   scene.add(smokeInst);
 
-  const fireflyCount = 34;
-  const ffGeo = trackGeo(new THREE.SphereGeometry(0.038, 6, 6));
+  const fireflyCount = 42;
+  const ffGeo = trackGeo(new THREE.SphereGeometry(0.04, 6, 6));
   const ffMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xfde047 }));
   const ffInst = new THREE.InstancedMesh(ffGeo, ffMat, fireflyCount);
   ffInst.frustumCulled = false;
   scene.add(ffInst);
 
-  // 11. 6 WALKING TOWN NPCs (Patrol Paths + Walk Cycle + Interactive Hitboxes)
+  // 12. 8 WALKING TOWN NPCs across the Expanded Town Square
   const npcConfigs: Array<{ role: NpcRole; waypoints: Array<[number, number]>; speed: number }> = [
     {
       role: 'Customer / Adventurer',
@@ -584,28 +808,38 @@ export function buildOutsideWorld(
     },
     {
       role: 'Independent Merchant',
-      waypoints: [[-5.0, 12.2], [-4.8, 16.5], [-2.5, 19.2], [-5.2, 15.0]],
+      waypoints: [[-6.5, 12.2], [-6.2, 16.5], [-3.5, 19.2], [-6.8, 15.0]],
       speed: 1.08,
     },
     {
       role: 'Miner',
-      waypoints: [[4.8, 11.5], [6.4, 15.5], [3.2, 21.8], [1.2, 18.8]],
+      waypoints: [[5.2, 11.5], [7.2, 15.5], [3.2, 21.8], [1.2, 18.8]],
       speed: 1.18,
     },
     {
       role: 'Hunter',
-      waypoints: [[-8.8, 8.8], [-3.2, 10.8], [3.6, 11.2], [5.8, 6.8], [-2.6, 6.8]],
+      waypoints: [[-7.2, 8.8], [-3.2, 10.8], [3.6, 11.2], [5.8, 7.2], [-2.6, 6.8]],
       speed: 1.48,
     },
     {
       role: 'Guild Envoy',
-      waypoints: [[1.2, 22.8], [-4.5, 22.4], [-4.2, 19.5], [4.4, 19.6]],
+      waypoints: [[1.2, 23.5], [-5.8, 23.4], [-5.2, 28.5], [4.4, 28.6]],
       speed: 1.15,
     },
     {
       role: 'Customer / Adventurer',
-      waypoints: [[6.8, 18.2], [7.4, 12.2], [4.5, 13.5], [4.4, 19.4]],
+      waypoints: [[6.8, 18.2], [7.6, 12.2], [4.5, 13.5], [4.4, 19.4]],
       speed: 1.24,
+    },
+    {
+      role: 'Hired Employee',
+      waypoints: [[-5.6, 26.2], [-7.2, 23.5], [-7.0, 29.8], [-2.2, 31.8]],
+      speed: 1.2,
+    },
+    {
+      role: 'Guild Envoy',
+      waypoints: [[-2.0, 34.5], [2.4, 34.5], [2.6, 25.2], [-2.4, 25.2]],
+      speed: 1.28,
     },
   ];
 
@@ -646,16 +880,23 @@ export function buildOutsideWorld(
     };
   });
 
+  const setExpansionLevel = (level: 0 | 1 | 2) => {
+    eastWingRoof.visible = level >= 1;
+    westNorthWingRoof.visible = level >= 2;
+    aabbObstacles.length = 0;
+    aabbObstacles.push(...getSmithyWallAabbs(level), ...townAabbObstacles);
+  };
+  setExpansionLevel(initialExpansionLevel);
+
   const dummy = new THREE.Object3D();
 
   const update = (elapsed: number, delta: number, playerX: number, playerZ: number) => {
-    // 1. Fountain Water Arcs
     for (let i = 0; i < dropCount; i++) {
       const t = (elapsed * 0.95 + i / dropCount) % 1;
       const angle = (i / dropCount) * Math.PI * 2 + elapsed * 0.35;
       const rad = 0.25 + t * 1.45;
       const py = 2.35 + Math.sin(t * Math.PI) * 0.85 - t * 1.85;
-      dummy.position.set(Math.cos(angle) * rad, Math.max(0.45, py), 14.8 + Math.sin(angle) * rad);
+      dummy.position.set(Math.cos(angle) * rad, Math.max(0.45, py), 15.0 + Math.sin(angle) * rad);
       const sc = 1 - t * 0.45;
       dummy.scale.set(sc, sc, sc);
       dummy.updateMatrix();
@@ -663,7 +904,6 @@ export function buildOutsideWorld(
     }
     dropInst.instanceMatrix.needsUpdate = true;
 
-    // 2. Chimney Smoke Puffs
     for (let i = 0; i < smokeCount; i++) {
       const p = (elapsed * 0.24 + i / smokeCount) % 1;
       dummy.position.set(
@@ -678,11 +918,10 @@ export function buildOutsideWorld(
     }
     smokeInst.instanceMatrix.needsUpdate = true;
 
-    // 3. Fireflies around plaza & trees
     for (let i = 0; i < fireflyCount; i++) {
       const a = elapsed * 0.45 + i * 1.7;
-      const bx = ((i * 73) % 28) - 14;
-      const bz = 7 + ((i * 53) % 19);
+      const bx = ((i * 73) % 44) - 22;
+      const bz = 6 + ((i * 53) % 30);
       dummy.position.set(bx + Math.sin(a) * 0.9, 0.9 + Math.sin(a * 1.7) * 0.5 + (i % 3) * 0.45, bz + Math.cos(a) * 0.9);
       const sc = 0.55 + Math.sin(elapsed * 3.5 + i) * 0.45;
       dummy.scale.set(sc, sc, sc);
@@ -691,7 +930,6 @@ export function buildOutsideWorld(
     }
     ffInst.instanceMatrix.needsUpdate = true;
 
-    // 4. Gently Swaying Trees, Banners & Hanging Shop Sign
     for (let i = 0; i < treeCanopies.length; i++) {
       treeCanopies[i].rotation.z = Math.sin(elapsed * 1.1 + i) * 0.03;
     }
@@ -700,24 +938,22 @@ export function buildOutsideWorld(
     }
     signBoard.rotation.x = Math.sin(elapsed * 1.6) * 0.04;
 
-    // Outside store merchant subtle breathing & gaze
     merchantRig.torsoPivot.position.y = 0.84 + Math.sin(elapsed * 2.0) * 0.008;
     merchantRig.armRightPivot.rotation.x = Math.sin(elapsed * 1.4) * 0.05;
+    carpenterRig.torsoPivot.position.y = 0.84 + Math.sin(elapsed * 2.1 + 1.0) * 0.008;
+    quartermasterRig.torsoPivot.position.y = 0.84 + Math.sin(elapsed * 1.9 + 2.0) * 0.008;
 
-    // 5. Walking Town NPCs Patrol + Walk Cycle + Proximity Greeting
     for (let i = 0; i < walkingNpcs.length; i++) {
       const actor = walkingNpcs[i];
       const distToPlayer = Math.hypot(playerX - actor.x, playerZ - actor.z);
 
       if (distToPlayer < 2.4) {
-        // Pause politely & turn toward player
         const targetYaw = Math.atan2(playerX - actor.x, playerZ - actor.z);
         let diff = ((targetYaw - actor.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
         if (diff < -Math.PI) diff += Math.PI * 2;
         actor.yaw += diff * (1 - Math.exp(-5 * delta));
         actor.rig.group.rotation.y = actor.yaw;
 
-        // Relax limbs back to idle
         actor.rig.legLeftPivot.rotation.x = THREE.MathUtils.damp(actor.rig.legLeftPivot.rotation.x, 0, 8, delta);
         actor.rig.legRightPivot.rotation.x = THREE.MathUtils.damp(actor.rig.legRightPivot.rotation.x, 0, 8, delta);
         actor.rig.armLeftPivot.rotation.x = THREE.MathUtils.damp(actor.rig.armLeftPivot.rotation.x, 0, 8, delta);
@@ -749,7 +985,6 @@ export function buildOutsideWorld(
           actor.rig.group.position.set(actor.x, 0, actor.z);
           actor.rig.group.rotation.y = actor.yaw;
 
-          // Natural Bipedal Walk Stride
           actor.walkPhase += delta * actor.speed * 5.2;
           const swing = Math.sin(actor.walkPhase) * 0.52;
           actor.rig.legLeftPivot.rotation.x = swing;
@@ -768,11 +1003,16 @@ export function buildOutsideWorld(
   return {
     walkingNpcs,
     storeHitbox,
+    furnitureShopHitbox,
+    recruitShopHitbox,
     aabbObstacles,
     circleObstacles,
+    setExpansionLevel,
     update,
     cleanup: () => {
       merchantRig.cleanup();
+      carpenterRig.cleanup();
+      quartermasterRig.cleanup();
       walkingNpcs.forEach((w) => w.rig.cleanup());
       disposables.forEach((d) => d.dispose());
     },

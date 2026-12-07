@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import type { PlacedShopFurniture, VaultGearItem } from '../context/GameStateContext';
+import type { CoreStationId, StationTransform } from '../data/shopFurnitureCatalog';
 import type { ShopEnvironmentMaterials } from './shopEnvironment3D';
 
 function createCodexPageTexture(maxAniso: number): THREE.CanvasTexture {
@@ -10,7 +12,6 @@ function createCodexPageTexture(maxAniso: number): THREE.CanvasTexture {
   ctx.fillStyle = '#E8DAB8';
   ctx.fillRect(0, 0, 512, 512);
 
-  // Center spine crease shadow
   const spine = ctx.createLinearGradient(236, 0, 276, 0);
   spine.addColorStop(0, 'rgba(0,0,0,0)');
   spine.addColorStop(0.5, 'rgba(60,30,10,0.45)');
@@ -18,13 +19,11 @@ function createCodexPageTexture(maxAniso: number): THREE.CanvasTexture {
   ctx.fillStyle = spine;
   ctx.fillRect(236, 0, 40, 512);
 
-  // Illuminated border
   ctx.strokeStyle = '#92400E';
   ctx.lineWidth = 4;
   ctx.strokeRect(22, 24, 212, 464);
   ctx.strokeRect(278, 24, 212, 464);
 
-  // Left page illuminated drop cap & medieval lines
   ctx.fillStyle = '#991B1B';
   ctx.fillRect(42, 48, 44, 44);
   ctx.fillStyle = '#F59E0B';
@@ -37,7 +36,6 @@ function createCodexPageTexture(maxAniso: number): THREE.CanvasTexture {
     ctx.fillRect(startX, y, width, 6);
   }
 
-  // Right page dagger & astrolabe diagram
   ctx.strokeStyle = '#1E293B';
   ctx.lineWidth = 3;
   ctx.beginPath();
@@ -71,7 +69,6 @@ function createBlueprintSheetTexture(maxAniso: number): THREE.CanvasTexture {
   ctx.fillStyle = '#13294B';
   ctx.fillRect(0, 0, 512, 384);
 
-  // Drafting Grid
   ctx.strokeStyle = 'rgba(147,197,253,0.16)';
   ctx.lineWidth = 1;
   for (let x = 0; x <= 512; x += 24) {
@@ -91,7 +88,6 @@ function createBlueprintSheetTexture(maxAniso: number): THREE.CanvasTexture {
   ctx.lineWidth = 3;
   ctx.strokeRect(16, 16, 480, 352);
 
-  // Technical Sword Drawing
   ctx.strokeStyle = '#F0F9FF';
   ctx.lineWidth = 3.5;
   ctx.beginPath();
@@ -107,7 +103,6 @@ function createBlueprintSheetTexture(maxAniso: number): THREE.CanvasTexture {
   ctx.closePath();
   ctx.stroke();
 
-  // Measurement callout ticks
   ctx.strokeStyle = '#FBBF24';
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -137,7 +132,6 @@ function createFloorPlanBoardTexture(maxAniso: number): THREE.CanvasTexture {
   ctx.lineWidth = 6;
   ctx.strokeRect(14, 14, 484, 356);
 
-  // 8x8 Workshop Grid
   const gx = 96;
   const gy = 36;
   const gw = 320;
@@ -155,7 +149,6 @@ function createFloorPlanBoardTexture(maxAniso: number): THREE.CanvasTexture {
     ctx.stroke();
   }
 
-  // Colored Station Blocks
   ctx.fillStyle = '#DC2626';
   ctx.fillRect(gx + 14, gy + 110, 62, 85);
   ctx.fillStyle = '#0284C7';
@@ -171,22 +164,369 @@ function createFloorPlanBoardTexture(maxAniso: number): THREE.CanvasTexture {
   return tex;
 }
 
+function getQualityAccentHex(qualityClass: string): number {
+  switch (qualityClass) {
+    case 'Uncommon':
+      return 0x34d399;
+    case 'Rare':
+      return 0x38bdf8;
+    case 'Very Rare':
+      return 0xa855f7;
+    case 'Epic':
+      return 0xf43f5e;
+    case 'Unique':
+      return 0xf59e0b;
+    case 'Legendary':
+      return 0xfacc15;
+    case 'Mysterious':
+      return 0x22d3ee;
+    default:
+      return 0xcbd5e1;
+  }
+}
+
+function buildMiniCraftedGearMesh(
+  gear: VaultGearItem,
+  mats: ShopEnvironmentMaterials,
+  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
+  trackMat: <T extends THREE.Material>(m: T) => T
+): THREE.Group {
+  const g = new THREE.Group();
+  const colorHex = getQualityAccentHex(gear.qualityClass);
+  const accentMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: colorHex,
+      emissive: colorHex,
+      emissiveIntensity: gear.auctionEligible ? 0.55 : 0.14,
+      roughness: 0.22,
+      metalness: 0.84,
+    })
+  );
+
+  const t = gear.typeId;
+  if (t === 'orbs' || t === 'staves' || t === 'jewelry') {
+    if (t === 'staves') {
+      const shaft = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.02, 0.024, 0.72, 8)), mats.timberMat);
+      shaft.rotation.z = 0.25;
+      const orb = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.09, 1)), accentMat);
+      orb.position.set(-0.08, 0.34, 0);
+      g.add(shaft, orb);
+    } else if (t === 'jewelry') {
+      const ring = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.11, 0.025, 8, 18)), mats.brassMat);
+      ring.rotation.x = Math.PI / 3;
+      const gem = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.055, 0)), accentMat);
+      gem.position.y = 0.1;
+      g.add(ring, gem);
+    } else {
+      const orb = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.14, 1)), accentMat);
+      orb.position.y = 0.16;
+      const ring = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.19, 0.015, 6, 18)), mats.brassMat);
+      ring.position.y = 0.16;
+      ring.rotation.x = Math.PI / 3;
+      g.add(orb, ring);
+    }
+  } else if (t === 'shields' || t === 'chestplates' || t === 'helmets' || t === 'light_armor' || t === 'cloaks') {
+    if (t === 'shields') {
+      const body = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.19, 0.19, 0.04, 14)), mats.velvetMat);
+      body.rotation.x = Math.PI / 2;
+      body.position.y = 0.2;
+      const rim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.19, 0.02, 8, 16)), accentMat);
+      rim.position.y = 0.2;
+      const boss = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.05, 8, 8)), mats.brassMat);
+      boss.position.set(0, 0.2, 0.03);
+      g.add(body, rim, boss);
+    } else if (t === 'helmets') {
+      const dome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.14, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.65)), accentMat);
+      dome.position.y = 0.14;
+      const crest = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.04, 0.12, 0.24)), mats.velvetMat);
+      crest.position.y = 0.26;
+      g.add(dome, crest);
+    } else {
+      const chest = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.34, 0.15)), accentMat);
+      chest.position.y = 0.2;
+      const trim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 0.06, 0.17)), mats.brassMat);
+      trim.position.y = 0.32;
+      g.add(chest, trim);
+    }
+  } else if (t === 'axes' || t === 'warhammers' || t === 'pickaxes' || t === 'forge_hammers') {
+    const haft = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.018, 0.022, 0.56, 8)), mats.timberMat);
+    haft.position.y = 0.28;
+    const head = new THREE.Mesh(
+      trackGeo(
+        t === 'pickaxes'
+          ? new THREE.BoxGeometry(0.32, 0.06, 0.055)
+          : new THREE.BoxGeometry(0.22, 0.12, 0.11)
+      ),
+      accentMat
+    );
+    head.position.y = 0.5;
+    if (t === 'pickaxes') head.rotation.z = 0.12;
+    g.add(haft, head);
+  } else {
+    // Swords, daggers, spears, bows, etc.
+    const bladeLen = t === 'greatswords' || t === 'spears' ? 0.64 : t === 'daggers' ? 0.34 : 0.48;
+    const blade = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.065, bladeLen, 0.022)), accentMat);
+    blade.position.y = 0.14 + bladeLen / 2;
+    const guard = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.22, 0.036, 0.045)), mats.brassMat);
+    guard.position.y = 0.14;
+    const hilt = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.02, 0.022, 0.13, 8)), mats.leatherMat);
+    hilt.position.y = 0.065;
+    g.add(blade, guard, hilt);
+  }
+
+  return g;
+}
+
+export function buildPurchasedFurnitureGroup(
+  item: PlacedShopFurniture,
+  vaultGear: VaultGearItem[],
+  mats: ShopEnvironmentMaterials
+): {
+  group: THREE.Group;
+  hitSize: [number, number, number];
+  hitOffset: [number, number, number];
+  radius: number;
+  cleanup: () => void;
+} {
+  const disposables: Array<{ dispose: () => void }> = [];
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    disposables.push(g);
+    return g;
+  };
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    disposables.push(m);
+    return m;
+  };
+
+  const group = new THREE.Group();
+  group.position.set(item.x, 0, item.z);
+  group.rotation.y = item.rotY;
+
+  const getSlotGear = (idx: number): VaultGearItem | null => {
+    const id = item.displayedGearIds[idx];
+    if (!id) return null;
+    return vaultGear.find((g) => g.id === id) ?? null;
+  };
+
+  let hitSize: [number, number, number] = [1.2, 1.8, 0.8];
+  let hitOffset: [number, number, number] = [0, 0.9, 0];
+  let radius = 0.82;
+
+  if (item.kind === 'display_shelf') {
+    // 3-Tier Oak Display Shelf
+    [
+      [-0.55, -0.22],
+      [0.55, -0.22],
+      [-0.55, 0.22],
+      [0.55, 0.22],
+    ].forEach(([px, pz]) => {
+      const post = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 1.75, 0.08)), mats.timberMat);
+      post.position.set(px, 0.875, pz);
+      group.add(post);
+    });
+    const backPanel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.16, 1.65, 0.04)), mats.leatherMat);
+    backPanel.position.set(0, 0.88, -0.22);
+    group.add(backPanel);
+
+    const shelfHeights = [0.42, 0.94, 1.46];
+    shelfHeights.forEach((sy, idx) => {
+      const plank = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.24, 0.06, 0.54)), mats.timberMat);
+      plank.position.set(0, sy, 0);
+      group.add(plank);
+
+      const gear = getSlotGear(idx);
+      if (gear) {
+        const mesh = buildMiniCraftedGearMesh(gear, mats, trackGeo, trackMat);
+        mesh.position.set((idx - 1) * 0.06, sy + 0.03, 0.04);
+        mesh.scale.setScalar(0.82);
+        group.add(mesh);
+      }
+    });
+    const crown = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.3, 0.09, 0.58)), mats.brassMat);
+    crown.position.set(0, 1.78, 0);
+    group.add(crown);
+    hitSize = [1.32, 1.9, 0.72];
+    hitOffset = [0, 0.95, 0];
+    radius = 0.82;
+  } else if (item.kind === 'weapon_rack') {
+    // Velvet Guild Weapon Rack (3 vertical weapon slots)
+    const base = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.45, 0.14, 0.54)), mats.timberMat);
+    base.position.y = 0.07;
+    [-0.66, 0.66].forEach((px) => {
+      const pillar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.1, 1.75, 0.12)), mats.timberMat);
+      pillar.position.set(px, 0.95, -0.05);
+      group.add(pillar);
+    });
+    const backing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.26, 1.35, 0.06)), mats.velvetMat);
+    backing.position.set(0, 0.95, -0.08);
+    const header = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.48, 0.12, 0.18)), mats.brassMat);
+    header.position.set(0, 1.82, -0.05);
+    group.add(base, backing, header);
+
+    [-0.36, 0, 0.36].forEach((sx, idx) => {
+      const hook = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.04, 0.12)), mats.brassMat);
+      hook.position.set(sx, 1.38, 0.02);
+      group.add(hook);
+
+      const gear = getSlotGear(idx);
+      if (gear) {
+        const mesh = buildMiniCraftedGearMesh(gear, mats, trackGeo, trackMat);
+        mesh.position.set(sx, 0.42, 0.06);
+        mesh.scale.setScalar(1.05);
+        group.add(mesh);
+      }
+    });
+    hitSize = [1.55, 1.95, 0.65];
+    hitOffset = [0, 0.95, 0];
+    radius = 0.85;
+  } else if (item.kind === 'armor_stand') {
+    // Armorer's Plate Stand (2 slots: Main armor/shield + Crest/Weapon)
+    const plinth = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.45, 0.52, 0.16, 12)), mats.timberMat);
+    plinth.position.y = 0.08;
+    const pole = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.04, 0.05, 1.65, 10)), mats.brassMat);
+    pole.position.y = 0.92;
+    const crossbar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.84, 0.07, 0.08)), mats.timberMat);
+    crossbar.position.y = 1.42;
+    const torsoCore = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.14, 0.52, 10)), mats.leatherMat);
+    torsoCore.position.y = 1.16;
+    group.add(plinth, pole, crossbar, torsoCore);
+
+    const slot0 = getSlotGear(0);
+    if (slot0) {
+      const m0 = buildMiniCraftedGearMesh(slot0, mats, trackGeo, trackMat);
+      m0.position.set(0, 0.95, 0.08);
+      m0.scale.setScalar(1.32);
+      group.add(m0);
+    }
+    const slot1 = getSlotGear(1);
+    if (slot1) {
+      const m1 = buildMiniCraftedGearMesh(slot1, mats, trackGeo, trackMat);
+      m1.position.set(0.32, 1.45, 0.06);
+      m1.scale.setScalar(1.05);
+      group.add(m1);
+    }
+    hitSize = [1.05, 1.9, 0.9];
+    hitOffset = [0, 0.95, 0];
+    radius = 0.72;
+  } else if (item.kind === 'arcane_pedestal') {
+    // Arcane Relic Pedestal (1 floating showcase slot)
+    const base = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.46, 0.52, 0.16, 8)), mats.stoneTrimMat);
+    base.position.y = 0.08;
+    const shaft = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.24, 0.3, 0.82, 8)), mats.stoneTrimMat);
+    shaft.position.y = 0.56;
+    const cap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.68, 0.12, 0.68)), mats.brassMat);
+    cap.position.y = 1.02;
+    const cushion = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.54, 0.07, 0.54)), mats.velvetMat);
+    cushion.position.y = 1.11;
+    const runeRing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.36, 0.02, 8, 22)), mats.crystalMat);
+    runeRing.position.y = 1.45;
+    runeRing.rotation.x = Math.PI / 2;
+    runeRing.userData.isSpinning = true;
+    group.add(base, shaft, cap, cushion, runeRing);
+
+    const relic = getSlotGear(0);
+    if (relic) {
+      const m = buildMiniCraftedGearMesh(relic, mats, trackGeo, trackMat);
+      m.position.y = 1.32;
+      m.scale.setScalar(1.22);
+      m.userData.isSpinning = true;
+      group.add(m);
+    } else {
+      const crystal = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.14, 0)), mats.crystalMat);
+      crystal.position.y = 1.44;
+      crystal.userData.isSpinning = true;
+      group.add(crystal);
+    }
+    hitSize = [0.95, 1.9, 0.95];
+    hitOffset = [0, 0.95, 0];
+    radius = 0.7;
+  } else {
+    // Buyable Workshop Workstations (synced with Isometric Planner)
+    const stType = item.stationType ?? 'anvil';
+    if (stType === 'furnace') {
+      const base = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.15, 0.85, 1.05)), mats.stoneTrimMat);
+      base.position.y = 0.425;
+      const fire = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.55, 0.35, 0.55)), mats.emberMat);
+      fire.position.set(0, 0.85, 0.12);
+      const hood = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.32, 0.62, 1.35, 6)), mats.ironMat);
+      hood.position.set(0, 1.75, -0.1);
+      group.add(base, fire, hood);
+    } else if (stType === 'crucible') {
+      const stand = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.48, 0.56, 0.62, 10)), mats.stoneTrimMat);
+      stand.position.y = 0.31;
+      const pot = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.38, 0.28, 0.52, 12)), mats.ironMat);
+      pot.position.y = 0.86;
+      const molten = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.32, 12)), mats.emberMat);
+      molten.rotation.x = -Math.PI / 2;
+      molten.position.y = 1.13;
+      group.add(stand, pot, molten);
+    } else if (stType === 'quench') {
+      const tub = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.42, 0.36, 0.82, 14)), mats.timberMat);
+      tub.position.y = 0.41;
+      const hoop = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.4, 0.02, 8, 18)), mats.ironMat);
+      hoop.rotation.x = Math.PI / 2;
+      hoop.position.y = 0.66;
+      const water = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.36, 14)), mats.crystalMat);
+      water.rotation.x = -Math.PI / 2;
+      water.position.y = 0.83;
+      group.add(tub, hoop, water);
+    } else if (stType === 'desk') {
+      const top = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.3, 0.09, 0.8)), mats.timberMat);
+      top.position.y = 0.84;
+      [-0.54, 0.54].forEach((lx) => {
+        const leg = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.1, 0.8, 0.66)), mats.timberMat);
+        leg.position.set(lx, 0.4, 0);
+        group.add(leg);
+      });
+      const lamp = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.08, 0.1, 0.22, 8)), mats.emberMat);
+      lamp.position.set(0.42, 1.0, -0.18);
+      group.add(top, lamp);
+    } else if (stType === 'silo') {
+      const crate1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.95, 0.72, 0.82)), mats.timberMat);
+      crate1.position.y = 0.36;
+      const ingot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.35, 0.14, 0.18)), mats.brassMat);
+      ingot.position.set(-0.18, 0.79, 0.08);
+      const crystal = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.16, 0)), mats.crystalMat);
+      crystal.position.set(0.22, 0.88, -0.05);
+      group.add(crate1, ingot, crystal);
+    } else {
+      // Master Steel Anvil
+      const stump = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.36, 0.42, 0.56, 12)), mats.timberMat);
+      stump.position.y = 0.28;
+      const anvilBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.64, 0.34, 0.3)), mats.steelMat);
+      anvilBody.position.y = 0.73;
+      const horn = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.12, 0.34, 8)), mats.steelMat);
+      horn.rotation.z = Math.PI / 2;
+      horn.position.set(-0.42, 0.76, 0);
+      group.add(stump, anvilBody, horn);
+    }
+    hitSize = [1.25, 1.5, 1.1];
+    hitOffset = [0, 0.75, 0];
+    radius = 0.85;
+  }
+
+  return {
+    group,
+    hitSize,
+    hitOffset,
+    radius,
+    cleanup: () => {
+      disposables.forEach((d) => d.dispose());
+    },
+  };
+}
+
 export function buildAllShopStations(
   mats: ShopEnvironmentMaterials,
-  maxAniso: number
+  maxAniso: number,
+  coreTransforms?: Record<CoreStationId, StationTransform>
 ): {
   stations: Array<{
-    id:
-      | 'forge_anvil'
-      | 'dictionary_tome'
-      | 'drafting_desk'
-      | 'material_chest'
-      | 'shop_counter'
-      | 'display_pedestal'
-      | 'layout_board';
+    id: CoreStationId;
     group: THREE.Group;
     hitSize: [number, number, number];
     hitOffset: [number, number, number];
+    radius: number;
   }>;
   cleanup: () => void;
 } {
@@ -213,18 +553,27 @@ export function buildAllShopStations(
   const planMat = trackMat(new THREE.MeshStandardMaterial({ map: floorPlanTex, roughness: 0.84 }));
   const coalDarkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x111317, roughness: 0.94 }));
 
-  // ------------------------------------------------------------------
-  // 1. STONE HEARTH, BEVELED ANVIL & LATHE QUENCH STATION
-  // ------------------------------------------------------------------
+  const tf = (id: CoreStationId, fallbackX: number, fallbackY: number, fallbackZ: number, fallbackRot = 0) => {
+    const t = coreTransforms?.[id];
+    return {
+      x: t ? t.x : fallbackX,
+      y: fallbackY,
+      z: t ? t.z : fallbackZ,
+      rotY: t ? t.rotY : fallbackRot,
+    };
+  };
+
+  // 1. STONE HEARTH & MASTER ANVIL
   const forgeGroup = new THREE.Group();
-  forgeGroup.position.set(-3.1, 0, -0.6);
+  const fTf = tf('forge_anvil', -3.1, 0, -0.6, 0);
+  forgeGroup.position.set(fTf.x, fTf.y, fTf.z);
+  forgeGroup.rotation.y = fTf.rotY;
 
   const hearthPlinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.75, 0.76, 2.2)), mats.stoneTrimMat);
   hearthPlinth.position.set(-0.7, 0.38, -0.5);
   const hearthLedge = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.88, 0.1, 2.34)), mats.stoneTrimMat);
   hearthLedge.position.set(-0.7, 0.79, -0.5);
 
-  // Side pillars flanking the firebox
   [-1.3, 0.3].forEach((fz) => {
     const pillar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.7, 1.15, 0.42)), mats.stoneTrimMat);
     pillar.position.set(-0.35, 1.38, fz);
@@ -242,7 +591,6 @@ export function buildAllShopStations(
   const coalChunk = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.18, 0)), coalDarkMat);
   coalChunk.position.set(-0.18, 1.0, -0.32);
 
-  // Dual-paddle Leather & Brass Bellows
   const bellowsBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.56, 0.24, 0.76)), mats.leatherMat);
   bellowsBase.position.set(-0.3, 0.94, 0.85);
   bellowsBase.rotation.z = -0.18;
@@ -250,13 +598,11 @@ export function buildAllShopStations(
   bellowsNozzle.rotation.x = Math.PI / 2;
   bellowsNozzle.position.set(-0.22, 0.92, 0.35);
 
-  // Oak Anvil Stump + Iron Band
   const stump = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.38, 0.45, 0.58, 14)), mats.timberMat);
   stump.position.set(0.85, 0.29, -0.2);
   const stumpBand = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.4, 0.4, 0.08, 14)), mats.ironMat);
   stumpBand.position.set(0.85, 0.48, -0.2);
 
-  // Sculpted ExtrudeGeometry London-Pattern Anvil Profile
   const anvilShape = new THREE.Shape();
   anvilShape.moveTo(-0.32, 0.0);
   anvilShape.lineTo(0.32, 0.0);
@@ -265,7 +611,7 @@ export function buildAllShopStations(
   anvilShape.lineTo(0.38, 0.32);
   anvilShape.lineTo(0.38, 0.44);
   anvilShape.lineTo(-0.26, 0.44);
-  anvilShape.lineTo(-0.56, 0.34); // Tapered bick horn
+  anvilShape.lineTo(-0.56, 0.34);
   anvilShape.lineTo(-0.24, 0.26);
   anvilShape.lineTo(-0.22, 0.14);
   anvilShape.closePath();
@@ -284,7 +630,6 @@ export function buildAllShopStations(
   anvilMesh.rotation.y = Math.PI / 2;
   anvilMesh.position.set(0.85, 0.81, -0.2);
 
-  // Glowing hot blade resting across anvil face + Cross-peen hammer
   const hotBlade = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.11, 0.038, 0.68)), mats.emberMat);
   hotBlade.position.set(0.85, 1.07, -0.22);
   hotBlade.rotation.y = 0.25;
@@ -294,7 +639,6 @@ export function buildAllShopStations(
   hammerShaft.rotation.z = Math.PI / 2;
   hammerShaft.position.set(0.82, 1.08, -0.5);
 
-  // LatheGeometry Quench Barrel with Iron Hoops
   const barrelPts = [
     new THREE.Vector2(0.01, 0),
     new THREE.Vector2(0.34, 0),
@@ -336,12 +680,11 @@ export function buildAllShopStations(
     quenchWater
   );
 
-  // ------------------------------------------------------------------
-  // 2. CARVED CODEX LECTERN & OPEN ILLUMINATED TOME
-  // ------------------------------------------------------------------
+  // 2. CARVED CODEX LECTERN
   const dictGroup = new THREE.Group();
-  dictGroup.position.set(2.9, 0, 0.75);
-  dictGroup.rotation.y = -Math.PI / 2;
+  const dTf = tf('dictionary_tome', 2.9, 0, 0.75, -Math.PI / 2);
+  dictGroup.position.set(dTf.x, dTf.y, dTf.z);
+  dictGroup.rotation.y = dTf.rotY;
 
   const lecPts = [
     new THREE.Vector2(0.01, 0),
@@ -371,15 +714,13 @@ export function buildAllShopStations(
   sealRing.position.set(0, 1.44, 0.02);
   sealRing.rotation.x = Math.PI / 3;
   sealRing.userData.isSpinning = true;
-
   dictGroup.add(lecStand, lecDesk, tomeCover, tomePages, tomeSeal, sealRing);
 
-  // ------------------------------------------------------------------
-  // 3. BLUEPRINT DRAFTING DESK (With Grid Drawing, Calipers & Lantern)
-  // ------------------------------------------------------------------
+  // 3. BLUEPRINT DRAFTING DESK
   const deskGroup = new THREE.Group();
-  deskGroup.position.set(3.2, 0, -1.8);
-  deskGroup.rotation.y = -Math.PI / 2;
+  const dkTf = tf('drafting_desk', 3.2, 0, -1.8, -Math.PI / 2);
+  deskGroup.position.set(dkTf.x, dkTf.y, dkTf.z);
+  deskGroup.rotation.y = dkTf.rotY;
 
   [
     [-0.75, 0.42, -0.4],
@@ -409,14 +750,13 @@ export function buildAllShopStations(
   const scrollTube = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.055, 0.5, 12)), mats.parchmentMat);
   scrollTube.rotation.z = Math.PI / 2;
   scrollTube.position.set(0.5, 0.98, 0.26);
-
   deskGroup.add(stretcher, deskTop, bpSheet, weight1, lanternBase, deskLantern, lanternCap, scrollTube);
 
-  // ------------------------------------------------------------------
-  // 4. MATERIAL VAULT, CURVED ORE CHEST & FACETED CRYSTALS
-  // ------------------------------------------------------------------
+  // 4. MATERIAL VAULT CHEST
   const chestGroup = new THREE.Group();
-  chestGroup.position.set(-0.8, 0, -3.7);
+  const cTf = tf('material_chest', -0.8, 0, -3.7, 0);
+  chestGroup.position.set(cTf.x, cTf.y, cTf.z);
+  chestGroup.rotation.y = cTf.rotY;
 
   const chestBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.42, 0.68, 0.86)), mats.timberMat);
   chestBody.position.y = 0.34;
@@ -435,7 +775,6 @@ export function buildAllShopStations(
   const lockPlate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 0.2, 0.04)), mats.brassMat);
   lockPlate.position.set(0, 0.56, 0.44);
 
-  // Beveled Trapezoid Ingots
   const ingotShape = new THREE.Shape();
   ingotShape.moveTo(-0.14, 0);
   ingotShape.lineTo(0.14, 0);
@@ -464,14 +803,13 @@ export function buildAllShopStations(
   const crystalSub = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.15, 0)), mats.crystalMat);
   crystalSub.rotation.z = 0.45;
   crystalSub.position.set(1.36, 0.62, 0.22);
-
   chestGroup.add(chestBody, chestLid, lockPlate, ingotGold1, ingotGold2, ingotSteel, crateSide, crystalMain, crystalSub);
 
-  // ------------------------------------------------------------------
-  // 5. MERCHANT COUNTER (Paneled Front, Ledger, Brass Scale & Velvet Tray)
-  // ------------------------------------------------------------------
+  // 5. MERCHANT COUNTER
   const counterGroup = new THREE.Group();
-  counterGroup.position.set(0, 0, 2.75);
+  const cntTf = tf('shop_counter', 0, 0, 2.75, 0);
+  counterGroup.position.set(cntTf.x, cntTf.y, cntTf.z);
+  counterGroup.rotation.y = cntTf.rotY;
 
   const counterBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.65, 1.0, 0.78)), mats.timberMat);
   counterBase.position.y = 0.5;
@@ -486,7 +824,6 @@ export function buildAllShopStations(
   ledger.position.set(-0.72, 1.12, 0.06);
   ledger.rotation.y = 0.18;
 
-  // Precision Brass Balance Scale
   const scalePost = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.02, 0.03, 0.42, 10)), mats.brassMat);
   scalePost.position.set(0.15, 1.3, -0.1);
   const scaleBeam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.024, 0.024)), mats.brassMat);
@@ -498,7 +835,6 @@ export function buildAllShopStations(
     counterGroup.add(pan);
   });
 
-  // Velvet Display Tray & Gold Coin Stacks
   const velvetTray = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.42, 0.04, 0.26)), mats.velvetMat);
   velvetTray.position.set(0.82, 1.12, 0.1);
   const trayDagger = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.025, 0.045)), mats.steelMat);
@@ -506,14 +842,13 @@ export function buildAllShopStations(
   trayDagger.rotation.y = 0.2;
   const coinStack = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.065, 0.065, 0.13, 14)), mats.brassMat);
   coinStack.position.set(-0.28, 1.16, 0.14);
-
   counterGroup.add(counterBase, counterTop, ledger, scalePost, scaleBeam, velvetTray, trayDagger, coinStack);
 
-  // ------------------------------------------------------------------
-  // 6. GRAND SET PEDESTAL (Octagonal Lathe Column + Gimbal Orb)
-  // ------------------------------------------------------------------
+  // 6. GRAND SET PEDESTAL
   const pedGroup = new THREE.Group();
-  pedGroup.position.set(-3.1, 0, 3.1);
+  const pTf = tf('display_pedestal', -3.1, 0, 3.1, 0);
+  pedGroup.position.set(pTf.x, pTf.y, pTf.z);
+  pedGroup.rotation.y = pTf.rotY;
 
   const pedDais = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.78, 0.86, 0.2, 8)), mats.stoneTrimMat);
   pedDais.position.y = 0.1;
@@ -540,14 +875,14 @@ export function buildAllShopStations(
   orbRing2.position.set(0, 1.62, 0);
   orbRing2.rotation.z = Math.PI / 4;
   orbRing2.userData.isSpinning = true;
-
   pedGroup.add(pedDais, pedCol, pedCloth, orb, orbRing1, orbRing2);
 
-  // ------------------------------------------------------------------
   // 7. WALL-MOUNTED WORKSHOP FLOOR PLAN BOARD
-  // ------------------------------------------------------------------
   const boardGroup = new THREE.Group();
-  boardGroup.position.set(4.45, 1.68, -2.3);
+  const bTf = tf('layout_board', 4.45, 1.68, -2.3, 0);
+  boardGroup.position.set(bTf.x, bTf.y, bTf.z);
+  boardGroup.rotation.y = bTf.rotY;
+
   const boardFrame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.12, 1.2, 1.6)), mats.timberMat);
   const boardMap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 0.98, 1.38)), planMat);
   boardMap.position.x = -0.05;
@@ -559,13 +894,13 @@ export function buildAllShopStations(
 
   return {
     stations: [
-      { id: 'forge_anvil', group: forgeGroup, hitSize: [2.6, 2.4, 2.9], hitOffset: [0.2, 1.2, 0.0] },
-      { id: 'dictionary_tome', group: dictGroup, hitSize: [1.1, 1.6, 1.0], hitOffset: [0, 0.8, 0] },
-      { id: 'drafting_desk', group: deskGroup, hitSize: [1.9, 1.4, 1.2], hitOffset: [0, 0.7, 0] },
-      { id: 'material_chest', group: chestGroup, hitSize: [2.5, 1.4, 1.2], hitOffset: [0.3, 0.65, 0] },
-      { id: 'shop_counter', group: counterGroup, hitSize: [2.9, 2.3, 1.9], hitOffset: [0, 1.1, 0.4] },
-      { id: 'display_pedestal', group: pedGroup, hitSize: [1.5, 2.1, 1.5], hitOffset: [0, 1.0, 0] },
-      { id: 'layout_board', group: boardGroup, hitSize: [0.6, 1.4, 1.7], hitOffset: [-0.1, 0, 0] },
+      { id: 'forge_anvil', group: forgeGroup, hitSize: [2.6, 2.4, 2.9], hitOffset: [0.2, 1.2, 0.0], radius: 1.35 },
+      { id: 'dictionary_tome', group: dictGroup, hitSize: [1.1, 1.6, 1.0], hitOffset: [0, 0.8, 0], radius: 0.65 },
+      { id: 'drafting_desk', group: deskGroup, hitSize: [1.9, 1.4, 1.2], hitOffset: [0, 0.7, 0], radius: 0.95 },
+      { id: 'material_chest', group: chestGroup, hitSize: [2.5, 1.4, 1.2], hitOffset: [0.3, 0.65, 0], radius: 1.1 },
+      { id: 'shop_counter', group: counterGroup, hitSize: [2.9, 2.3, 1.9], hitOffset: [0, 1.1, 0.4], radius: 1.3 },
+      { id: 'display_pedestal', group: pedGroup, hitSize: [1.5, 2.1, 1.5], hitOffset: [0, 1.0, 0], radius: 0.85 },
+      { id: 'layout_board', group: boardGroup, hitSize: [0.6, 1.4, 1.7], hitOffset: [-0.1, 0, 0], radius: 0.45 },
     ],
     cleanup: () => {
       disposables.forEach((d) => d.dispose());

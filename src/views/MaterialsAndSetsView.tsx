@@ -1,12 +1,29 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, BookOpen, Flame, Layers, Search, Sparkles } from 'lucide-react';
+import {
+  ArrowUpRight,
+  BookOpen,
+  Compass,
+  Flame,
+  Layers,
+  Mountain,
+  Pickaxe,
+  Search,
+  Skull,
+  Sparkles,
+  Trees,
+} from 'lucide-react';
 import { DictionaryIcon } from '../components/DictionaryIcon';
 import { MaterialIconSvg } from '../components/MaterialIconSvg';
 import { PURITY_ORDER, useGameState } from '../context/GameStateContext';
 import { GAME_DICTIONARY, type DictionaryCategory } from '../data/dictionary';
 import { ALLOY_RECIPES, EQUIPMENT_SETS, MATERIALS } from '../data/materials';
-import { PURITY_TIERS } from '../data/systemsAndLore';
-import type { MaterialFamily, MaterialPurityId } from '../types/wiki';
+import { BIOMES, PURITY_TIERS, WORLD_ENTITIES } from '../data/systemsAndLore';
+import type {
+  MaterialFamily,
+  MaterialPurityId,
+  MaterialRarityLabel,
+  WorldEntityType,
+} from '../types/wiki';
 
 const FAMILIES: ('All' | MaterialFamily)[] = [
   'All',
@@ -16,6 +33,16 @@ const FAMILIES: ('All' | MaterialFamily)[] = [
   'Monster Cores',
   'Gemstones & Runes',
   'Forge Fuels & Fluxes',
+];
+
+const RARITY_FILTERS: ('All' | MaterialRarityLabel)[] = [
+  'All',
+  'Common',
+  'Uncommon',
+  'Rare',
+  'Very Rare',
+  'Super Rare',
+  'Mythic Artifact',
 ];
 
 const DICT_CATEGORIES: ('All' | DictionaryCategory)[] = [
@@ -28,13 +55,32 @@ const DICT_CATEGORIES: ('All' | DictionaryCategory)[] = [
   'Progression & Endless',
 ];
 
+function rarityBadgeStyle(r: MaterialRarityLabel): string {
+  switch (r) {
+    case 'Common':
+      return 'text-stone-300 border-stone-500/35';
+    case 'Uncommon':
+      return 'text-emerald-300 border-emerald-500/40';
+    case 'Rare':
+      return 'text-sky-300 border-sky-500/40';
+    case 'Very Rare':
+      return 'text-indigo-300 border-indigo-500/45';
+    case 'Super Rare':
+      return 'text-amber-300 border-amber-500/50';
+    case 'Mythic Artifact':
+      return 'text-cyan-200 border-cyan-400/60';
+  }
+}
+
 interface MaterialsAndSetsViewProps {
-  initialSection?: 'dictionary' | 'materials' | 'sets';
+  initialSection?: 'dictionary' | 'materials' | 'sets' | 'entities';
 }
 
 export function MaterialsAndSetsView({ initialSection = 'dictionary' }: MaterialsAndSetsViewProps) {
   const { state, smeltAlloy, startRefiningJob, advanceDay } = useGameState();
-  const [section, setSection] = useState<'dictionary' | 'materials' | 'sets'>(initialSection);
+  const [section, setSection] = useState<'dictionary' | 'materials' | 'sets' | 'entities'>(
+    initialSection
+  );
 
   useEffect(() => {
     setSection(initialSection);
@@ -43,8 +89,12 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
   const [dictCat, setDictCat] = useState<'All' | DictionaryCategory>('All');
   const [dictSearch, setDictSearch] = useState('');
   const [family, setFamily] = useState<'All' | MaterialFamily>('All');
+  const [rarityFilter, setRarityFilter] = useState<'All' | MaterialRarityLabel>('All');
   const [matSearch, setMatSearch] = useState('');
   const [onlyOwnedStorage, setOnlyOwnedStorage] = useState(false);
+  const [entityTypeFilter, setEntityTypeFilter] = useState<'All' | WorldEntityType>('All');
+  const [entityBiomeFilter, setEntityBiomeFilter] = useState<string>('All');
+  const [entitySearch, setEntitySearch] = useState('');
   const [workshopMsg, setWorkshopMsg] = useState<string | null>(null);
   const [refineMatId, setRefineMatId] = useState<string>('bog_iron');
   const [refineFromPurity, setRefineFromPurity] = useState<MaterialPurityId>('Impure');
@@ -90,16 +140,41 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
     return MATERIALS.filter((m) => {
       if (onlyOwnedStorage && (state.materials[m.id] ?? 0) <= 0) return false;
       if (family !== 'All' && m.family !== family) return false;
+      if (rarityFilter !== 'All' && m.rarityLabel !== rarityFilter) return false;
       if (q) {
         return (
           m.name.toLowerCase().includes(q) ||
+          m.rarityLabel.toLowerCase().includes(q) ||
+          m.requirements.toLowerCase().includes(q) ||
+          m.sourceHint.toLowerCase().includes(q) ||
           m.specialEffects.some((s) => s.toLowerCase().includes(q)) ||
           m.buyerAppeals.some((b) => b.toLowerCase().includes(q))
         );
       }
       return true;
     });
-  }, [family, matSearch, onlyOwnedStorage, state.materials]);
+  }, [family, rarityFilter, matSearch, onlyOwnedStorage, state.materials]);
+
+  const filteredEntities = useMemo(() => {
+    const q = entitySearch.trim().toLowerCase();
+    return WORLD_ENTITIES.filter((ent) => {
+      if (entityTypeFilter !== 'All' && ent.entityType !== entityTypeFilter) return false;
+      if (entityBiomeFilter !== 'All' && ent.biomeId !== entityBiomeFilter) return false;
+      if (q) {
+        const dropNames = ent.dropMaterialIds
+          .map((id) => MATERIALS.find((m) => m.id === id)?.name ?? id)
+          .join(' ')
+          .toLowerCase();
+        return (
+          ent.name.toLowerCase().includes(q) ||
+          ent.requirementText.toLowerCase().includes(q) ||
+          ent.behaviors.toLowerCase().includes(q) ||
+          dropNames.includes(q)
+        );
+      }
+      return true;
+    });
+  }, [entityTypeFilter, entityBiomeFilter, entitySearch]);
 
   const refinableMaterials = useMemo(
     () =>
@@ -139,11 +214,12 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
             </p>
           </div>
 
-          <div className="flex items-center gap-1.5 p-1 rounded-lg bg-[#0B0D11] border border-slate-400/15 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-lg bg-[#0B0D11] border border-slate-400/15 shrink-0">
             {[
-              { id: 'dictionary', label: `Game Dictionary (${GAME_DICTIONARY.length})` },
-              { id: 'materials', label: `Materials & Crucible (${MATERIALS.length})` },
-              { id: 'sets', label: `Equipment Sets (${EQUIPMENT_SETS.length})` },
+              { id: 'dictionary', label: `Dictionary (${GAME_DICTIONARY.length})` },
+              { id: 'materials', label: `Materials & Alloys (${MATERIALS.length})` },
+              { id: 'entities', label: `Entities & Veins (${WORLD_ENTITIES.length})` },
+              { id: 'sets', label: `Sets (${EQUIPMENT_SETS.length})` },
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -526,6 +602,22 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
                   </button>
                 ))}
               </div>
+              <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-400/10">
+                <span className="text-[11px] text-stone-400 mr-1">Rarity:</span>
+                {RARITY_FILTERS.map((rf) => (
+                  <button
+                    key={rf}
+                    onClick={() => setRarityFilter(rf)}
+                    className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                      rarityFilter === rf
+                        ? 'bg-sky-500 text-[#0B0D11]'
+                        : 'bg-[#181C24] text-stone-300 hover:text-white'
+                    }`}
+                  >
+                    {rf}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -538,13 +630,17 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
                     )
                   : [];
 
+                const linkedEntities = WORLD_ENTITIES.filter((e) =>
+                  mat.sourceEntityIds.includes(e.id)
+                );
+
                 const scarcityBadge =
                   mat.shopTier === 1
-                    ? { label: 'Tier 1 · Shop 3-4× Markup', cls: 'text-emerald-300 border-emerald-500/30' }
+                    ? { label: 'Tier 1 · Shop 3.4×', cls: 'text-emerald-300 border-emerald-500/30' }
                     : mat.shopTier === 2
-                    ? { label: 'Tier 2 · Rare Shop / Expeditions', cls: 'text-sky-300 border-sky-500/30' }
+                    ? { label: 'Tier 2 · Rare Shop', cls: 'text-sky-300 border-sky-500/30' }
                     : {
-                        label: mat.isAlloy ? 'Tier 3 · Crucible Alloy Only' : 'Tier 3 · Expedition / Boss Only',
+                        label: mat.isAlloy ? 'Crucible Alloy Only' : 'Expedition / Boss Only',
                         cls: 'text-rose-300 border-rose-500/30',
                       };
 
@@ -576,9 +672,17 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
 
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span
+                          className={`px-2 py-0.5 rounded border text-[10px] font-mono bg-[#0B0D11] ${rarityBadgeStyle(mat.rarityLabel)}`}
+                        >
+                          {mat.rarityLabel}
+                        </span>
+                        <span
                           className={`px-2 py-0.5 rounded border text-[10px] font-mono ${scarcityBadge.cls} bg-[#0B0D11]`}
                         >
                           {scarcityBadge.label}
+                        </span>
+                        <span className="px-2 py-0.5 rounded border border-slate-400/20 bg-[#0B0D11] text-[10px] font-mono text-stone-300">
+                          Diff {mat.obtainDifficulty}/100
                         </span>
                         {nonZeroPurities.length > 0 && (
                           <span className="px-2 py-0.5 rounded bg-[#181C24] text-[10px] font-mono text-amber-300">
@@ -608,9 +712,30 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
                         <span className="text-stone-200">{mat.specialEffects.join(' · ')}</span>
                       </div>
                       <div>
+                        <span className="text-sky-300">Requirements: </span>
+                        <span className="text-stone-300">{mat.requirements}</span>
+                      </div>
+                      <div>
                         <span className="text-stone-400">Source: </span>
                         <span className="text-stone-300">{mat.sourceHint}</span>
                       </div>
+                      {linkedEntities.length > 0 && (
+                        <div className="flex flex-wrap gap-1 pt-1">
+                          {linkedEntities.map((ent) => (
+                            <button
+                              key={ent.id}
+                              onClick={() => {
+                                setEntityBiomeFilter(ent.biomeId);
+                                setEntitySearch(ent.name);
+                                setSection('entities');
+                              }}
+                              className="px-2 py-0.5 rounded bg-[#181C24] border border-amber-500/25 hover:border-amber-400 text-[10px] text-amber-200 cursor-pointer"
+                            >
+                              {ent.name}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
@@ -618,6 +743,183 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
             </div>
           </section>
         </div>
+      )}
+
+      {/* SECTION 2B: ENTITIES, MOBS, BOSSES & ORE VEINS */}
+      {section === 'entities' && (
+        <section className="space-y-5">
+          <div className="rounded-xl border border-amber-500/15 bg-[#12151C] p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={entitySearch}
+                  onChange={(e) => setEntitySearch(e.target.value)}
+                  placeholder="Search ore veins, mobs, bosses, drop materials, or power requirements..."
+                  className="w-full pl-9 pr-3 py-2 rounded-lg bg-[#0B0D11] border border-slate-400/20 text-sm text-stone-100 placeholder:text-stone-500 focus:outline-none focus:border-amber-500/60"
+                />
+              </div>
+              {(entitySearch || entityTypeFilter !== 'All' || entityBiomeFilter !== 'All') && (
+                <button
+                  onClick={() => {
+                    setEntitySearch('');
+                    setEntityTypeFilter('All');
+                    setEntityBiomeFilter('All');
+                  }}
+                  className="px-3 py-2 rounded-lg bg-[#181C24] border border-slate-400/20 text-xs text-stone-200 hover:border-amber-500/40 cursor-pointer"
+                >
+                  Reset Filters ({filteredEntities.length}/{WORLD_ENTITIES.length})
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: 'All', label: `All Sources (${WORLD_ENTITIES.length})` },
+                  { id: 'ore_vein', label: 'Ore Veins' },
+                  { id: 'harvest_node', label: 'Timber & Harvest Nodes' },
+                  { id: 'mob', label: 'Beasts & Mobs' },
+                  { id: 'boss', label: 'Apex Bosses' },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setEntityTypeFilter(t.id)}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                    entityTypeFilter === t.id
+                      ? 'bg-amber-500 text-[#0B0D11]'
+                      : 'bg-[#181C24] text-stone-300 hover:text-white'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-400/10">
+              <span className="text-[11px] text-stone-400 mr-1">Biome:</span>
+              <button
+                onClick={() => setEntityBiomeFilter('All')}
+                className={`px-2.5 py-1 rounded text-[11px] font-medium cursor-pointer ${
+                  entityBiomeFilter === 'All'
+                    ? 'bg-sky-500 text-[#0B0D11]'
+                    : 'bg-[#181C24] text-stone-300 hover:text-white'
+                }`}
+              >
+                All Biomes
+              </button>
+              {BIOMES.map((b) => (
+                <button
+                  key={b.id}
+                  onClick={() => setEntityBiomeFilter(b.id)}
+                  className={`px-2.5 py-1 rounded text-[11px] font-medium cursor-pointer ${
+                    entityBiomeFilter === b.id
+                      ? 'bg-sky-500 text-[#0B0D11]'
+                      : 'bg-[#181C24] text-stone-300 hover:text-white'
+                  }`}
+                >
+                  {b.name}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid md:grid-cols-2 gap-4">
+            {filteredEntities.map((ent) => {
+              const biome = BIOMES.find((b) => b.id === ent.biomeId);
+              const typeMeta =
+                ent.entityType === 'ore_vein'
+                  ? { label: 'Ore Vein', icon: Pickaxe, cls: 'text-sky-300 border-sky-500/40' }
+                  : ent.entityType === 'harvest_node'
+                  ? { label: 'Harvest Node', icon: Trees, cls: 'text-emerald-300 border-emerald-500/40' }
+                  : ent.entityType === 'boss'
+                  ? { label: 'Apex Boss', icon: Skull, cls: 'text-rose-300 border-rose-500/50' }
+                  : { label: 'Monster / Mob', icon: Compass, cls: 'text-amber-300 border-amber-500/40' };
+              const Icon = typeMeta.icon;
+
+              return (
+                <div
+                  key={ent.id}
+                  className="rounded-xl border border-amber-500/15 bg-[#12151C] p-5 flex flex-col justify-between gap-4"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-mono bg-[#0B0D11] ${typeMeta.cls}`}
+                          >
+                            <Icon className="w-3 h-3" />
+                            <span>{typeMeta.label}</span>
+                          </span>
+                          <span className="text-[11px] font-mono text-stone-400">
+                            Tier {ent.tier} · Diff {ent.difficulty}
+                          </span>
+                        </div>
+                        <h3 className="font-display text-lg font-bold text-[#F3EFE6] mt-1.5">
+                          {ent.name}
+                        </h3>
+                      </div>
+                      <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#181C24] text-[11px] font-mono text-amber-300 shrink-0">
+                        <Mountain className="w-3 h-3" />
+                        <span>{biome?.name.split(' ')[0] ?? ent.biomeId}</span>
+                      </span>
+                    </div>
+
+                    <div className="rounded-lg bg-[#181C24] px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sky-300 font-medium">{ent.requirementText}</span>
+                      <span className="font-mono text-stone-400">
+                        Role: {ent.requiredRole} ({ent.requiredPower}+ Power)
+                      </span>
+                    </div>
+
+                    <p className="text-xs text-stone-300 leading-relaxed">{ent.behaviors}</p>
+                    <p className="text-[11px] text-stone-400 italic">{ent.lore}</p>
+                  </div>
+
+                  <div className="space-y-2 pt-3 border-t border-slate-400/10">
+                    <div className="text-[11px] font-mono uppercase tracking-wider text-stone-400">
+                      Harvestable &amp; Drop Table
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {ent.dropMaterialIds.map((mId) => {
+                        const mat = MATERIALS.find((m) => m.id === mId);
+                        if (!mat) return null;
+                        const isRareTarget = ent.rareDropMaterialId === mId;
+                        return (
+                          <button
+                            key={mId}
+                            onClick={() => {
+                              setMatSearch(mat.name);
+                              setFamily('All');
+                              setRarityFilter('All');
+                              setSection('materials');
+                            }}
+                            className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-left text-xs transition-colors cursor-pointer ${
+                              isRareTarget
+                                ? 'bg-amber-500/10 border-amber-500/45 text-amber-200'
+                                : 'bg-[#0B0D11] border-slate-400/20 text-stone-200 hover:border-amber-500/40'
+                            }`}
+                          >
+                            <MaterialIconSvg material={mat} className="w-6 h-6" />
+                            <div>
+                              <div className="font-medium leading-tight">{mat.name}</div>
+                              <div className="text-[10px] font-mono text-stone-400">
+                                {isRareTarget ? `Rare · ${mat.rarityLabel}` : mat.rarityLabel}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {/* SECTION 3: EQUIPMENT SETS */}

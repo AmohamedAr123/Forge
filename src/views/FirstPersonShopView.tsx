@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowUp,
   Backpack,
+  Building2,
   CalendarClock,
   CheckCircle2,
   Coins,
@@ -12,17 +13,23 @@ import {
   Gamepad2,
   Gavel,
   Gift,
+  Hammer,
   Handshake,
   Layers,
   MessageSquare,
   MousePointerClick,
+  Move,
+  Package,
   Pause,
   Play,
+  RefreshCw,
   RotateCcw,
+  RotateCw,
   SlidersHorizontal,
   Sparkles,
   Store,
   Timer,
+  Users,
   Wrench,
   X,
   Zap,
@@ -49,6 +56,11 @@ import { ALL_BLUEPRINTS } from '../data/blueprints';
 import { GAME_DICTIONARY, type DictionaryCategory } from '../data/dictionary';
 import { EQUIPMENT_SETS, MATERIALS } from '../data/materials';
 import { getRelationshipTierLabel, type GeneratedNpc } from '../data/npcParts';
+import {
+  SHOP_EXPANSION_TIERS,
+  SHOP_FURNITURE_CATALOG,
+  type CoreStationId,
+} from '../data/shopFurnitureCatalog';
 import type { Blueprint, EquipmentSet, EquipmentTypeId, QualityClassId } from '../types/wiki';
 
 export type ShopRouteTarget =
@@ -112,6 +124,11 @@ export function FirstPersonShopView({
     sellVaultGear,
     repairVaultGear,
     setTextureQuality,
+    moveShopObject,
+    buyShopFurniture,
+    upgradeShopExpansion,
+    assignShelfGear,
+    refreshHirePool,
   } = useGameState();
   const vaultGear = state.gearVault;
   const textureQuality = state.textureQuality;
@@ -205,8 +222,26 @@ export function FirstPersonShopView({
   const [townFeedback, setTownFeedback] = useState<string | null>(null);
   const [ledgerOpen, setLedgerOpen] = useState(false);
 
+  // Move Mode, Furniture/Expansion Shop [B], Display Shelf Modal, Recruitment Hall [H]
+  const [moveMode, setMoveMode] = useState(false);
+  const [selectedMoveTarget, setSelectedMoveTarget] = useState<{
+    id: string;
+    isCore: boolean;
+  } | null>(null);
+  const [furnitureShopOpen, setFurnitureShopOpen] = useState(false);
+  const [furnitureShopTab, setFurnitureShopTab] = useState<'display' | 'workstations' | 'expand'>('display');
+  const [furnitureFeedback, setFurnitureFeedback] = useState<string | null>(null);
+  const [activeShelfId, setActiveShelfId] = useState<string | null>(null);
+  const [recruitShopOpen, setRecruitShopOpen] = useState(false);
+  const [recruitFeedback, setRecruitFeedback] = useState<string | null>(null);
+
   const activeCustomer = state.activeCustomer;
   const orderFulfilled = activeCustomer.completed;
+
+  const activeShelf = useMemo(
+    () => (activeShelfId ? state.shopFurniture.find((f) => f.id === activeShelfId) ?? null : null),
+    [activeShelfId, state.shopFurniture]
+  );
 
   const anyModalOpen =
     dictionaryOpen ||
@@ -216,6 +251,9 @@ export function FirstPersonShopView({
     settingsOpen ||
     ledgerOpen ||
     researchModalOpen ||
+    furnitureShopOpen ||
+    activeShelfId !== null ||
+    recruitShopOpen ||
     externalModalOpen;
 
   useEffect(() => {
@@ -225,6 +263,8 @@ export function FirstPersonShopView({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (externalModalOpen) return;
+
       if (e.key === 'Escape') {
         setDictionaryOpen(false);
         setCounterOpen(false);
@@ -233,12 +273,59 @@ export function FirstPersonShopView({
         setSettingsOpen(false);
         setLedgerOpen(false);
         setResearchModalOpen(false);
+        setFurnitureShopOpen(false);
+        setActiveShelfId(null);
+        setRecruitShopOpen(false);
+        setMoveMode(false);
+        setSelectedMoveTarget(null);
         relockRef.current?.();
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+
+      if (k === 'p') {
+        setTimeSpeed(0);
+      } else if (k === '1') {
+        setTimeSpeed(1);
+      } else if (k === '2') {
+        setTimeSpeed(2);
+      } else if (k === 'c') {
+        setCounterOpen((prev) => !prev);
+      } else if (k === 'l') {
+        setLedgerOpen((prev) => !prev);
+      } else if (k === 'v') {
+        setStoreTab('satchel');
+        setOutsideStoreOpen((prev) => !prev);
+      } else if (k === 't') {
+        setResearchFocusTypeId(activeCustomer.typeId);
+        setResearchModalOpen((prev) => !prev);
+      } else if (k === 'm') {
+        setMoveMode((prev) => {
+          const next = !prev;
+          if (!next) setSelectedMoveTarget(null);
+          return next;
+        });
+      } else if (k === 'b') {
+        setFurnitureFeedback(null);
+        setFurnitureShopOpen((prev) => !prev);
+      } else if (k === 'h') {
+        setRecruitFeedback(null);
+        setRecruitShopOpen((prev) => !prev);
+      } else if (k === 'g') {
+        setDictionaryOpen((prev) => !prev);
+      } else if (k === 'o') {
+        setSettingsOpen((prev) => !prev);
+      } else if (k === 'u') {
+        setShowTouchPad((prev) => !prev);
+      } else if (k === 'x') {
+        setPointerLockWanted((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [activeCustomer.typeId, externalModalOpen, setTimeSpeed]);
 
   const filteredDict = useMemo(() => {
     const q = dictQuery.trim().toLowerCase();
@@ -352,7 +439,28 @@ export function FirstPersonShopView({
     setSettingsOpen(false);
     setLedgerOpen(false);
     setResearchModalOpen(false);
+    setFurnitureShopOpen(false);
+    setActiveShelfId(null);
+    setRecruitShopOpen(false);
     relockRef.current?.();
+  };
+
+  const handlePlaceMoveTarget = (x: number, z: number) => {
+    if (!selectedMoveTarget) return;
+    moveShopObject(selectedMoveTarget.id, selectedMoveTarget.isCore, x, z);
+  };
+
+  const handleRotateMoveTarget = () => {
+    if (!selectedMoveTarget) return;
+    if (selectedMoveTarget.isCore) {
+      const cur = state.coreStationTransforms[selectedMoveTarget.id as CoreStationId];
+      if (!cur) return;
+      moveShopObject(selectedMoveTarget.id, true, cur.x, cur.z, cur.rotY + Math.PI / 2);
+    } else {
+      const cur = state.shopFurniture.find((f) => f.id === selectedMoveTarget.id);
+      if (!cur) return;
+      moveShopObject(cur.id, false, cur.x, cur.z, cur.rotY + Math.PI / 2);
+    }
   };
 
   // NOTE: Never turn off pointerLockWanted when opening a window!
@@ -363,6 +471,19 @@ export function FirstPersonShopView({
     } else if (id === 'outside_store') {
       setOutsideStoreOpen(true);
       setStoreFeedback(null);
+    } else if (id === 'furniture_shop') {
+      setFurnitureShopOpen(true);
+      setFurnitureFeedback(null);
+    } else if (id === 'recruit_shop') {
+      setRecruitShopOpen(true);
+      setRecruitFeedback(null);
+    } else if (id.startsWith('furn_')) {
+      const furn = state.shopFurniture.find((f) => f.id === id);
+      if (furn && furn.slotCapacity > 0) {
+        setActiveShelfId(furn.id);
+      } else {
+        onNavigateView('planner');
+      }
     } else if (id === 'dictionary_tome') {
       setDictionaryOpen(true);
     } else if (id === 'shop_counter') {
@@ -579,6 +700,15 @@ export function FirstPersonShopView({
         pointerLockWanted={pointerLockWanted}
         modalOpen={anyModalOpen}
         textureQuality={textureQuality}
+        shopExpansionLevel={state.shopExpansionLevel}
+        coreStationTransforms={state.coreStationTransforms}
+        shopFurniture={state.shopFurniture}
+        vaultGear={vaultGear}
+        moveMode={moveMode}
+        selectedMoveTarget={selectedMoveTarget}
+        onSelectMoveTarget={(id, isCore) => setSelectedMoveTarget({ id, isCore })}
+        onPlaceMoveTarget={handlePlaceMoveTarget}
+        onRotateMoveTarget={handleRotateMoveTarget}
         relockRef={relockRef}
         touchMoveRef={touchMoveRef}
         sprintActiveRef={sprintActiveRef}
@@ -604,185 +734,269 @@ export function FirstPersonShopView({
         />
       </div>
 
-      {/* Top-Left Player Status HUD + Time Controls + Customer Timer + Ledger + Storage */}
-      <div className="absolute top-2.5 left-2.5 z-20 flex flex-wrap items-center gap-2 pointer-events-auto max-w-[calc(100%-220px)]">
-        <div className="rounded-lg border border-slate-400/20 bg-[#12151C] px-3 py-1.5 sm:px-3.5 sm:py-2 flex items-center gap-2.5 text-xs shadow-lg">
-          <div className="flex items-center gap-1">
-            <Coins className="w-3.5 h-3.5 text-amber-400" />
-            <span className="font-mono font-bold text-amber-300 tabular-nums">{gold}g</span>
+      {/* Unified Non-Overlapping Top HUD Row */}
+      <div className="absolute top-2 left-2 right-2 z-20 flex flex-wrap items-start justify-between gap-1.5 pointer-events-none">
+        {/* Left Group: Gold/Time/Customer/Ledger/Vault/TechTree/Move/Shops */}
+        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+          <div className="rounded-lg border border-slate-400/20 bg-[#12151C] px-2.5 min-h-[34px] flex items-center gap-2 text-[11px] shadow-lg">
+            <div className="flex items-center gap-1">
+              <Coins className="w-3.5 h-3.5 text-amber-400" />
+              <span className="font-mono font-bold text-amber-300 tabular-nums">{gold}g</span>
+            </div>
+            <span className="text-stone-600">·</span>
+            <div className="flex items-center gap-1">
+              <Sparkles className="w-3.5 h-3.5 text-sky-400" />
+              <span className="font-mono font-semibold text-[#F3EFE6] tabular-nums">{fame}</span>
+            </div>
+            <span className="text-stone-600">·</span>
+            <div className="font-mono text-[#F3EFE6] tabular-nums whitespace-nowrap">
+              D{day} · <span className="text-amber-300">{formatShopClock(state.shopClockMinutes)}</span>
+            </div>
           </div>
-          <span className="text-stone-600">·</span>
-          <div className="flex items-center gap-1">
-            <Sparkles className="w-3.5 h-3.5 text-sky-400" />
-            <span className="font-mono font-semibold text-[#F3EFE6] tabular-nums">{fame}</span>
-          </div>
-          <span className="text-stone-600">·</span>
-          <div className="font-mono text-[#F3EFE6] tabular-nums">
-            Day {day} · <span className="text-amber-300">{formatShopClock(state.shopClockMinutes)}</span>
-          </div>
-        </div>
 
-        {/* Time Speed Controls (Pause / 1x / 2x) */}
-        <div
-          className="inline-flex items-center gap-0.5 rounded-lg border border-slate-400/20 bg-[#12151C] p-1 shadow-lg"
-          title="Control Workshop Time Speed (Pause, Normal 1×, Fast 2×)"
-        >
-          {[
-            { speed: 0 as const, label: 'Pause', icon: Pause },
-            { speed: 1 as const, label: '1×', icon: Play },
-            { speed: 2 as const, label: '2×', icon: FastForward },
-          ].map((ctrl) => {
-            const Icon = ctrl.icon;
-            const active = state.timeSpeed === ctrl.speed;
-            return (
-              <button
-                key={ctrl.speed}
-                onClick={() => setTimeSpeed(ctrl.speed)}
-                className={`inline-flex items-center gap-1 px-2 min-h-[30px] rounded text-[11px] font-mono font-semibold transition-colors cursor-pointer ${
-                  active
-                    ? ctrl.speed === 0
-                      ? 'bg-rose-500/25 text-rose-200 border border-rose-500/40'
-                      : 'bg-amber-500 text-[#0B0D11]'
-                    : 'text-stone-400 hover:text-stone-100'
-                }`}
-              >
-                <Icon className="w-3 h-3" />
-                <span>{ctrl.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Persistent Customer Stay Timer Pill */}
-        <button
-          onClick={() => setCounterOpen(true)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-[#12151C] hover:border-emerald-400 px-2.5 min-h-[38px] text-xs shadow-lg cursor-pointer"
-          title="Active Shop Counter Customer & Commission Timer"
-        >
-          <Timer className="w-3.5 h-3.5 text-emerald-400" />
-          <span className="font-medium text-[#F3EFE6] hidden md:inline">
-            {activeCustomer.npc.name}
-          </span>
-          <span className="text-[11px] font-mono text-amber-300">
-            {activeCustomer.requiredQty}× {activeCustomer.blueprintName}
-          </span>
-          <span
-            className={`font-mono text-[11px] tabular-nums ${
-              activeCustomer.remainingMinutes <= 12 ? 'text-rose-300' : 'text-emerald-300'
-            }`}
+          {/* Time Speed Controls */}
+          <div
+            className="inline-flex items-center gap-0.5 rounded-lg border border-slate-400/20 bg-[#12151C] p-0.5 shadow-lg"
+            title="Workshop Time Speed: Pause [P], 1× [1], 2× [2]"
           >
-            ({Math.max(1, Math.ceil(activeCustomer.remainingMinutes))}m)
-          </span>
-        </button>
+            {[
+              { speed: 0 as const, label: 'Pause', key: 'P', icon: Pause },
+              { speed: 1 as const, label: '1×', key: '1', icon: Play },
+              { speed: 2 as const, label: '2×', key: '2', icon: FastForward },
+            ].map((ctrl) => {
+              const Icon = ctrl.icon;
+              const active = state.timeSpeed === ctrl.speed;
+              return (
+                <button
+                  key={ctrl.speed}
+                  onClick={() => setTimeSpeed(ctrl.speed)}
+                  className={`inline-flex items-center gap-1 px-2 min-h-[30px] rounded text-[11px] font-mono font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? ctrl.speed === 0
+                        ? 'bg-rose-500/25 text-rose-200 border border-rose-500/40'
+                        : 'bg-amber-500 text-[#0B0D11]'
+                      : 'text-stone-400 hover:text-stone-100'
+                  }`}
+                >
+                  <Icon className="w-3 h-3" />
+                  <span>{ctrl.label}</span>
+                  <span className={`text-[9px] ${active ? 'opacity-75' : 'text-stone-500'}`}>
+                    [{ctrl.key}]
+                  </span>
+                </button>
+              );
+            })}
+          </div>
 
-        <button
-          onClick={() => setLedgerOpen(true)}
-          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 min-h-[38px] text-xs font-medium shadow-lg cursor-pointer ${
-            gold < dailyWageTotal + dailyHearthUpkeep.goldCost
-              ? 'border-rose-500/60 bg-[#231215] text-rose-200'
-              : 'border-amber-500/35 bg-[#12151C] hover:border-amber-400 text-amber-200'
-          }`}
-          title="View Active Market Event, Daily Upkeep Ledger & End Day"
-        >
-          {gold < dailyWageTotal + dailyHearthUpkeep.goldCost ? (
-            <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
-          ) : (
-            <CalendarClock className="w-3.5 h-3.5 text-amber-400" />
-          )}
-          <span className="hidden lg:inline">{activeMarketEventSpec.name}</span>
-          <span className="font-mono text-[11px] text-stone-300">
-            (-{dailyWageTotal + dailyHearthUpkeep.goldCost}g/d)
-          </span>
-        </button>
+          <button
+            onClick={() => setCounterOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-[#12151C] hover:border-emerald-400 px-2 min-h-[34px] text-[11px] shadow-lg cursor-pointer"
+            title="Active Customer Order [C]"
+          >
+            <Timer className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span className="font-medium text-[#F3EFE6] hidden xl:inline truncate max-w-[100px]">
+              {activeCustomer.npc.name}
+            </span>
+            <span className="font-mono text-amber-300 truncate max-w-[130px]">
+              {activeCustomer.requiredQty}× {activeCustomer.blueprintName}
+            </span>
+            <span
+              className={`font-mono tabular-nums ${
+                activeCustomer.remainingMinutes <= 12 ? 'text-rose-300' : 'text-emerald-300'
+              }`}
+            >
+              ({Math.max(1, Math.ceil(activeCustomer.remainingMinutes))}m)
+            </span>
+            <span className="font-mono text-[9px] text-stone-400">[C]</span>
+          </button>
 
-        <button
-          onClick={() => {
-            setStoreTab('satchel');
-            setOutsideStoreOpen(true);
-          }}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-400/20 bg-[#12151C] hover:border-amber-500/45 px-2.5 min-h-[38px] text-xs font-medium text-stone-200 shadow-lg cursor-pointer"
-          title="Inspect Owned Material Storage, Finished Gear Vault, Set Pedestal & Auctions"
-        >
-          <Backpack className="w-3.5 h-3.5 text-amber-400" />
-          <span className="font-mono tabular-nums">
-            {totalOwnedMaterialCount} Mat · {vaultGear.length} Vault
-          </span>
-        </button>
+          <button
+            onClick={() => setLedgerOpen(true)}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 min-h-[34px] text-[11px] font-medium shadow-lg cursor-pointer ${
+              gold < dailyWageTotal + dailyHearthUpkeep.goldCost
+                ? 'border-rose-500/60 bg-[#231215] text-rose-200'
+                : 'border-amber-500/35 bg-[#12151C] hover:border-amber-400 text-amber-200'
+            }`}
+            title="Daily Upkeep Ledger & Market Event [L]"
+          >
+            {gold < dailyWageTotal + dailyHearthUpkeep.goldCost ? (
+              <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
+            ) : (
+              <CalendarClock className="w-3.5 h-3.5 text-amber-400" />
+            )}
+            <span className="font-mono">-{dailyWageTotal + dailyHearthUpkeep.goldCost}g/d</span>
+            <span className="font-mono text-[9px] text-stone-400">[L]</span>
+          </button>
 
-        <button
-          onClick={() => {
-            setResearchFocusTypeId(activeCustomer.typeId);
-            setResearchModalOpen(true);
-          }}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-[#12151C] hover:border-sky-400 px-2.5 min-h-[38px] text-xs font-medium text-sky-200 shadow-lg cursor-pointer"
-          title="Open Research Workstation & 21-Branch Tech Tree"
-        >
-          <FlaskConical className="w-3.5 h-3.5 text-sky-400" />
-          <span className="hidden xl:inline">Tech Tree</span>
-        </button>
+          <button
+            onClick={() => {
+              setStoreTab('satchel');
+              setOutsideStoreOpen(true);
+            }}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-400/20 bg-[#12151C] hover:border-amber-500/45 px-2 min-h-[34px] text-[11px] font-medium text-stone-200 shadow-lg cursor-pointer"
+            title="Material Storage & Gear Vault [V]"
+          >
+            <Backpack className="w-3.5 h-3.5 text-amber-400" />
+            <span className="font-mono tabular-nums">
+              {totalOwnedMaterialCount}m · {vaultGear.length}v
+            </span>
+            <span className="font-mono text-[9px] text-stone-400">[V]</span>
+          </button>
 
-        <div className="hidden 2xl:block rounded-lg border border-slate-400/15 bg-[#12151C] px-3 py-2 text-[11px] text-stone-300">
-          <span className="font-mono text-amber-300">WASD</span> Move ·{' '}
-          <span className="font-mono text-amber-300">Click / F</span> Interact
+          <button
+            onClick={() => {
+              setResearchFocusTypeId(activeCustomer.typeId);
+              setResearchModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-[#12151C] hover:border-sky-400 px-2 min-h-[34px] text-[11px] font-medium text-sky-200 shadow-lg cursor-pointer"
+            title="Blueprint Tech Tree [T]"
+          >
+            <FlaskConical className="w-3.5 h-3.5 text-sky-400" />
+            <span className="hidden lg:inline">Tech</span>
+            <span className="font-mono text-[9px] text-sky-300/75">[T]</span>
+          </button>
+
+          <button
+            onClick={() => {
+              setMoveMode((prev) => {
+                const next = !prev;
+                if (!next) setSelectedMoveTarget(null);
+                return next;
+              });
+            }}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 min-h-[34px] text-[11px] font-medium shadow-lg cursor-pointer ${
+              moveMode
+                ? 'border-amber-400 bg-amber-500 text-[#0B0D11] font-semibold'
+                : 'border-slate-400/20 bg-[#12151C] hover:border-amber-500/45 text-stone-200'
+            }`}
+            title="Move Furniture & Stations inside 3D Shop [M]"
+          >
+            <Move className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">{moveMode ? 'Moving' : 'Move'}</span>
+            <span className={`font-mono text-[9px] ${moveMode ? 'text-[#0B0D11]' : 'text-stone-400'}`}>
+              [M]
+            </span>
+          </button>
+
+          <button
+            onClick={() => {
+              setFurnitureFeedback(null);
+              setFurnitureShopOpen(true);
+            }}
+            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-[#12151C] hover:border-emerald-400 px-2 min-h-[34px] text-[11px] font-medium text-emerald-200 shadow-lg cursor-pointer"
+            title="Buy Furniture, Display Shelves, Workstations & Store Expansions [B]"
+          >
+            <Building2 className="w-3.5 h-3.5 text-emerald-400" />
+            <span className="hidden lg:inline">Outfitter</span>
+            <span className="font-mono text-[9px] text-emerald-300/75">[B]</span>
+          </button>
+
+          <button
+            onClick={() => {
+              setRecruitFeedback(null);
+              setRecruitShopOpen(true);
+            }}
+            className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-[#12151C] hover:border-rose-400 px-2 min-h-[34px] text-[11px] font-medium text-rose-200 shadow-lg cursor-pointer"
+            title="Recruit Blacksmiths, Merchants, Miners & Hunters [H]"
+          >
+            <Users className="w-3.5 h-3.5 text-rose-400" />
+            <span className="hidden lg:inline">Recruit</span>
+            <span className="font-mono text-[9px] text-rose-300/75">[H]</span>
+          </button>
+        </div>
+
+        {/* Right Group: Dictionary [G], Sensitivity [O], Touch Pad [U], FPS Lock [X] */}
+        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+          <button
+            onClick={() => setDictionaryOpen(true)}
+            className="inline-flex items-center gap-1 rounded-lg border border-amber-500/45 bg-[#12151C] hover:border-amber-400 px-2 min-h-[34px] text-[11px] font-semibold text-amber-200 transition-colors cursor-pointer shadow-lg whitespace-nowrap shrink-0"
+            title="Open Game Dictionary [G]"
+          >
+            <DictionaryIcon className="w-5 h-5" />
+            <span className="hidden sm:inline">Dictionary</span>
+            <span className="font-mono text-[9px] text-amber-300/75">[G]</span>
+          </button>
+
+          <button
+            onClick={() => setSettingsOpen((prev) => !prev)}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 min-h-[34px] text-[11px] font-medium transition-colors cursor-pointer shadow-lg whitespace-nowrap shrink-0 ${
+              settingsOpen
+                ? 'border-amber-500 bg-[#1B160C] text-amber-300'
+                : 'border-slate-400/20 bg-[#12151C] text-stone-200 hover:border-amber-500/45'
+            }`}
+            title="Camera Sensitivity & Texture Resolution [O]"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-amber-400" />
+            <span className="hidden sm:inline">Options</span>
+            <span className="font-mono text-[9px] text-stone-400">[O]</span>
+          </button>
+
+          <button
+            onClick={() => setShowTouchPad((prev) => !prev)}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 min-h-[34px] text-[11px] font-medium transition-colors cursor-pointer shadow-lg whitespace-nowrap shrink-0 ${
+              showTouchPad
+                ? 'border-amber-500/60 bg-[#1B160C] text-amber-300'
+                : 'border-slate-400/20 bg-[#12151C] text-stone-300 hover:border-amber-500/45'
+            }`}
+            title="Toggle Virtual Touch Pad [U]"
+          >
+            <Gamepad2 className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">Pad</span>
+            <span className="font-mono text-[9px] text-stone-400">[U]</span>
+          </button>
+
+          <button
+            onClick={() => setPointerLockWanted((prev) => !prev)}
+            className={`hidden md:inline-flex items-center gap-1 rounded-lg border px-2.5 min-h-[34px] text-[11px] font-medium transition-colors cursor-pointer shadow-lg whitespace-nowrap shrink-0 ${
+              pointerLockWanted
+                ? 'border-amber-500 bg-amber-500 text-[#0B0D11] font-semibold'
+                : 'border-slate-400/20 bg-[#12151C] hover:border-amber-500/45 text-stone-200'
+            }`}
+            title="Toggle Persistent FPS Mouse Lock [X]"
+          >
+            <MousePointerClick className="w-3.5 h-3.5" />
+            <span>
+              {pointerLockWanted
+                ? pointerLocked
+                  ? 'FPS Locked'
+                  : 'FPS: ON'
+                : 'FPS: OFF'}
+            </span>
+            <span className={`font-mono text-[9px] ${pointerLockWanted ? 'text-[#0B0D11]/80' : 'text-stone-400'}`}>
+              [X]
+            </span>
+          </button>
         </div>
       </div>
 
-      {/* Top-Right Controls: Dictionary, Sensitivity, Touch Pad, Persistent FPS Lock */}
-      <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
-        <button
-          onClick={() => setDictionaryOpen(true)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-[#12151C] hover:border-amber-400 px-2.5 min-h-[40px] sm:min-h-[42px] text-xs font-semibold text-amber-200 transition-colors cursor-pointer shadow-lg whitespace-nowrap shrink-0"
-          title="Open Game Dictionary"
-        >
-          <DictionaryIcon className="w-6 h-6" />
-          <span className="hidden xs:inline sm:inline">Dictionary</span>
-        </button>
-
-        <button
-          onClick={() => setSettingsOpen((prev) => !prev)}
-          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 min-h-[40px] sm:min-h-[42px] text-xs font-medium transition-colors cursor-pointer shadow-lg whitespace-nowrap shrink-0 ${
-            settingsOpen
-              ? 'border-amber-500 bg-[#1B160C] text-amber-300'
-              : 'border-slate-400/20 bg-[#12151C] text-stone-200 hover:border-amber-500/45'
-          }`}
-          title="Camera Sensitivity & Movement Controls"
-        >
-          <SlidersHorizontal className="w-4 h-4 text-amber-400" />
-          <span className="hidden sm:inline">Sensitivity</span>
-        </button>
-
-        <button
-          onClick={() => setShowTouchPad((prev) => !prev)}
-          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 min-h-[40px] sm:min-h-[42px] text-xs font-medium transition-colors cursor-pointer shadow-lg whitespace-nowrap shrink-0 ${
-            showTouchPad
-              ? 'border-amber-500/60 bg-[#1B160C] text-amber-300'
-              : 'border-slate-400/20 bg-[#12151C] text-stone-300 hover:border-amber-500/45'
-          }`}
-          title="Toggle Touch Walking Joystick & Action Buttons"
-        >
-          <Gamepad2 className="w-4 h-4" />
-          <span className="hidden md:inline">Touch Pad</span>
-        </button>
-
-        <button
-          onClick={() => setPointerLockWanted((prev) => !prev)}
-          className={`hidden md:inline-flex items-center gap-1.5 rounded-lg border px-3 min-h-[42px] text-xs font-medium transition-colors cursor-pointer shadow-lg whitespace-nowrap shrink-0 ${
-            pointerLockWanted
-              ? 'border-amber-500 bg-amber-500 text-[#0B0D11] font-semibold'
-              : 'border-slate-400/20 bg-[#12151C] hover:border-amber-500/45 text-stone-200'
-          }`}
-          title="Toggle Persistent FPS Mouse Lock (stays enabled across windows)"
-        >
-          <MousePointerClick className="w-3.5 h-3.5" />
-          <span>
-            {pointerLockWanted
-              ? pointerLocked
-                ? 'FPS Locked (ESC)'
-                : 'FPS Lock: ON'
-              : 'FPS Lock: OFF'}
+      {/* Move Furniture Mode Action Banner */}
+      {moveMode && !anyModalOpen && (
+        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-20 rounded-xl border border-amber-400 bg-[#14110B] px-3.5 py-2 shadow-2xl flex flex-wrap items-center gap-2.5 text-xs">
+          <span className="font-semibold text-amber-300">
+            {selectedMoveTarget
+              ? 'Click Shop Floor to place · Click object again or [R] to Rotate'
+              : 'Move Mode: Click any Station, Shelf, or Furniture in your shop'}
           </span>
-        </button>
-      </div>
+          {selectedMoveTarget && (
+            <button
+              onClick={handleRotateMoveTarget}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 hover:bg-amber-500/30 cursor-pointer"
+            >
+              <RotateCw className="w-3 h-3" />
+              <span>Rotate [R]</span>
+            </button>
+          )}
+          <button
+            onClick={() => {
+              setMoveMode(false);
+              setSelectedMoveTarget(null);
+            }}
+            className="px-2.5 py-1 rounded bg-amber-500 text-[#0B0D11] font-semibold cursor-pointer"
+          >
+            Done [M]
+          </button>
+        </div>
+      )}
 
       {/* Camera Sensitivity & Controls Popover */}
       {settingsOpen && (
@@ -2083,6 +2297,432 @@ export function FirstPersonShopView({
               >
                 End Day {day} &amp; Settle Ledger
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* IN-WORLD MODAL: BORIN'S JOINERY & WORKSHOP OUTFITTER [B] */}
+      {furnitureShopOpen && (
+        <div className="absolute inset-0 z-30 bg-[#07090D]/88 flex items-center justify-center p-2 sm:p-4">
+          <div className="w-full max-w-4xl max-h-[92dvh] rounded-xl border border-emerald-500/35 bg-[#12151C] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-4 py-3 border-b border-slate-400/15 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Building2 className="w-5 h-5 text-emerald-400 shrink-0" />
+                <div className="min-w-0">
+                  <h2 className="font-display text-base sm:text-lg font-bold text-[#F3EFE6] truncate">
+                    Borin&apos;s Joinery &amp; Workshop Outfitter
+                  </h2>
+                  <p className="text-[11px] text-stone-400 truncate">
+                    Buy 3D Display Shelves, Weapon Racks, Workstations &amp; Store Expansions · Gold:{' '}
+                    <span className="font-mono text-amber-300 font-semibold">{gold}g</span>
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={closeAllModalsAndRelock}
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg border border-slate-400/20 text-stone-400 hover:text-stone-100 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-4 py-2.5 border-b border-slate-400/10 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-1.5">
+                {[
+                  { id: 'display' as const, label: 'Display Shelves & Racks' },
+                  { id: 'workstations' as const, label: 'Forging Workstations' },
+                  {
+                    id: 'expand' as const,
+                    label: `Expand Store (Lv ${state.shopExpansionLevel}/2)`,
+                  },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    onClick={() => {
+                      setFurnitureShopTab(tab.id);
+                      setFurnitureFeedback(null);
+                    }}
+                    className={`px-3 min-h-[34px] rounded-md text-xs font-medium cursor-pointer ${
+                      furnitureShopTab === tab.id
+                        ? 'bg-emerald-500 text-[#0B0D11] font-semibold'
+                        : 'bg-[#181C24] text-stone-300 hover:text-stone-100'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[11px] font-mono text-stone-400">
+                Placed Items: {state.shopFurniture.length} · Press [M] to move in 3D
+              </span>
+            </div>
+
+            {furnitureFeedback && (
+              <div className="mx-4 mt-3 rounded-lg border border-emerald-500/35 bg-[#102119] px-3 py-2 text-xs text-emerald-200 shrink-0">
+                {furnitureFeedback}
+              </div>
+            )}
+
+            <div className="flex-1 overflow-y-auto p-3 sm:p-4">
+              {furnitureShopTab !== 'expand' ? (
+                <div className="grid sm:grid-cols-2 gap-3">
+                  {SHOP_FURNITURE_CATALOG.filter((c) =>
+                    furnitureShopTab === 'display'
+                      ? c.category === 'Display & Showcase'
+                      : c.category === 'Workstations'
+                  ).map((item) => {
+                    const ownedCount = state.shopFurniture.filter((f) => f.catalogId === item.id).length;
+                    return (
+                      <div
+                        key={item.id}
+                        className="rounded-lg border border-slate-400/15 bg-[#181C24] p-3.5 flex flex-col justify-between gap-3"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-semibold text-[#F3EFE6]">{item.name}</span>
+                            <span className="font-mono text-xs text-amber-300 font-semibold">
+                              {item.costGold}g
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-mono text-emerald-300">
+                            {item.slotCapacity > 0
+                              ? `${item.slotCapacity} 3D Display Slot(s) · +${item.trafficBonusPct}% Traffic`
+                              : 'Live 3D Workstation · Synced with Isometric Layout'}
+                            {ownedCount > 0 ? ` · Owned: ${ownedCount}` : ''}
+                          </div>
+                          <p className="text-xs text-stone-300 leading-relaxed">{item.description}</p>
+                        </div>
+                        <button
+                          onClick={() => {
+                            const res = buyShopFurniture(item.id);
+                            setFurnitureFeedback(res.message);
+                          }}
+                          disabled={gold < item.costGold}
+                          className="w-full min-h-[36px] rounded-md bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#0B0D11] text-xs font-semibold cursor-pointer"
+                        >
+                          Buy &amp; Place in Shop ({item.costGold}g)
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {SHOP_EXPANSION_TIERS.map((tier) => {
+                    const built = state.shopExpansionLevel >= tier.level;
+                    const lockedPrev = tier.level === 2 && state.shopExpansionLevel < 1;
+                    return (
+                      <div
+                        key={tier.level}
+                        className={`rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                          built
+                            ? 'border-emerald-500/45 bg-[#101F18]'
+                            : 'border-slate-400/20 bg-[#181C24]'
+                        }`}
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs px-2 py-0.5 rounded bg-[#0B0D11] text-amber-300">
+                              Tier {tier.level}
+                            </span>
+                            <span className="text-sm font-bold text-[#F3EFE6]">{tier.name}</span>
+                            <span className="text-[11px] font-mono text-sky-300">
+                              {tier.dimensionsLabel}
+                            </span>
+                          </div>
+                          <p className="text-xs text-stone-300">{tier.description}</p>
+                          <div className="text-[11px] font-mono text-emerald-300">
+                            Bonuses: +{tier.trafficBonusPct}% Shop Traffic · +{tier.researchBonus} Research Effort/Day
+                          </div>
+                        </div>
+
+                        {built ? (
+                          <span className="px-3 py-1.5 rounded-md bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-semibold shrink-0 text-center">
+                            Built &amp; Open
+                          </span>
+                        ) : (
+                          <button
+                            disabled={lockedPrev || gold < tier.costGold}
+                            onClick={() => {
+                              if (tier.level === 1 || tier.level === 2) {
+                                const res = upgradeShopExpansion(tier.level);
+                                setFurnitureFeedback(res.message);
+                              }
+                            }}
+                            className="px-4 min-h-[40px] rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-[#0B0D11] text-xs font-semibold cursor-pointer shrink-0"
+                          >
+                            {lockedPrev ? 'Requires Tier 1' : `Construct Wing (${tier.costGold}g)`}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* IN-SHOP MODAL: 3D SHELF / RACK / PEDESTAL GEAR SHOWCASE */}
+      {activeShelf && (
+        <div className="absolute inset-0 z-30 bg-[#07090D]/88 flex items-center justify-center p-2 sm:p-4">
+          <div className="w-full max-w-3xl max-h-[92dvh] rounded-xl border border-amber-500/35 bg-[#12151C] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-4 py-3 border-b border-slate-400/15 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Package className="w-5 h-5 text-amber-400 shrink-0" />
+                <div className="min-w-0">
+                  <h2 className="font-display text-base sm:text-lg font-bold text-[#F3EFE6] truncate">
+                    {activeShelf.name} · 3D Item Showcase
+                  </h2>
+                  <p className="text-[11px] text-stone-400 truncate">
+                    Assign crafted items from your Gear Vault to physically display them on this fixture (+6% Shop Traffic each).
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={closeAllModalsAndRelock}
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg border border-slate-400/20 text-stone-400 hover:text-stone-100 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              {Array.from({ length: activeShelf.slotCapacity }, (_, slotIdx) => {
+                const currentId = activeShelf.displayedGearIds[slotIdx] ?? '';
+                const currentGear = currentId
+                  ? vaultGear.find((g) => g.id === currentId) ?? null
+                  : null;
+                const availableGear = vaultGear.filter((g) => !g.assignedToWorkerId);
+
+                return (
+                  <div
+                    key={slotIdx}
+                    className="rounded-lg border border-slate-400/15 bg-[#181C24] p-3.5 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-mono uppercase tracking-wider text-amber-400">
+                        Display Slot #{slotIdx + 1}
+                      </span>
+                      {currentGear && (
+                        <button
+                          onClick={() => assignShelfGear(activeShelf.id, slotIdx, null)}
+                          className="px-2.5 py-1 rounded border border-rose-500/40 text-[11px] text-rose-300 hover:bg-rose-500/10 cursor-pointer"
+                        >
+                          Remove From Shelf
+                        </button>
+                      )}
+                    </div>
+
+                    {currentGear ? (
+                      <div className="flex items-center gap-3 rounded bg-[#0D1017] p-2.5">
+                        <EquipmentSvg
+                          typeId={currentGear.typeId}
+                          name={currentGear.name}
+                          silhouette={currentGear.silhouette}
+                          tier={currentGear.tier}
+                          className="w-11 h-11 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-[#F3EFE6] truncate">
+                            {currentGear.name}
+                          </div>
+                          <div className="text-[11px] text-stone-400">
+                            {currentGear.qualityClass} · {currentGear.primaryStatLabel}{' '}
+                            {currentGear.power} · Value {currentGear.estimatedValue}g
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-xs text-stone-400">Slot empty — pick an item below:</div>
+                    )}
+
+                    {availableGear.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {availableGear.slice(0, 10).map((g) => {
+                          const isSelected = g.id === currentId;
+                          return (
+                            <button
+                              key={g.id}
+                              onClick={() => assignShelfGear(activeShelf.id, slotIdx, g.id)}
+                              className={`px-2.5 py-1.5 rounded border text-[11px] cursor-pointer ${
+                                isSelected
+                                  ? 'border-amber-400 bg-amber-500 text-[#0B0D11] font-semibold'
+                                  : 'border-slate-400/20 bg-[#12151C] text-stone-200 hover:border-amber-500/50'
+                              }`}
+                            >
+                              {g.name} ({g.qualityClass})
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <button
+                        onClick={() => {
+                          closeAllModalsAndRelock();
+                          onNavigateView('sandbox');
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 min-h-[34px] rounded bg-amber-500 text-[#0B0D11] text-xs font-semibold cursor-pointer"
+                      >
+                        <Hammer className="w-3.5 h-3.5" />
+                        <span>Forge Gear to Display</span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* IN-WORLD MODAL: CRIMSON BANNER GUILDHALL RECRUITMENT [H] */}
+      {recruitShopOpen && (
+        <div className="absolute inset-0 z-30 bg-[#07090D]/88 flex items-center justify-center p-2 sm:p-4">
+          <div className="w-full max-w-4xl max-h-[92dvh] rounded-xl border border-rose-500/35 bg-[#12151C] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-4 py-3 border-b border-slate-400/15 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Users className="w-5 h-5 text-rose-400 shrink-0" />
+                <div className="min-w-0">
+                  <h2 className="font-display text-base sm:text-lg font-bold text-[#F3EFE6] truncate">
+                    Crimson Banner Guildhall &amp; Employee Recruitment
+                  </h2>
+                  <p className="text-[11px] text-stone-400 truncate">
+                    Recruit Blacksmiths, Merchants, Miners &amp; Hunters · Treasury: {gold}g · Payroll: -{dailyWageTotal}g/day
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={closeAllModalsAndRelock}
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg border border-slate-400/20 text-stone-400 hover:text-stone-100 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {recruitFeedback && (
+              <div className="mx-4 mt-3 rounded-lg border border-amber-500/35 bg-[#1B160D] px-3 py-2 text-xs text-amber-200 shrink-0">
+                {recruitFeedback}
+              </div>
+            )}
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-5">
+              {/* Available Candidates */}
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-mono uppercase tracking-wider text-amber-400">
+                    Guild Roster Candidates ({state.hireCandidates.length})
+                  </h3>
+                  <button
+                    onClick={() => {
+                      const ok = refreshHirePool(25);
+                      setRecruitFeedback(
+                        ok
+                          ? 'Posted fresh Guildhall notices (-25g) and gathered new applicants.'
+                          : 'Need 25g to refresh the Guild recruitment notice board.'
+                      );
+                    }}
+                    disabled={gold < 25}
+                    className="inline-flex items-center gap-1.5 px-3 min-h-[34px] rounded-md border border-amber-500/40 bg-[#181C24] hover:border-amber-400 disabled:opacity-40 text-xs text-amber-200 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Refresh Candidates (25g)</span>
+                  </button>
+                </div>
+
+                {state.hireCandidates.length === 0 ? (
+                  <div className="rounded-lg border border-slate-400/15 bg-[#0D1017] p-4 text-xs text-stone-400">
+                    All current applicants hired! Click &ldquo;Refresh Candidates (25g)&rdquo; to summon new recruits.
+                  </div>
+                ) : (
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    {state.hireCandidates.map((cand) => (
+                      <div
+                        key={cand.id}
+                        className="rounded-lg border border-slate-400/15 bg-[#181C24] p-3 flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <NpcPortraitSvg traits={cand.traits} className="w-14 h-14 shrink-0" />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-[#F3EFE6] truncate">
+                              {cand.name}
+                            </div>
+                            <div className="text-[11px] font-mono text-amber-300 capitalize">
+                              {cand.role} · Lv {cand.level} · {cand.dailyWage}g/day
+                            </div>
+                            <div className="text-[10px] text-stone-400 truncate">{cand.specialty}</div>
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => {
+                            if (gold < cand.hireCost) {
+                              setRecruitFeedback(`Need ${cand.hireCost}g signing bonus to hire ${cand.name}.`);
+                              return;
+                            }
+                            dispatch({ type: 'HIRE_WORKER', candidateId: cand.id });
+                            setRecruitFeedback(`Recruited ${cand.name} (${cand.role}, Lv ${cand.level}) into your workshop!`);
+                          }}
+                          disabled={gold < cand.hireCost}
+                          className="px-3 min-h-[36px] rounded-md bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-[#0B0D11] text-xs font-semibold cursor-pointer shrink-0"
+                        >
+                          Hire ({cand.hireCost}g)
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Active Employed Crew */}
+              <div className="space-y-2.5 pt-2 border-t border-slate-400/15">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-mono uppercase tracking-wider text-emerald-400">
+                    Active Workshop Crew ({state.workers.length})
+                  </h3>
+                  <button
+                    onClick={() => {
+                      closeAllModalsAndRelock();
+                      onNavigateView('npcs');
+                    }}
+                    className="text-xs text-amber-300 hover:underline cursor-pointer"
+                  >
+                    Open Full Expeditions &amp; Crew Manager →
+                  </button>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-3">
+                  {state.workers.map((w) => (
+                    <div
+                      key={w.id}
+                      className="rounded-lg border border-slate-400/15 bg-[#0D1017] p-3 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <NpcPortraitSvg traits={w.traits} className="w-12 h-12 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-[#F3EFE6] truncate">
+                            {w.name}
+                          </div>
+                          <div className="text-[11px] font-mono text-stone-300 capitalize">
+                            {w.role} · Lv {w.level} · Wage {w.dailyWage}g/d · Morale {w.morale}%
+                          </div>
+                          <div className="text-[10px] text-stone-400 truncate">{w.specialty}</div>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => {
+                          dispatch({ type: 'FIRE_WORKER', workerId: w.id });
+                          setRecruitFeedback(`Dismissed ${w.name} from payroll.`);
+                        }}
+                        className="px-2.5 min-h-[32px] rounded border border-rose-500/35 text-[11px] text-rose-300 hover:bg-rose-500/15 cursor-pointer shrink-0"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
         </div>
