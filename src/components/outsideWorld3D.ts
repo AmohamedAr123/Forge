@@ -204,15 +204,18 @@ export function buildOutsideWorld(
   scene: THREE.Scene,
   mats: ShopEnvironmentMaterials,
   maxAniso: number,
-  initialExpansionLevel: 0 | 1 | 2 = 0
+  initialExpansionLevel: 0 | 1 | 2 = 0,
+  initialHideNpcHelmets = true
 ): {
   walkingNpcs: WalkingNpcActor[];
   storeHitbox: THREE.Mesh;
   furnitureShopHitbox: THREE.Mesh;
   recruitShopHitbox: THREE.Mesh;
+  biomeTravelHitbox: THREE.Mesh;
   aabbObstacles: AabbObstacle[];
   circleObstacles: CircleObstacle[];
   setExpansionLevel: (level: 0 | 1 | 2) => void;
+  setHideNpcHelmets: (hide: boolean) => void;
   update: (elapsed: number, delta: number, playerX: number, playerZ: number) => void;
   cleanup: () => void;
 } {
@@ -425,7 +428,7 @@ export function buildOutsideWorld(
     cloakOrPauldron: 5,
     hatOrHelm: 4,
     propItem: 3,
-  });
+  }, initialHideNpcHelmets);
   merchantRig.group.position.set(0.15, 0.14, 0.0);
   storeGroup.add(
     stallDeck,
@@ -504,7 +507,7 @@ export function buildOutsideWorld(
     cloakOrPauldron: 2,
     hatOrHelm: 0,
     propItem: 1,
-  });
+  }, initialHideNpcHelmets);
   carpenterRig.group.position.set(-0.2, 0.14, 1.55);
 
   const furnitureShopHitbox = new THREE.Mesh(
@@ -574,7 +577,7 @@ export function buildOutsideWorld(
     cloakOrPauldron: 4,
     hatOrHelm: 3,
     propItem: 2,
-  });
+  }, initialHideNpcHelmets);
   quartermasterRig.group.position.set(0, 0, 2.25);
 
   const recruitShopHitbox = new THREE.Mesh(
@@ -587,6 +590,112 @@ export function buildOutsideWorld(
   recruitGroup.add(rStoneBase, rUpper, rRoof, rDesk, rSign, quartermasterRig.group, recruitShopHitbox);
   scene.add(recruitGroup);
   townAabbObstacles.push({ minX: -16.2, maxX: -8.9, minZ: 22.8, maxZ: 30.8 });
+
+  // 6B. WAYFARER'S BIOME TRAVEL GATE & OUTPOST (x = 7.6, z = 33.5)
+  const biomeGateGroup = new THREE.Group();
+  biomeGateGroup.position.set(7.6, 0, 33.5);
+  biomeGateGroup.rotation.y = -Math.PI * 0.72;
+
+  const portalSignTex = trackTex(createSignTexture('BIOME TRAVEL GATE', '16 Realms & Raids', maxAniso, '#0F1B2E'));
+  const portalSignMat = trackMat(new THREE.MeshStandardMaterial({ map: portalSignTex, roughness: 0.68 }));
+  const portalGlowMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x0ea5e9,
+      emissive: 0x0284c7,
+      emissiveIntensity: 1.1,
+      roughness: 0.25,
+      metalness: 0.45,
+      transparent: true,
+      opacity: 0.82,
+    })
+  );
+
+  const gateDais = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.95, 2.15, 0.22, 8)), mats.stoneTrimMat);
+  gateDais.position.set(0, 0.11, -0.2);
+
+  [-1.15, 1.15].forEach((px) => {
+    const pillar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.48, 3.2, 0.52)), mats.stoneTrimMat);
+    pillar.position.set(px, 1.8, -0.3);
+    const cap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.62, 0.28, 0.64)), mats.brassMat);
+    cap.position.set(px, 3.45, -0.3);
+    biomeGateGroup.add(pillar, cap);
+  });
+
+  const archLintel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.95, 0.48, 0.62)), mats.stoneTrimMat);
+  archLintel.position.set(0, 3.65, -0.3);
+
+  const portalRing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.92, 0.09, 10, 24)), mats.brassMat);
+  portalRing.position.set(0, 1.88, -0.3);
+  const portalVeil = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.84, 20)), portalGlowMat);
+  portalVeil.position.set(0, 1.88, -0.3);
+  const portalCrystal = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.24, 0)), mats.crystalMat);
+  portalCrystal.position.set(0, 1.88, -0.15);
+  portalCrystal.userData.isSpinning = true;
+
+  const portalSign = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.5, 0.62, 0.09)), portalSignMat);
+  portalSign.position.set(0, 4.22, -0.26);
+
+  const travelCrate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.75, 0.62, 0.75)), mats.timberMat);
+  travelCrate.position.set(1.45, 0.31, 0.75);
+  const travelDesk = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.45, 0.92, 0.58)), mats.timberMat);
+  travelDesk.position.set(-1.1, 0.46, 0.85);
+  const mapScroll = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.56, 0.04, 0.38)), mats.parchmentMat);
+  mapScroll.position.set(-1.1, 0.95, 0.85);
+  const beaconOrb = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.14, 0)), mats.emberMat);
+  beaconOrb.position.set(-0.55, 1.06, 0.85);
+
+  const wayfarerRig = buildShopCustomer3D(
+    {
+      skinTone: '#D49A73',
+      faceShape: 1,
+      eyeStyle: 2,
+      eyeColor: '#38BDF8',
+      browStyle: 2,
+      noseStyle: 1,
+      mouthStyle: 1,
+      hairStyle: 3,
+      hairColor: '#1E293B',
+      beardStyle: 2,
+      scarOrMark: 1,
+      outfitStyle: 6,
+      outfitColor: '#1E3A8A',
+      cloakOrPauldron: 2,
+      hatOrHelm: 4,
+      propItem: 2,
+    },
+    initialHideNpcHelmets
+  );
+  wayfarerRig.group.position.set(-1.05, 0, 0.25);
+
+  const biomeTravelHitbox = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(4.2, 4.2, 3.6)),
+    trackMat(new THREE.MeshBasicMaterial({ visible: false }))
+  );
+  biomeTravelHitbox.position.set(0, 2.0, 0.2);
+  biomeTravelHitbox.userData = { interactId: 'biome_travel_store' };
+
+  biomeGateGroup.add(
+    gateDais,
+    archLintel,
+    portalRing,
+    portalVeil,
+    portalCrystal,
+    portalSign,
+    travelCrate,
+    travelDesk,
+    mapScroll,
+    beaconOrb,
+    wayfarerRig.group,
+    biomeTravelHitbox
+  );
+  biomeGateGroup.traverse((c) => {
+    if ((c as THREE.Mesh).isMesh && c !== biomeTravelHitbox && c !== portalVeil) {
+      c.castShadow = true;
+      c.receiveShadow = true;
+    }
+  });
+  scene.add(biomeGateGroup);
+  townAabbObstacles.push({ minX: 5.7, maxX: 9.5, minZ: 31.8, maxZ: 35.2 });
 
   // 7. ADDITIONAL TOWN BUILDINGS (Tavern, Arcanum Observatory, Assay Office, Stables, Foundry Yard)
   // The Quenched Tankard Tavern (x = 14.8, z = 26.5)
@@ -845,7 +954,7 @@ export function buildOutsideWorld(
 
   const walkingNpcs: WalkingNpcActor[] = npcConfigs.map((cfg, i) => {
     const data = generateRandomNpc(cfg.role);
-    const rig = buildShopCustomer3D(data.traits);
+    const rig = buildShopCustomer3D(data.traits, initialHideNpcHelmets);
     const [sx, sz] = cfg.waypoints[0];
     rig.group.position.set(sx, 0, sz);
 
@@ -942,6 +1051,8 @@ export function buildOutsideWorld(
     merchantRig.armRightPivot.rotation.x = Math.sin(elapsed * 1.4) * 0.05;
     carpenterRig.torsoPivot.position.y = 0.84 + Math.sin(elapsed * 2.1 + 1.0) * 0.008;
     quartermasterRig.torsoPivot.position.y = 0.84 + Math.sin(elapsed * 1.9 + 2.0) * 0.008;
+    wayfarerRig.torsoPivot.position.y = 0.84 + Math.sin(elapsed * 2.05 + 0.6) * 0.008;
+    wayfarerRig.armLeftPivot.rotation.x = Math.sin(elapsed * 1.3) * 0.04;
 
     for (let i = 0; i < walkingNpcs.length; i++) {
       const actor = walkingNpcs[i];
@@ -1000,19 +1111,32 @@ export function buildOutsideWorld(
     }
   };
 
+  const setHideNpcHelmets = (hide: boolean) => {
+    merchantRig.setHideHelmets(hide);
+    carpenterRig.setHideHelmets(hide);
+    quartermasterRig.setHideHelmets(hide);
+    wayfarerRig.setHideHelmets(hide);
+    for (let i = 0; i < walkingNpcs.length; i++) {
+      walkingNpcs[i].rig.setHideHelmets(hide);
+    }
+  };
+
   return {
     walkingNpcs,
     storeHitbox,
     furnitureShopHitbox,
     recruitShopHitbox,
+    biomeTravelHitbox,
     aabbObstacles,
     circleObstacles,
     setExpansionLevel,
+    setHideNpcHelmets,
     update,
     cleanup: () => {
       merchantRig.cleanup();
       carpenterRig.cleanup();
       quartermasterRig.cleanup();
+      wayfarerRig.cleanup();
       walkingNpcs.forEach((w) => w.rig.cleanup());
       disposables.forEach((d) => d.dispose());
     },

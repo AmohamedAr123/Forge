@@ -13,6 +13,7 @@ import {
   Trees,
 } from 'lucide-react';
 import { DictionaryIcon } from '../components/DictionaryIcon';
+import { EncounterIconSvg } from '../components/EncounterIconSvg';
 import { MaterialIconSvg } from '../components/MaterialIconSvg';
 import { PURITY_ORDER, useGameState } from '../context/GameStateContext';
 import { GAME_DICTIONARY, type DictionaryCategory } from '../data/dictionary';
@@ -845,22 +846,30 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
                   className="rounded-xl border border-amber-500/15 bg-[#12151C] p-5 flex flex-col justify-between gap-4"
                 >
                   <div className="space-y-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-mono bg-[#0B0D11] ${typeMeta.cls}`}
-                          >
-                            <Icon className="w-3 h-3" />
-                            <span>{typeMeta.label}</span>
-                          </span>
-                          <span className="text-[11px] font-mono text-stone-400">
-                            Tier {ent.tier} · Diff {ent.difficulty}
-                          </span>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <EncounterIconSvg
+                          name={ent.name}
+                          kind={ent.entityType}
+                          rarity={ent.entityType === 'boss' ? 'boss' : ent.tier >= 3 ? 'elite' : 'common'}
+                          className="w-12 h-12"
+                        />
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-mono bg-[#0B0D11] ${typeMeta.cls}`}
+                            >
+                              <Icon className="w-3 h-3" />
+                              <span>{typeMeta.label}</span>
+                            </span>
+                            <span className="text-[11px] font-mono text-stone-400">
+                              Tier {ent.tier} · {ent.entityType === 'ore_vein' ? `Hardness ${ent.difficulty}` : `Lv ${ent.difficulty}`}
+                            </span>
+                          </div>
+                          <h3 className="font-display text-lg font-bold text-[#F3EFE6] mt-1.5">
+                            {ent.name}
+                          </h3>
                         </div>
-                        <h3 className="font-display text-lg font-bold text-[#F3EFE6] mt-1.5">
-                          {ent.name}
-                        </h3>
                       </div>
                       <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#181C24] text-[11px] font-mono text-amber-300 shrink-0">
                         <Mountain className="w-3 h-3" />

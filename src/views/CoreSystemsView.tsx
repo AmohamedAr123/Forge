@@ -25,9 +25,9 @@ export function CoreSystemsView({ onNavigate }: CoreSystemsViewProps) {
               <p className="text-[15px] leading-relaxed text-stone-300 max-w-xl">
                 Begin with five humble starter blueprints at a stone charcoal hearth. Research
                 hand-crafted blueprints with specialized sockets and quality ceilings, blend
-                materials into tailored slots, gamble on uncertain heat and hammer strikes, auction
-                Epic+ masterworks for gold and fame, lay out your forge in isometric 3D, and explore
-                deadly realms wearing your own steel.
+                materials into tailored slots, pursue steep non-linear Epic–Mysterious breakthroughs,
+                auction masterworks for gold and fame, expand your 3D shop, and raid 16 deadly
+                biomes wearing your own steel.
               </p>
             </div>
 
@@ -113,18 +113,18 @@ export function CoreSystemsView({ onNavigate }: CoreSystemsViewProps) {
           {[
             {
               step: 'I. Gather & Plan',
-              title: 'Three Material Paths & 3D Floor',
-              body: 'Fight in biomes yourself wearing your forged gear, trade on a fluctuating daily market with expandable Material Silos, or dispatch Miners and Hunters—then arrange your stations in the Isometric 3D Workshop.',
+              title: 'Three Paths, 16 Biomes & 3D Shop',
+              body: 'Step through the Wayfarer’s Biome Travel Gate or dispatch ranked Miners and Hunters across 16 hazard-filled Biomes, trade on fluctuating markets, and customize your expandable 3D Smithy.',
             },
             {
               step: 'II. Research & Blend',
-              title: 'Free Material Mixing',
-              body: 'Invest Effort, Days, XP, and parent mastery to research harder blueprints beyond your 5 starters. Combine materials into structural and specialized sockets to awaken traits, elemental damage, and physical Weight.',
+              title: 'Stat Ceilings & Specialized Sockets',
+              body: 'Research deeper tiers beyond your 5 capped Starters to raise Max Quality & Stat Ceilings and unlock Monster Core, Gemstone Inlay, and Runic Channel sockets for rare RPG affixes.',
             },
             {
-              step: 'III. Risky Forge & Auction',
-              title: 'Uncertainty, Shelves & Fame',
-              body: 'Stats are never 100% predictable before the quench. Poor rolls yield Slag below cost; Epic+ creations enter the Grand Auction for huge gold, Total Fame, and lifelong NPC/Guild bonds.',
+              step: 'III. Non-Linear Forge & Auction',
+              title: 'Massive Epic+ Leaps & Fame',
+              body: 'Every jump from Common to Mysterious scales non-linearly: Epic, Unique, and Legendary items dwarf lower tiers in combat power and Grand Auction wealth while cementing Guild bonds.',
             },
           ].map((card) => (
             <div
@@ -144,12 +144,12 @@ export function CoreSystemsView({ onNavigate }: CoreSystemsViewProps) {
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div className="space-y-1">
             <h2 className="font-display text-2xl font-bold text-[#F3EFE6]">
-              02. The 8 Quality Classes &amp; Characteristic Valuation
+              02. The 8 Quality Classes &amp; Non-Linear Valuation
             </h2>
             <p className="text-sm text-stone-400 max-w-3xl">
-              Rarity classes never enforce rigid price multipliers. Item value depends on actual
-              rolled stats, weight fit, special effects, and who you sell to—while Epic+ gear
-              unlocks the Grand Auction House.
+              Power, stat-ceiling breakthroughs, and gold value climb non-linearly across all 8
+              classes—making Epic, Unique, Legendary, and Mysterious monumental upgrades over Very
+              Rare, amplified further by rolled stats, buyer archetype fit, and Grand Auctions.
             </p>
           </div>
           <button

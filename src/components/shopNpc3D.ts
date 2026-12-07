@@ -10,6 +10,7 @@ export interface ShopCustomerRig {
   legRightPivot: THREE.Group;
   legLeftPivot: THREE.Group;
   capePivot: THREE.Object3D | null;
+  setHideHelmets: (hide: boolean) => void;
   cleanup: () => void;
 }
 
@@ -309,7 +310,7 @@ function createNpcFaceTexture(traits: NpcTraits): THREE.CanvasTexture {
   return tex;
 }
 
-export function buildShopCustomer3D(traits: NpcTraits): ShopCustomerRig {
+export function buildShopCustomer3D(traits: NpcTraits, hideHelmets = true): ShopCustomerRig {
   const group = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [];
 
@@ -640,27 +641,30 @@ export function buildShopCustomer3D(traits: NpcTraits): ShopCustomerRig {
     traits.hatOrHelm === 5 ||
     traits.hatOrHelm === 6 ||
     traits.hatOrHelm === 7;
-  if (traits.hairStyle > 0 && !fullHelmCoversHair) {
+  const hairGroup = new THREE.Group();
+  headPivot.add(hairGroup);
+
+  if (traits.hairStyle > 0) {
     const hairCap = new THREE.Mesh(
       trackGeo(new THREE.SphereGeometry(0.163, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.56)),
       hairMat
     );
     hairCap.scale.set(0.94, 1.06, 0.98);
     hairCap.position.y = 0.015;
-    headPivot.add(hairCap);
+    hairGroup.add(hairCap);
 
     // Swept front hair ridge
     if (traits.hairStyle !== 12) {
       const fringe = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.038, 0.14, 6, 10)), hairMat);
       fringe.rotation.z = Math.PI / 2;
       fringe.position.set(0, 0.115, 0.1);
-      headPivot.add(fringe);
+      hairGroup.add(fringe);
     }
 
     if (traits.hairStyle === 6) {
       const bun = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.056, 12, 10)), hairMat);
       bun.position.set(0, 0.19, -0.05);
-      headPivot.add(bun);
+      hairGroup.add(bun);
     } else if (
       traits.hairStyle === 3 ||
       traits.hairStyle === 4 ||
@@ -670,11 +674,14 @@ export function buildShopCustomer3D(traits: NpcTraits): ShopCustomerRig {
     ) {
       const backMane = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.11, 0.16, 6, 12)), hairMat);
       backMane.position.set(0, -0.06, -0.09);
-      headPivot.add(backMane);
+      hairGroup.add(backMane);
     }
   }
 
   // 3D Headwear (12 styles)
+  const helmetGroup = new THREE.Group();
+  headPivot.add(helmetGroup);
+
   const h = traits.hatOrHelm;
   if (h === 1 || h === 10) {
     const cap = new THREE.Mesh(
@@ -682,7 +689,7 @@ export function buildShopCustomer3D(traits: NpcTraits): ShopCustomerRig {
       h === 10 ? furMat : darkPantMat
     );
     cap.position.y = 0.025;
-    headPivot.add(cap);
+    helmetGroup.add(cap);
   } else if (h === 2) {
     const dome = new THREE.Mesh(
       trackGeo(new THREE.SphereGeometry(0.172, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.54)),
@@ -693,7 +700,7 @@ export function buildShopCustomer3D(traits: NpcTraits): ShopCustomerRig {
     candle.position.set(0, 0.21, 0.04);
     const flame = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.026, 8, 8)), flameMat);
     flame.position.set(0, 0.26, 0.04);
-    headPivot.add(dome, candle, flame);
+    helmetGroup.add(dome, candle, flame);
   } else if (h === 3 || h === 6) {
     const hood = new THREE.Mesh(
       trackGeo(new THREE.ConeGeometry(0.21, 0.3, 14)),
@@ -701,7 +708,7 @@ export function buildShopCustomer3D(traits: NpcTraits): ShopCustomerRig {
     );
     hood.position.set(0, 0.1, -0.03);
     hood.rotation.x = -0.25;
-    headPivot.add(hood);
+    helmetGroup.add(hood);
   } else if (h === 4) {
     const brim = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.27, 0.27, 0.02, 20)), leatherMat);
     brim.position.y = 0.11;
@@ -710,18 +717,18 @@ export function buildShopCustomer3D(traits: NpcTraits): ShopCustomerRig {
     const plume = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.018, 0.15, 4, 8)), brassMat);
     plume.position.set(0.14, 0.22, -0.02);
     plume.rotation.z = -0.55;
-    headPivot.add(brim, crown, plume);
+    helmetGroup.add(brim, crown, plume);
   } else if (h === 5 || h === 7) {
     const helm = new THREE.Mesh(
       trackGeo(new THREE.SphereGeometry(0.175, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58)),
       steelMat
     );
     helm.position.y = 0.02;
-    headPivot.add(helm);
+    helmetGroup.add(helm);
     if (h === 5) {
       const brim = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.24, 0.26, 0.025, 16)), steelMat);
       brim.position.y = 0.07;
-      headPivot.add(brim);
+      helmetGroup.add(brim);
     }
   } else if (h === 9) {
     [-0.055, 0.055].forEach((gx) => {
@@ -731,14 +738,20 @@ export function buildShopCustomer3D(traits: NpcTraits): ShopCustomerRig {
       const lens = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.028, 0.028, 0.034, 12)), glowOrbMat);
       lens.rotation.x = Math.PI / 2;
       lens.position.set(gx, 0.1, 0.146);
-      headPivot.add(gog, lens);
+      helmetGroup.add(gog, lens);
     });
   } else if (h === 11) {
     const circlet = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.155, 0.014, 8, 20)), brassMat);
     circlet.rotation.x = Math.PI / 2;
     circlet.position.y = 0.095;
-    headPivot.add(circlet);
+    helmetGroup.add(circlet);
   }
+
+  const setHideHelmets = (hide: boolean) => {
+    helmetGroup.visible = !hide;
+    hairGroup.visible = hide || !fullHelmCoversHair;
+  };
+  setHideHelmets(hideHelmets);
 
   return {
     group,
@@ -749,6 +762,7 @@ export function buildShopCustomer3D(traits: NpcTraits): ShopCustomerRig {
     legRightPivot,
     legLeftPivot,
     capePivot,
+    setHideHelmets,
     cleanup: () => {
       disposables.forEach((d) => d.dispose());
     },

@@ -19,11 +19,11 @@ export const QUALITY_CLASSES: QualityClassSpec[] = [
     auctionEligible: false,
     colorClass: 'text-rose-400',
     borderClass: 'border-rose-500/40',
-    statProfile: 'Fractured structure, -35% to -55% base power, unpredictable weight imbalance and brittle flaws.',
+    statProfile: 'Fractured structure (~0.45× power), 0.25× value, brittle durability and severe weight imbalance.',
     howItHappens:
       'Attempting blueprints above your Main/Type/Blueprint XP readiness, overheating the furnace, missing hammer strikes, or failing volatile risk rolls.',
     valuationNote:
-      'Sells for less than raw material cost. Often best salvaged back into scrap ingots to recover partial losses.',
+      'Sells far below raw material cost. Salvage or repair immediately rather than equipping.',
   },
   {
     id: 'Common',
@@ -32,11 +32,11 @@ export const QUALITY_CLASSES: QualityClassSpec[] = [
     auctionEligible: false,
     colorClass: 'text-stone-300',
     borderClass: 'border-stone-600/50',
-    statProfile: 'Baseline blueprint geometry with muted material tendencies and zero emergent bonus affixes.',
+    statProfile: 'Baseline geometry (~0.73× scale, 1.0× base value) with muted material tendencies and zero emergent affixes.',
     howItHappens:
       'Standard early-game forging with basic tools, Standard/Impure materials, and cautious execution.',
     valuationNote:
-      'Valued strictly by material cost + utilitarian need. Bought by town militia, novice adventurers, and budget miners.',
+      'Utilitarian workhorse grade bought by town militia and novice explorers.',
   },
   {
     id: 'Uncommon',
@@ -45,11 +45,11 @@ export const QUALITY_CLASSES: QualityClassSpec[] = [
     auctionEligible: false,
     colorClass: 'text-emerald-400',
     borderClass: 'border-emerald-500/40',
-    statProfile: 'Clean temper (+10–18% power variance), tighter weight balance, faint trace of primary material trait.',
+    statProfile: 'Clean temper (~0.94× scale, 1.55× value), tighter weight balance, faint trace of primary material trait.',
     howItHappens:
-      'Consistent hammer rhythm and matching Type Experience, or using Pure-grade materials on a mastered starter blueprint.',
+      'Consistent hammer rhythm and matching Type Experience, or using Pure-grade materials on a starter blueprint.',
     valuationNote:
-      'Steady shelf staple; buyers pay modestly more when weight and material traits match their fighting style.',
+      'Noticeable jump over Common (+55% value multiplier + higher stats). Solid early-game shop staple.',
   },
   {
     id: 'Rare',
@@ -58,11 +58,11 @@ export const QUALITY_CLASSES: QualityClassSpec[] = [
     auctionEligible: false,
     colorClass: 'text-sky-400',
     borderClass: 'border-sky-500/40',
-    statProfile: 'Strong grain alignment (+22–38% stats), 1 reliable special effect awakened from slotted materials.',
+    statProfile: 'Strong grain alignment (~1.22× scale, 2.5× value), 1 reliable special effect awakened from slotted materials.',
     howItHappens:
       'Solid Forge Hammer, good Blueprint-specific XP, controlled quench timing, and synergistic material blends.',
     valuationNote:
-      'Sought by veteran mercenaries and guild scouts. A well-matched Rare item can outsell higher tiers to the right buyer.',
+      'Sharp leap over Uncommon in both combat output and buyer offers; required parent mastery for Journeyman research.',
   },
   {
     id: 'Very Rare',
@@ -71,11 +71,11 @@ export const QUALITY_CLASSES: QualityClassSpec[] = [
     auctionEligible: false,
     colorClass: 'text-indigo-400',
     borderClass: 'border-indigo-500/40',
-    statProfile: 'Refined micro-structure (+40–60% stats), 1–2 special effects, superior durability and poise.',
+    statProfile: 'Refined micro-structure (~1.61× scale, 4.2× value), 1–2 special effects, superior durability and poise.',
     howItHappens:
       'Veteran Main + Type XP paired with Pure/Radiant materials and deliberate bellows management.',
     valuationNote:
-      'Commands serious shelf prices and favorable negotiation leverage with loyal Guild officers and named adventurers.',
+      'Top non-auction shelf tier; commands strong negotiation leverage with Guild officers and expedition squads.',
   },
   {
     id: 'Epic',
@@ -84,11 +84,11 @@ export const QUALITY_CLASSES: QualityClassSpec[] = [
     auctionEligible: true,
     colorClass: 'text-violet-400',
     borderClass: 'border-violet-500/50',
-    statProfile: 'Exceptional craft (+65–90% stats), 2+ potent traits, emerging passive combat resonance.',
+    statProfile: 'MASSIVE breakthrough (~2.58× power, 1.75× ceiling, 11.0× value!), 2+ potent traits, Grand Auction unlocked.',
     howItHappens:
-      'Genuinely rare (~1–18% when unlocked): requires strong 3-Tier XP, solid Hammer & Tempering, and fortunate Luck.',
+      'Requires Journeyman+ blueprint, strong 3-Tier XP, specialized sockets, and fortunate Luck (~1–18% odds).',
     valuationNote:
-      'First tier eligible for the Grand Forge Auction! Sparks competitive bidding for higher gold and Total Fame.',
+      'Huge power and price chasm over Very Rare (~4× total gold value!). First tier eligible for the Grand Forge Auction.',
   },
   {
     id: 'Unique',
@@ -97,11 +97,11 @@ export const QUALITY_CLASSES: QualityClassSpec[] = [
     auctionEligible: true,
     colorClass: 'text-amber-400',
     borderClass: 'border-amber-500/50',
-    statProfile: 'Bespoke named signature trait (+95–130% stats), distinct metallic/arcane luster, zero structural flaws.',
+    statProfile: 'Huge jump over Epic (~3.72× power, 2.5× ceiling, 26.0× value!), signature trait, radiant metallic luster.',
     howItHappens:
-      'Scarce breakthrough (~0.2–6%) requiring advanced Mastery, Risk Modifiers or Pure/Radiant alloys, and high Luck.',
+      'Scarce breakthrough (~0.2–6%) requiring Veteran+ blueprint Mastery, Pure/Radiant alloys, and high Luck.',
     valuationNote:
-      'Rarely placed on ordinary shelves—named champions and Guild collectors bid fiercely at Auction.',
+      'Carries massive combat dominance and collector prestige—Grand Auction bidders clash fiercely over every lot.',
   },
   {
     id: 'Legendary',
@@ -110,11 +110,11 @@ export const QUALITY_CLASSES: QualityClassSpec[] = [
     auctionEligible: true,
     colorClass: 'text-orange-400',
     borderClass: 'border-orange-500/60',
-    statProfile: 'Peak mortal mastery (+140–195% stats), multi-material synergy burst, commanding aura.',
+    statProfile: 'Extraordinary apex craft (~5.52× power, 3.7× ceiling, 70.0× value!), multi-material synergy burst.',
     howItHappens:
-      'One-of-a-kind miracle (~0.05–1.5%): locked until Tier 6+ Hammer, high 3-Tier XP (up to 200), elite Tempering, and Luck converge.',
+      'Once-in-a-lifetime investment (~0.05–1.5%): Veteran+ blueprint, Tier 6+ Hammer, elite Tempering, and high Luck.',
     valuationNote:
-      'Realm-famous creation. Selling at Auction triggers massive Fame surges and attracts Grand Guild envoys.',
+      'Realm-famous relic worth investing every rare resource into—dwarfing lower tiers in both might and auction fortune.',
   },
   {
     id: 'Mysterious',
@@ -123,11 +123,11 @@ export const QUALITY_CLASSES: QualityClassSpec[] = [
     auctionEligible: true,
     colorClass: 'text-cyan-300',
     borderClass: 'border-cyan-400/60',
-    statProfile: 'Anomalous hidden attributes (+200%+ ceiling), reality-bending resonance, uncapped Endless potential.',
+    statProfile: 'Anomalous reality-bending pinnacle (~8.10× power, 5.4× ceiling, 175.0× value!), uncapped Endless aura.',
     howItHappens:
-      'True mythical anomaly (≤0.40% even at Lv 200 & 100 Luck): demands Tier 7+ Hammer, elite Tempering, Risk/Primordial catalyst, and extraordinary Luck.',
+      'True mythical miracle (≤0.40% even at Master Lv 200 & 100 Luck): Master/Mythic blueprint, Tier 7+ Hammer, Primordial catalyst.',
     valuationNote:
-      'Priceless to ordinary shopgoers; Grand Auctions ignite bidding wars among Archmages, Warlords, and Royal Crowns.',
+      'Priceless realm artifact; Archmages and Royal Crowns trigger historic Grand Auction bidding wars.',
   },
 ];
 

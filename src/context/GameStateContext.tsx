@@ -305,6 +305,7 @@ export interface GameState {
   ledgerHistory: DailyLedgerEntry[];
   textureQuality: TextureQuality;
   textureQualityExplicit?: boolean;
+  hideNpcHelmets: boolean;
   shopExpansionLevel: 0 | 1 | 2;
   coreStationTransforms: Record<CoreStationId, StationTransform>;
   shopFurniture: PlacedShopFurniture[];
@@ -1307,6 +1308,7 @@ function loadInitialGameState(): GameState {
     ledgerHistory: [],
     textureQuality: 'performance',
     textureQualityExplicit: false,
+    hideNpcHelmets: true,
     shopExpansionLevel: 0,
     coreStationTransforms: { ...DEFAULT_CORE_STATION_TRANSFORMS },
     shopFurniture: [
@@ -1452,6 +1454,8 @@ function loadInitialGameState(): GameState {
               ? 'high'
               : 'performance',
           textureQualityExplicit: Boolean(parsed.textureQualityExplicit),
+          hideNpcHelmets:
+            typeof parsed.hideNpcHelmets === 'boolean' ? parsed.hideNpcHelmets : true,
           shopExpansionLevel:
             parsed.shopExpansionLevel === 1 || parsed.shopExpansionLevel === 2
               ? parsed.shopExpansionLevel
@@ -1547,6 +1551,7 @@ export type GameAction =
   | { type: 'TOGGLE_SHELF_STOCK'; gearId: string }
   | { type: 'SET_WORKSHOP_STATIONS'; stations: PlacedStation[] }
   | { type: 'SET_TEXTURE_QUALITY'; quality: TextureQuality }
+  | { type: 'SET_HIDE_NPC_HELMETS'; hide: boolean }
   | { type: 'HIRE_WORKER'; candidateId: string }
   | { type: 'FIRE_WORKER'; workerId: string }
   | {
@@ -1580,8 +1585,10 @@ export type GameAction =
       type: 'COMPLETE_BIOME_RUN';
       biomeId: string;
       victory: boolean;
+      goldCost?: number;
       goldReward: number;
       fameReward: number;
+      guildXpGain?: number;
       lootMaterials: { materialId: string; qty: number; purity: MaterialPurityId }[];
       durabilityLoss: number;
       advanceEndless?: boolean;
@@ -2195,6 +2202,9 @@ function gameReducer(state: GameState, action: GameAction): GameState {
     case 'SET_TEXTURE_QUALITY':
       return { ...state, textureQuality: action.quality, textureQualityExplicit: true };
 
+    case 'SET_HIDE_NPC_HELMETS':
+      return { ...state, hideNpcHelmets: action.hide };
+
     case 'HIRE_WORKER': {
       const cand = state.hireCandidates.find((c) => c.id === action.candidateId);
       if (!cand || state.gold < cand.hireCost) return state;
@@ -2692,6 +2702,9 @@ function gameReducer(state: GameState, action: GameAction): GameState {
     }
 
     case 'COMPLETE_BIOME_RUN': {
+      const supplyCost = action.goldCost ?? 0;
+      if (supplyCost > 0 && state.gold < supplyCost) return state;
+
       const nextMaterials = { ...state.materials };
       const nextPurities = { ...state.materialPurities };
       if (action.victory) {
@@ -2708,11 +2721,14 @@ function gameReducer(state: GameState, action: GameAction): GameState {
           ? { ...g, durability: Math.max(0, g.durability - action.durabilityLoss) }
           : g
       );
+      const nextGuildXp = state.guildXp + (action.guildXpGain ?? (action.victory ? 32 : 8));
 
       return {
         ...state,
-        gold: state.gold + action.goldReward,
+        gold: Math.max(0, state.gold - supplyCost + action.goldReward),
         fame: state.fame + action.fameReward,
+        guildXp: nextGuildXp,
+        guildLevel: getGuildLevelFromXp(nextGuildXp),
         materials: nextMaterials,
         materialPurities: nextPurities,
         gearVault: nextVault,
@@ -3176,6 +3192,7 @@ interface GameStateContextValue {
   sellVaultGear: (gearId: string, saleGold: number, fameGain: number, advanceDay?: boolean) => void;
   repairVaultGear: (gearId: string) => boolean;
   setTextureQuality: (quality: TextureQuality) => void;
+  setHideNpcHelmets: (hide: boolean) => void;
   moveShopObject: (id: string, isCore: boolean, x: number, z: number, rotY?: number) => void;
   buyShopFurniture: (catalogId: string) => { ok: boolean; message: string };
   upgradeShopExpansion: (targetLevel: 1 | 2) => { ok: boolean; message: string };
@@ -3382,6 +3399,7 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
         return true;
       },
       setTextureQuality: (quality) => dispatch({ type: 'SET_TEXTURE_QUALITY', quality }),
+      setHideNpcHelmets: (hide) => dispatch({ type: 'SET_HIDE_NPC_HELMETS', hide }),
       moveShopObject: (id, isCore, x, z, rotY) =>
         dispatch({ type: 'MOVE_SHOP_OBJECT', id, isCore, x, z, rotY }),
       buyShopFurniture: (catalogId) => {

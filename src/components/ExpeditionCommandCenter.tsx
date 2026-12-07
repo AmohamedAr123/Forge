@@ -33,6 +33,7 @@ import type {
   ExpeditionFocus,
   ProvisionTierId,
 } from '../types/wiki';
+import { EncounterIconSvg } from './EncounterIconSvg';
 
 const TIER_FILTERS: Array<{ id: 'all' | BiomeTierRoman; label: string }> = [
   { id: 'all', label: 'All 16 Biomes' },
@@ -406,11 +407,27 @@ export function ExpeditionCommandCenter() {
                   className="rounded-lg bg-[#0B0D11] border border-slate-400/15 p-2.5 space-y-1.5"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div className="font-semibold text-stone-100">
-                      {node.name}{' '}
-                      <span className="font-mono text-[11px] text-amber-300">Lv {node.level}</span>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <EncounterIconSvg
+                        name={node.name}
+                        kind={
+                          node.kind === 'vein'
+                            ? 'ore_vein'
+                            : node.kind === 'boss'
+                            ? 'boss'
+                            : 'mob'
+                        }
+                        rarity={node.rarity}
+                        className="w-10 h-10"
+                      />
+                      <div className="font-semibold text-stone-100 truncate">
+                        {node.name}{' '}
+                        <span className="font-mono text-[11px] text-amber-300">
+                          {node.kind === 'vein' ? `Hardness ${node.level}` : `Lv ${node.level}`}
+                        </span>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <span
                         className={`px-1.5 py-0.5 rounded border text-[10px] font-mono uppercase ${rarityBadgeStyle(
                           node.rarity

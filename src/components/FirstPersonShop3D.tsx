@@ -19,6 +19,7 @@ export type ShopInteractableId =
   | 'outside_store'
   | 'furniture_shop'
   | 'recruit_shop'
+  | 'biome_travel_store'
   | `town_npc_${number}`
   | `furn_${string}`;
 
@@ -100,6 +101,12 @@ export const SHOP_INTERACTABLES: Record<string, ShopInteractableInfo> = {
     subtitle: 'Recruit Blacksmiths, Merchants, Miners & Hunters and outfit crew.',
     actionLabel: 'Recruit Staff',
   },
+  biome_travel_store: {
+    id: 'biome_travel_store',
+    title: "Wayfarer's Biome Travel Gate",
+    subtitle: 'Pack counter-supplies & travel across all 16 Biomes for mobs, bosses & ores.',
+    actionLabel: 'Open Biome Travel Store',
+  },
 };
 
 const DEFAULT_NPC_TRAITS: NpcTraits = {
@@ -144,6 +151,7 @@ interface FirstPersonShop3DProps {
   onHoverChange: (info: ShopInteractableInfo | null) => void;
   onInteract: (id: ShopInteractableId, townNpc?: GeneratedNpc) => void;
   npcTraits?: NpcTraits;
+  hideNpcHelmets?: boolean;
   relockRef?: MutableRefObject<(() => void) | null>;
 }
 
@@ -153,6 +161,58 @@ const _pointer = new THREE.Vector2();
 const _forward = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+function rotateXZ(x: number, z: number, rotY: number): [number, number] {
+  const c = Math.cos(rotY);
+  const s = Math.sin(rotY);
+  return [x * c + z * s, -x * s + z * c];
+}
+
+function resolveObb2D(
+  px: number,
+  pz: number,
+  cx: number,
+  cz: number,
+  rotY: number,
+  halfW: number,
+  halfD: number,
+  playerR = 0.34
+): [number, number] {
+  const dx = px - cx;
+  const dz = pz - cz;
+  const c = Math.cos(-rotY);
+  const s = Math.sin(-rotY);
+  // Local coordinates of player relative to box center
+  const lx = dx * c + dz * s;
+  const lz = -dx * s + dz * c;
+
+  const ex = halfW + playerR;
+  const ez = halfD + playerR;
+
+  if (Math.abs(lx) < ex && Math.abs(lz) < ez) {
+    const ox = ex - Math.abs(lx);
+    const oz = ez - Math.abs(lz);
+    let nlx = lx;
+    let nlz = lz;
+    if (ox < oz) {
+      nlx = lx >= 0 ? ex : -ex;
+    } else {
+      nlz = lz >= 0 ? ez : -ez;
+    }
+    const wc = Math.cos(rotY);
+    const ws = Math.sin(rotY);
+    return [cx + nlx * wc + nlz * ws, cz - nlx * ws + nlz * wc];
+  }
+  return [px, pz];
+}
+
+function getFurnitureHalfExtents(item: PlacedShopFurniture): [number, number] {
+  if (item.kind === 'display_shelf') return [0.66, 0.36];
+  if (item.kind === 'weapon_rack') return [0.78, 0.33];
+  if (item.kind === 'armor_stand') return [0.52, 0.45];
+  if (item.kind === 'arcane_pedestal') return [0.48, 0.48];
+  return [0.64, 0.56];
+}
 
 export function FirstPersonShop3D({
   resetNonce = 0,
@@ -177,6 +237,7 @@ export function FirstPersonShop3D({
   onHoverChange,
   onInteract,
   npcTraits = DEFAULT_NPC_TRAITS,
+  hideNpcHelmets = true,
   relockRef,
 }: FirstPersonShop3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -215,10 +276,13 @@ export function FirstPersonShop3D({
   initialTraitsRef.current = npcTraits;
   const initialTextureQualityRef = useRef<TextureQuality>(textureQuality);
   initialTextureQualityRef.current = textureQuality;
+  const hideNpcHelmetsRef = useRef(hideNpcHelmets);
+  hideNpcHelmetsRef.current = hideNpcHelmets;
 
   const resetFnRef = useRef<(() => void) | null>(null);
   const lockFnRef = useRef<((want: boolean) => void) | null>(null);
   const rebuildNpcRef = useRef<((traits: NpcTraits) => void) | null>(null);
+  const setHideNpcHelmetsFnRef = useRef<((hide: boolean) => void) | null>(null);
   const setTextureQualityFnRef = useRef<((quality: TextureQuality) => void) | null>(null);
   const setExpansionLevelFnRef = useRef<((level: 0 | 1 | 2) => void) | null>(null);
   const updateCoreTransformsFnRef = useRef<((transforms: Record<CoreStationId, StationTransform>) => void) | null>(null);
@@ -242,6 +306,10 @@ export function FirstPersonShop3D({
   useEffect(() => {
     rebuildNpcRef.current?.(npcTraits);
   }, [npcTraits]);
+
+  useEffect(() => {
+    setHideNpcHelmetsFnRef.current?.(hideNpcHelmets);
+  }, [hideNpcHelmets]);
 
   useEffect(() => {
     setTextureQualityFnRef.current?.(textureQuality);
@@ -365,7 +433,13 @@ export function FirstPersonShop3D({
     setTextureQualityFnRef.current = env.setTextureQuality;
 
     const stationsData = buildAllShopStations(env.mats, maxAniso, coreTransformsRef.current);
-    const outside = buildOutsideWorld(scene, env.mats, maxAniso, shopExpansionLevelRef.current);
+    const outside = buildOutsideWorld(
+      scene,
+      env.mats,
+      maxAniso,
+      shopExpansionLevelRef.current,
+      hideNpcHelmetsRef.current
+    );
 
     setExpansionLevelFnRef.current = (level) => {
       env.setExpansionLevel(level);
@@ -376,6 +450,7 @@ export function FirstPersonShop3D({
       outside.storeHitbox,
       outside.furnitureShopHitbox,
       outside.recruitShopHitbox,
+      outside.biomeTravelHitbox,
     ];
     const hitboxDisposables: Array<{ dispose: () => void }> = [];
     let counterGroupRef: THREE.Group | null = null;
@@ -470,7 +545,7 @@ export function FirstPersonShop3D({
     rebuildFurniture(shopFurnitureRef.current, vaultGearRef.current);
     rebuildFurnitureFnRef.current = rebuildFurniture;
 
-    // Move Mode Gold Selection Halo Ring
+    // Move Mode Gold Selection Halo Ring + Transparent Green/Red Placement Ghost
     const selectRingGeo = new THREE.RingGeometry(0.65, 0.85, 28);
     const selectRingMat = new THREE.MeshBasicMaterial({
       color: 0xfbbf24,
@@ -484,6 +559,24 @@ export function FirstPersonShop3D({
     selectRing.visible = false;
     scene.add(selectRing);
 
+    const ghostGeo = new THREE.BoxGeometry(1, 1.15, 1);
+    const ghostMat = new THREE.MeshBasicMaterial({
+      color: 0x22c55e,
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false,
+    });
+    const ghostEdgeGeo = new THREE.EdgesGeometry(ghostGeo);
+    const ghostEdgeMat = new THREE.LineBasicMaterial({ color: 0x4ade80 });
+    const moveGhostGroup = new THREE.Group();
+    const moveGhostMesh = new THREE.Mesh(ghostGeo, ghostMat);
+    moveGhostMesh.position.y = 0.58;
+    const moveGhostWire = new THREE.LineSegments(ghostEdgeGeo, ghostEdgeMat);
+    moveGhostWire.position.y = 0.58;
+    moveGhostGroup.add(moveGhostMesh, moveGhostWire);
+    moveGhostGroup.visible = false;
+    scene.add(moveGhostGroup);
+
     // Articulated Visiting Customer
     let activeCustomerRig: ShopCustomerRig | null = null;
     const mountCustomer = (traits: NpcTraits) => {
@@ -493,7 +586,7 @@ export function FirstPersonShop3D({
         activeCustomerRig.cleanup();
         activeCustomerRig = null;
       }
-      const rig = buildShopCustomer3D(traits);
+      const rig = buildShopCustomer3D(traits, hideNpcHelmetsRef.current);
       rig.group.position.set(0.05, 0, 1.12);
       rig.group.rotation.y = Math.PI;
       rig.group.traverse((child) => {
@@ -507,6 +600,10 @@ export function FirstPersonShop3D({
     };
     mountCustomer(initialTraitsRef.current);
     rebuildNpcRef.current = mountCustomer;
+    setHideNpcHelmetsFnRef.current = (hide: boolean) => {
+      activeCustomerRig?.setHideHelmets(hide);
+      outside.setHideNpcHelmets(hide);
+    };
 
     // Rising Hearth Sparks Pool
     const sparkCount = 24;
@@ -525,67 +622,112 @@ export function FirstPersonShop3D({
     const dummy = new THREE.Object3D();
 
     // --------------------------------------------------------
-    // COLLISION SOLVER (Dynamic Shop Expansions + Furniture + Expanded Town)
+    // COLLISION SOLVER (No-Teleport Outdoor Freedom + Solid Station/Furniture OBBs)
     // --------------------------------------------------------
+    let wasInsideShop = true;
+
     const resolveCollisions = (nx: number, nz: number): [number, number] => {
-      let px = THREE.MathUtils.clamp(nx, -26.5, 26.5);
-      let pz = THREE.MathUtils.clamp(nz, -10.5, 43.2);
+      let px = THREE.MathUtils.clamp(nx, -27.5, 27.5);
+      let pz = THREE.MathUtils.clamp(nz, -13.5, 43.2);
 
       const bounds = getShopInteriorBounds(shopExpansionLevelRef.current);
-      if (pz < 4.55) {
-        px = THREE.MathUtils.clamp(px, bounds.minX, bounds.maxX);
-        pz = THREE.MathUtils.clamp(pz, bounds.minZ, 4.55);
+      const doorwayHalfW = 1.55;
 
-        // Collide gently with shop counter
-        const cnt = coreTransformsRef.current.shop_counter;
-        if (cnt) {
-          const dx = px - cnt.x;
-          const dz = pz - cnt.z;
-          const d = Math.hypot(dx, dz);
-          if (d < 1.15 && d > 0.001) {
-            px = cnt.x + (dx / d) * 1.15;
-            pz = cnt.z + (dz / d) * 1.15;
+      if (wasInsideShop) {
+        px = THREE.MathUtils.clamp(px, bounds.minX + 0.3, bounds.maxX - 0.3);
+        if (pz < bounds.minZ + 0.3) {
+          pz = bounds.minZ + 0.3;
+        }
+        if (pz >= 4.55) {
+          if (Math.abs(px) < doorwayHalfW) {
+            // Walk smoothly out of the shop through the open front doorway
+            if (pz > 4.92) {
+              wasInsideShop = false;
+            }
+          } else {
+            pz = 4.55;
           }
         }
-
-        // Collide gently with placed furniture & shelves
-        const furn = shopFurnitureRef.current;
-        for (let i = 0; i < furn.length; i++) {
-          const f = furn[i];
-          const dx = px - f.x;
-          const dz = pz - f.z;
-          const d = Math.hypot(dx, dz);
-          const minR = 0.72;
-          if (d < minR && d > 0.001) {
-            px = f.x + (dx / d) * minR;
-            pz = f.z + (dz / d) * minR;
-          }
+      } else {
+        // Outside: never clamp or teleport player back inside the store bounds.
+        // Only re-enter inside mode when walking straight through the doorway from outside.
+        if (Math.abs(px) < doorwayHalfW && pz < 4.45 && pz > 3.1) {
+          wasInsideShop = true;
         }
       }
 
+      // Solid OBB collisions for all ground core stations (work regardless of wing/coordinates)
+      const ct = coreTransformsRef.current;
+      if (ct.forge_anvil) {
+        const [ox, oz] = rotateXZ(0.2, 0, ct.forge_anvil.rotY);
+        [px, pz] = resolveObb2D(px, pz, ct.forge_anvil.x + ox, ct.forge_anvil.z + oz, ct.forge_anvil.rotY, 1.22, 1.32);
+      }
+      if (ct.dictionary_tome) {
+        [px, pz] = resolveObb2D(px, pz, ct.dictionary_tome.x, ct.dictionary_tome.z, ct.dictionary_tome.rotY, 0.52, 0.48);
+      }
+      if (ct.drafting_desk) {
+        [px, pz] = resolveObb2D(px, pz, ct.drafting_desk.x, ct.drafting_desk.z, ct.drafting_desk.rotY, 0.92, 0.58);
+      }
+      if (ct.material_chest) {
+        const [ox, oz] = rotateXZ(0.3, 0, ct.material_chest.rotY);
+        [px, pz] = resolveObb2D(px, pz, ct.material_chest.x + ox, ct.material_chest.z + oz, ct.material_chest.rotY, 1.18, 0.56);
+      }
+      if (ct.display_pedestal) {
+        [px, pz] = resolveObb2D(px, pz, ct.display_pedestal.x, ct.display_pedestal.z, ct.display_pedestal.rotY, 0.72, 0.72);
+      }
+      if (ct.shop_counter) {
+        [px, pz] = resolveObb2D(px, pz, ct.shop_counter.x, ct.shop_counter.z, ct.shop_counter.rotY, 1.42, 0.48);
+        // Visiting customer standing in front of counter
+        const [nxOff, nzOff] = rotateXZ(0.05, 1.12, ct.shop_counter.rotY);
+        const cx = ct.shop_counter.x + nxOff;
+        const cz = ct.shop_counter.z + nzOff;
+        const cdx = px - cx;
+        const cdz = pz - cz;
+        const cd = Math.hypot(cdx, cdz);
+        if (cd < 0.55 && cd > 0.001) {
+          px = cx + (cdx / cd) * 0.55;
+          pz = cz + (cdz / cd) * 0.55;
+        }
+      }
+
+      // Solid OBB collisions for all placed furniture & bought workstations
+      const furn = shopFurnitureRef.current;
+      for (let i = 0; i < furn.length; i++) {
+        const f = furn[i];
+        const [hw, hd] = getFurnitureHalfExtents(f);
+        [px, pz] = resolveObb2D(px, pz, f.x, f.z, f.rotY, hw, hd);
+      }
+
+      // Town & Exterior Smithy Wall AABB collisions (padded slightly for camera comfort)
+      const wallPad = 0.24;
       for (let i = 0; i < outside.aabbObstacles.length; i++) {
         const b = outside.aabbObstacles[i];
-        if (px > b.minX && px < b.maxX && pz > b.minZ && pz < b.maxZ) {
-          const dl = Math.abs(px - b.minX);
-          const dr = Math.abs(b.maxX - px);
-          const dt = Math.abs(pz - b.minZ);
-          const db = Math.abs(b.maxZ - pz);
+        const minX = b.minX - wallPad;
+        const maxX = b.maxX + wallPad;
+        const minZ = b.minZ - wallPad;
+        const maxZ = b.maxZ + wallPad;
+        if (px > minX && px < maxX && pz > minZ && pz < maxZ) {
+          const dl = Math.abs(px - minX);
+          const dr = Math.abs(maxX - px);
+          const dt = Math.abs(pz - minZ);
+          const db = Math.abs(maxZ - pz);
           const m = Math.min(dl, dr, dt, db);
-          if (m === dt) pz = b.minZ;
-          else if (m === db) pz = b.maxZ;
-          else if (m === dl) px = b.minX;
-          else px = b.maxX;
+          if (m === dt) pz = minZ;
+          else if (m === db) pz = maxZ;
+          else if (m === dl) px = minX;
+          else px = maxX;
         }
       }
 
       for (let i = 0; i < outside.circleObstacles.length; i++) {
         const c = outside.circleObstacles[i];
+        const minR = c.r + 0.24;
         const dx = px - c.x;
         const dz = pz - c.z;
         const dist = Math.hypot(dx, dz);
-        if (dist < c.r && dist > 0.001) {
-          px = c.x + (dx / dist) * c.r;
-          pz = c.z + (dz / dist) * c.r;
+        if (dist < minR && dist > 0.001) {
+          px = c.x + (dx / dist) * minR;
+          pz = c.z + (dz / dist) * minR;
         }
       }
 
@@ -605,6 +747,7 @@ export function FirstPersonShop3D({
     let lastHoverTime = 0;
 
     resetFnRef.current = () => {
+      wasInsideShop = true;
       playerState.targetX = 0.25;
       playerState.targetZ = 0.4;
       playerState.targetYaw = 0.52;
@@ -723,26 +866,90 @@ export function FirstPersonShop3D({
       return { id: next, isCore };
     };
 
-    const tryHandleFloorPlacement = (ndcX: number, ndcY: number) => {
-      if (!moveModeRef.current || !selectedMoveTargetRef.current) return false;
+    let lastPointerNdcX = 0;
+    let lastPointerNdcY = 0;
+
+    const getPlacementTargetExtents = (target: { id: string; isCore: boolean }): [number, number, number] => {
+      if (target.isCore) {
+        const rot = coreTransformsRef.current[target.id as CoreStationId]?.rotY ?? 0;
+        switch (target.id as CoreStationId) {
+          case 'forge_anvil':
+            return [1.22, 1.32, rot];
+          case 'dictionary_tome':
+            return [0.52, 0.48, rot];
+          case 'drafting_desk':
+            return [0.92, 0.58, rot];
+          case 'material_chest':
+            return [1.18, 0.56, rot];
+          case 'shop_counter':
+            return [1.42, 0.48, rot];
+          case 'display_pedestal':
+            return [0.72, 0.72, rot];
+          default:
+            return [0.45, 0.45, rot];
+        }
+      }
+      const furn = shopFurnitureRef.current.find((f) => f.id === target.id);
+      if (!furn) return [0.6, 0.55, 0];
+      const [hw, hd] = getFurnitureHalfExtents(furn);
+      return [hw, hd, furn.rotY];
+    };
+
+    const evaluateGhostPlacement = (ndcX: number, ndcY: number) => {
+      const target = selectedMoveTargetRef.current;
+      if (!moveModeRef.current || !target) return null;
       _pointer.set(ndcX, ndcY);
       _raycaster.setFromCamera(_pointer, camera);
       const floorHits = _raycaster.intersectObject(env.floorClickMesh, false);
-      if (floorHits.length > 0 && floorHits[0].distance < 16) {
-        const pt = floorHits[0].point;
-        const bounds = getShopInteriorBounds(shopExpansionLevelRef.current);
-        let snapX = Math.round(pt.x * 4) / 4;
-        let snapZ = Math.round(pt.z * 4) / 4;
-        snapX = THREE.MathUtils.clamp(snapX, bounds.minX + 0.45, bounds.maxX - 0.45);
-        snapZ = THREE.MathUtils.clamp(snapZ, bounds.minZ + 0.45, bounds.maxZ - 0.45);
-        // Keep central doorway passage clear
-        if (Math.abs(snapX) < 1.35 && snapZ > 3.55) {
-          snapZ = 3.55;
+      if (floorHits.length === 0 || floorHits[0].distance > 18) return null;
+      const pt = floorHits[0].point;
+      const snapX = Math.round(pt.x * 4) / 4;
+      const snapZ = Math.round(pt.z * 4) / 4;
+      const bounds = getShopInteriorBounds(shopExpansionLevelRef.current);
+      const [hw, hd, rotY] = getPlacementTargetExtents(target);
+      const effW = Math.abs(Math.cos(rotY)) * hw + Math.abs(Math.sin(rotY)) * hd;
+      const effD = Math.abs(Math.sin(rotY)) * hw + Math.abs(Math.cos(rotY)) * hd;
+
+      const insideBounds =
+        snapX - effW >= bounds.minX + 0.1 &&
+        snapX + effW <= bounds.maxX - 0.1 &&
+        snapZ - effD >= bounds.minZ + 0.1 &&
+        snapZ + effD <= bounds.maxZ - 0.05;
+      const blocksDoorway = Math.abs(snapX) < 1.35 + effW * 0.5 && snapZ + effD > 3.55;
+
+      // Check overlap with other stations / furniture
+      let overlapsOther = false;
+      const ct = coreTransformsRef.current;
+      (Object.keys(ct) as CoreStationId[]).forEach((cid) => {
+        if (cid === 'layout_board') return;
+        if (target.isCore && target.id === cid) return;
+        const other = ct[cid];
+        if (!other) return;
+        const [ow, od] = getPlacementTargetExtents({ id: cid, isCore: true });
+        if (Math.hypot(snapX - other.x, snapZ - other.z) < Math.max(effW, effD) + Math.max(ow, od) * 0.65) {
+          overlapsOther = true;
         }
-        onPlaceMoveRef.current?.(snapX, snapZ);
-        return true;
+      });
+      const furnList = shopFurnitureRef.current;
+      for (let i = 0; i < furnList.length; i++) {
+        const f = furnList[i];
+        if (!target.isCore && target.id === f.id) continue;
+        const [ow, od] = getFurnitureHalfExtents(f);
+        if (Math.hypot(snapX - f.x, snapZ - f.z) < Math.max(effW, effD) + Math.max(ow, od) * 0.7) {
+          overlapsOther = true;
+        }
       }
-      return false;
+
+      const valid = insideBounds && !blocksDoorway && !overlapsOther;
+      return { snapX, snapZ, effW, effD, rotY, hw, hd, valid };
+    };
+
+    const tryHandleFloorPlacement = (ndcX: number, ndcY: number) => {
+      if (!moveModeRef.current || !selectedMoveTargetRef.current) return false;
+      const res = evaluateGhostPlacement(ndcX, ndcY);
+      if (!res || !res.valid) return false;
+      onPlaceMoveRef.current?.(res.snapX, res.snapZ);
+      return true;
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -823,15 +1030,21 @@ export function FirstPersonShop3D({
       }
 
       const now = performance.now();
+      if (document.pointerLockElement !== renderer.domElement && e.pointerType !== 'touch') {
+        const rect = renderer.domElement.getBoundingClientRect();
+        lastPointerNdcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        lastPointerNdcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      } else {
+        lastPointerNdcX = 0;
+        lastPointerNdcY = 0;
+      }
+
       if (now - lastHoverTime > 55) {
         lastHoverTime = now;
         if (document.pointerLockElement === renderer.domElement || e.pointerType === 'touch') {
           runRaycast(_center.x, _center.y);
         } else {
-          const rect = renderer.domElement.getBoundingClientRect();
-          const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-          const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-          runRaycast(nx, ny);
+          runRaycast(lastPointerNdcX, lastPointerNdcY);
         }
       }
     };
@@ -1049,7 +1262,7 @@ export function FirstPersonShop3D({
         }
       }
 
-      // Move Mode Selection Halo Indicator
+      // Move Mode Selection Halo Indicator & Transparent Green/Red Placement Ghost
       const selTarget = selectedMoveTargetRef.current;
       if (moveModeRef.current && selTarget) {
         let tx = 0;
@@ -1076,8 +1289,21 @@ export function FirstPersonShop3D({
           const pulse = 1 + Math.sin(elapsed * 5) * 0.08;
           selectRing.scale.set(pulse, pulse, 1);
         }
+
+        const ghostEval = evaluateGhostPlacement(lastPointerNdcX, lastPointerNdcY);
+        if (ghostEval) {
+          moveGhostGroup.visible = true;
+          moveGhostGroup.position.set(ghostEval.snapX, 0.01, ghostEval.snapZ);
+          moveGhostGroup.rotation.y = ghostEval.rotY;
+          moveGhostGroup.scale.set(ghostEval.hw * 2, 1, ghostEval.hd * 2);
+          ghostMat.color.setHex(ghostEval.valid ? 0x22c55e : 0xef4444);
+          ghostEdgeMat.color.setHex(ghostEval.valid ? 0x4ade80 : 0xf87171);
+        } else {
+          moveGhostGroup.visible = false;
+        }
       } else {
         selectRing.visible = false;
+        moveGhostGroup.visible = false;
       }
 
       const forgeTf = coreTransformsRef.current.forge_anvil;
@@ -1152,6 +1378,7 @@ export function FirstPersonShop3D({
     return () => {
       disposed = true;
       rebuildNpcRef.current = null;
+      setHideNpcHelmetsFnRef.current = null;
       setTextureQualityFnRef.current = null;
       setExpansionLevelFnRef.current = null;
       updateCoreTransformsFnRef.current = null;
@@ -1181,6 +1408,10 @@ export function FirstPersonShop3D({
       hitboxDisposables.forEach((d) => d.dispose());
       selectRingGeo.dispose();
       selectRingMat.dispose();
+      ghostGeo.dispose();
+      ghostMat.dispose();
+      ghostEdgeGeo.dispose();
+      ghostEdgeMat.dispose();
       sparkGeo.dispose();
       sparkMat.dispose();
       renderer.dispose();

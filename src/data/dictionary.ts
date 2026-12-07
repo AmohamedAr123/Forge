@@ -28,7 +28,7 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     definition:
       'A catastrophic forging failure caused by negative Readiness, under-heated furnace fuel, unmitigated material instability, missed hammer timing, or stacked Risk Modifiers. Ruined gear spawns with fractured geometry, less than half durability, zero emerged traits, zero Fame gain, and sells for far below raw material cost.',
     formulaOrRule:
-      'Quality Value Mult = 0.35× · Max Durability = 45% of normal · 0 Fame earned.',
+      'Power Scale ~0.44× · Quality Value Mult = 0.25× · Max Durability = 45% of normal · 0 Fame earned.',
     relatedTerms: ['Readiness Delta', 'Risk Modifiers', 'Furnace Fuels'],
   },
   {
@@ -66,14 +66,25 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
   },
   {
     id: 'dict_fixed_slots',
-    term: 'Fixed Slot Quantities & Free Mixing',
+    term: 'Structural Slots, Specialized Sockets & Free Mixing',
     category: 'Forging & Risk',
-    shortTag: 'Blueprint Geometry',
+    shortTag: 'Blueprint Geometry & Sockets',
     definition:
-      'Higher-tier blueprints open between 2 and 6 material slots, each locking a fixed unit requirement (e.g., 4 + 3 + 2 units). You are never forced to use one preset metal—freely mix Metals, Hardwoods, Hides, Gemstones, Alloys, or Monster Cores in any slot to reshape weight, traits, and elemental stats.',
+      'Blueprints define 2 to 6 slots with fixed unit quantities. Starter blueprints contain only basic structural slots (Metal, Wood, Hide), keeping rare monster affixes dormant. Researched Apprentice+ blueprints unlock Specialized Sockets—Monster Core Sockets, Gemstone Inlays, and Runic Channels—needed to awaken high-tier RPG affixes like +Fire Damage, Lifesteal %, Cast Speed %, and Rare Drop %. Within each compatible family, mix materials freely to shape weight and stats.',
     formulaOrRule:
-      'Slot Count (2–6) & Unit Quantities are fixed per Blueprint · Any non-fuel material fits any slot.',
-    relatedTerms: ['Physical Item Weight', 'Crucible Alloy Smelting', 'Blueprint Research'],
+      'Starter = Structural Only · Apprentice+ = Specialized Sockets (Monster Core, Gemstone Inlay, Runic Channel).',
+    relatedTerms: ['Blueprint Stat Ceilings & Quality Caps', 'Crucible Alloy Smelting', 'Blueprint Research'],
+  },
+  {
+    id: 'dict_stat_ceilings_caps',
+    term: 'Blueprint Stat Ceilings & Quality Caps',
+    category: 'Forging & Risk',
+    shortTag: 'Why Research Matters',
+    definition:
+      'Every blueprint enforces a hard Stat Ceiling and a Maximum Quality Class cap so Starter gear cannot scale infinitely even with mythic alloys (e.g. Starter Copper Pickaxe caps at 18 Mining Power and cannot enter deep veins). Starter caps at Uncommon/Rare, Apprentice at Rare, Journeyman unlocks Epic (Grand Auction!), Veteran unlocks Legendary, and Master/Mythic unlocks Mysterious—while Epic+ breakthroughs multiply past baseline ceilings.',
+    formulaOrRule:
+      'Max Quality: Starter (Rare) · Apprentice (Rare) · Journeyman (Epic) · Veteran (Legendary) · Master/Mythic (Mysterious).',
+    relatedTerms: ['Quality Classes (9 Tiers)', 'Research Workstation, Queue & Tech Tree', 'Grand Forge Auction (Epic+)'],
   },
   {
     id: 'dict_risk_mods',
@@ -110,14 +121,14 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
   },
   {
     id: 'dict_quality_classes',
-    term: 'Quality Classes (9 Tiers)',
+    term: 'Quality Classes (9 Tiers & Non-Linear Jumps)',
     category: 'Forging & Risk',
     shortTag: 'Ruined → Mysterious',
     definition:
-      'Every forge attempt rolls across 9 tiers driven by Five Pillars: Three-Tier Experience (caps 200/200/150), Tools (Hammer Tier 1–10 + staff hammers), Tempering (Quench, Flux, Heat & Execution Timing), Risks (Risk Modifiers + Material Purity), and most importantly Luck. Common–Very Rare form your reliable progression, Epic (2.25×) is genuinely rare (~1–18% when unlocked), Unique (2.6×) demands mastery, while Legendary (3.0×, ≤1.5%) and Mysterious (3.6×, ≤0.4%) are true one-of-a-kind miracles.',
+      'Every forge attempt rolls across 9 tiers driven by Three-Tier XP, Forge Hammer Tier, Tempering, Risks, and Luck—with steep, non-linear jumps in both power and value between consecutive classes. Common (1.0× val), Uncommon (1.55×), Rare (2.5×), and Very Rare (4.2×) form reliable progression. Epic (2.58× power, 1.75× ceiling breakthrough, 11.0× val) is a massive leap over Very Rare, Unique (3.72× power, 26.0× val) jumps hugely again, Legendary (5.52× power, 70.0× val) is worth heavy investment, and Mysterious (8.10× power, 175.0× val) is a true miracle.',
     formulaOrRule:
-      'Mastery Index gates eligibility (Epic ≥44, Unique ≥72, Legendary ≥96 + T6 Hammer, Mysterious ≥114 + T7 + Catalyst); Luck multiplies breakthrough odds.',
-    relatedTerms: ['Luck & Quality Breakthroughs', 'Grand Forge Auction', 'Mysterious Quality Class'],
+      'Value Mults: 0.25× Ruined · 1.0× Common · 1.55× Uncommon · 2.5× Rare · 4.2× Very Rare · 11× Epic · 26× Unique · 70× Legendary · 175× Mysterious.',
+    relatedTerms: ['Blueprint Stat Ceilings & Quality Caps', 'Luck & Quality Breakthroughs', 'Grand Forge Auction (Epic+)'],
   },
   {
     id: 'dict_forge_luck',
@@ -349,14 +360,14 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
   },
   {
     id: 'dict_personal_combat',
-    term: 'Player Loadout, Biomes & Turn Combat',
+    term: 'Player Loadout, 16 Biomes & Biome Travel Store',
     category: 'Combat & Weight',
-    shortTag: 'Gathering Path 1',
+    shortTag: 'Wayfarer Portal & Raids',
     definition:
-      'Equip up to 4 items from your Gear Vault (Weapon/Focus, Armor, Offhand/Shield, Trinket) to fight personally across 5 Biomes (Sootwood, Frostpeak, Cinder Rift, Sunken Vault, Endless Abyss). Your combined Attack/Magic DPS, Defense, Magic Resist, Elemental damage, Dodge %, and Lifesteal decide survival, gold, Fame, and loot drops.',
+      'Equip your own forged Weapon/Focus, Armor, Pickaxe, and Offhand/Trinket and visit the Wayfarer’s Biome Travel Gate ([J] or Town Plaza South-East) to personally raid any unlocked realm across all 16 Biomes (Tier I Borderlands through Tier IV Astral/World-Forge). Choose Hunting, Mining, or Balanced Raid focus, pack Hazard Counter-Supplies to avoid terrain penalties, and check your Atk/Def/Mining/Pen against biome thresholds before departure.',
     formulaOrRule:
-      'Broken gear (0 Durability) contributes 0 combat stats · Victory wears equipped Durability.',
-    relatedTerms: ['Classic RPG Item Stats', 'Endless Abyss', 'Soul Siphon'],
+      '16 Biomes (Guild Lv 1–44+) · Personal Raids award Materials, Gold, Fame, and Guild XP while wearing equipped Durability.',
+    relatedTerms: ['Classic RPG Item Stats (6 Categories)', '16 World Biomes & Hazard Counter-Supplies', 'Paid Worker Expeditions & Risk Stances'],
   },
 
   // =========================================================================
@@ -371,7 +382,7 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
       'Items have no flat arbitrary price—value derives from RPG combat output (DPS/Toughness/Tool Power) × Quality Multiplier × remaining Durability × Active Market Event. Three guild buyers bid differently: Warriors pay +28% for high Attack/Defense/Block/Stun; Rogues pay +32% for speed/Crit/Dodge/Bleed; Mages pay +36% for Magic Power/Cast Speed/Mana/Elemental gear (penalizing mismatches -10% to -15%).',
     formulaOrRule:
       'Offer = BaseRPGValue × QualityMult × DurabilityRatio × MarketEventMult × ArchetypeFit.',
-    relatedTerms: ['Classic RPG Item Stats', 'Grand Forge Auction', 'Dynamic Market Events'],
+    relatedTerms: ['Classic RPG Item Stats (6 Categories)', 'Grand Forge Auction (Epic+)', 'Dynamic Market Events'],
   },
   {
     id: 'dict_auction',
@@ -379,10 +390,10 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'Economy & Auctions',
     shortTag: 'Epic · Unique · Legendary · Mysterious',
     definition:
-      'Any creation forged at Epic, Unique, Legendary, or Mysterious quality qualifies for the Grand Forge Auction instead of standard shelf sales. Guild Envoys and elite collectors compete aggressively, yielding 1.25× to 2.56× the highest buyer offer plus huge Total Fame surges.',
+      'Any creation forged at Epic, Unique, Legendary, or Mysterious quality qualifies for the Grand Forge Auction instead of standard shelf sales. Guild Envoys and elite collectors compete aggressively, stacking 1.55× (Epic), 2.10× (Unique), 2.85× (Legendary), and 4.00× (Mysterious) auction multipliers atop their massive non-linear quality values plus huge Realm Fame surges.',
     formulaOrRule:
-      'Requires Quality ≥ Epic (Tier 5+) · Arcanum Convergence multiplies Auction payouts & Fame +35%.',
-    relatedTerms: ['Quality Classes', 'Dynamic Market Events', 'Universal NPC Relationships'],
+      'Requires Quality ≥ Epic (Journeyman+ Blueprint) · Auction Payout = EstValue × (1.55× to 4.00×) × Traffic × Event.',
+    relatedTerms: ['Quality Classes (9 Tiers & Non-Linear Jumps)', 'Dynamic Market Events', 'Universal NPC Relationships & Fame'],
   },
   {
     id: 'dict_market_events',
@@ -467,36 +478,36 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
   },
   {
     id: 'dict_expeditions',
-    term: 'Paid Worker Expeditions & Risk Stances',
+    term: '16 World Biomes, Hazards & Squad Expeditions',
     category: 'NPCs, Staff & Guilds',
-    shortTag: 'Gathering Path 3',
+    shortTag: '4 Tiers · Guild Lv 1–44+',
     definition:
-      'Dispatch hired Miners (equipped with Pickaxes + Armor) or Hunters (Weapons + Armor) across 10 escalating zones by paying an upfront fee (35g to 16,000g). Choose Cautious Exploration (+14% survival, -8 Durability, minor Cracked salvage on fail) or Deep Hunt / Dangerous Vein (-10% survival, +7% rare drop chance, 1.35× secondary haul, -14 Durability).',
+      'All Hunting and Mining runs operate across 16 escalating Biomes grouped into 4 Tiers: Borderlands (Lv 1–8), Deep Wilds (Lv 9–18), Forbidden Reaches (Lv 21–32), and Astral/World-Forge (Lv 33–44+). Each biome features unique terrain Hazards (Corrosive Mud, Blizzard Chill, Void Distortion, Heat Exhaustion, etc.) countered by optional Hazard Supplies, plus distinct Mob/Boss Levels and Ore Hardness ratings.',
     formulaOrRule:
-      'Expeditions are the primary source of Tier 2 and Tier 3 Boss/Abyssal materials blocked from shops.',
-    relatedTerms: ['3-Factor Expedition Odds', 'Tiered Material Scarcity', 'Mining Pickaxes'],
+      'Guild XP unlocks higher Biomes, larger Expedition Squads, and combined Hunt+Mine expeditions.',
+    relatedTerms: ['4 Employee Ranks & Provision Tiers', 'World Entities, Mobs, Bosses & Ore Veins', 'Player Loadout, 16 Biomes & Biome Travel Store'],
   },
   {
     id: 'dict_expedition_odds',
-    term: '3-Factor Expedition Odds & Tracking Pity',
+    term: '4 Employee Ranks & Provision Tiers',
     category: 'NPCs, Staff & Guilds',
-    shortTag: 'Success, Gear Gate & Pity',
+    shortTag: 'Wages · Supply Burn · Boss Access',
     definition:
-      'Before departure, every expedition displays three transparent checks: (1) Worker Level vs Zone Difficulty, (2) Equipped Gear Power vs Vein Hardness / Beast Threat (if unmet, survival caps at 38%!), and (3) Rare Drop Rate + Tracking Pity. Missing the target rare drop grants consolation secondary loot and adds +5% Tracking Pity (up to +60%) to that zone until the rare material drops.',
+      'Hired crew progress through 4 Ranks: Rookie (Lv 1–10), Seasoned (Lv 11–22), Veteran (Lv 23–35), and Guild Master (Lv 36+). Higher ranks boost yield, rare drops, and hazard resistance, but carry steep wages and supply burn (warning you if sent into low-tier zones at a loss). Choose 4 Provision Tiers: Light Scout (4h, cannot reach Bosses), Standard Kit (12h), Extended Caravan (24h, 2× Boss/Rare weights), or Grand Siege (48h, +50% carry, -32% wear).',
     formulaOrRule:
-      'Tracking Pity = +5% per rare miss (max +60%, resets to 0% on drop) · Gear < Req caps success at 38%.',
-    relatedTerms: ['Paid Worker Expeditions', 'Mining Pickaxes', 'World Entities, Mobs, Bosses & Ore Veins'],
+      'Failure/Injury Risk scales from Level Deficit, Gear/Hardness Thresholds, Unmitigated Hazards & Vanguard Defense.',
+    relatedTerms: ['16 World Biomes, Hazards & Squad Expeditions', 'Paid Worker Expeditions', 'Mining Pickaxes'],
   },
   {
     id: 'dict_world_entities',
     term: 'World Entities, Mobs, Bosses & Ore Veins',
     category: 'NPCs, Staff & Guilds',
-    shortTag: '24 Biotic & Mineral Sources',
+    shortTag: 'Levels · Hardness · Drop Rates',
     definition:
-      'Every non-alloy material originates from 24 named Ore Veins, Harvest Nodes, Field Mobs, and Apex Bosses distributed across the 5 Biomes and 10 Expedition Zones (such as Sun-Crown Titan, Glacier-Wyrm Sovereign, Chronos Leviathan, Solar Orichalcum Vein, and World-Tree Petrified Seam). Browse Entities & Veins to inspect spawn biomes, difficulty, Miner/Hunter gear thresholds, and exact drop tables with direct links back to each material.',
+      'Every monster, apex boss, harvest node, and mineral deposit across all 16 Biomes displays custom iconography, exact Combat Level (Mobs & Bosses) or Vein Hardness (Ores & Gems), Spawn Weight %, minimum depth cycle, and exact per-drop % rates. Higher-tier veins like Mithril, Obsidian, and Primordial Aether strictly require researched higher-tier Pickaxes and Armor Penetration.',
     formulaOrRule:
-      '24 World Entities (Ore Veins · Harvest Nodes · Mobs · Apex Bosses) linked 1:1 with Material Drop Tables.',
-    relatedTerms: ['Material Rarity Tiers, Difficulty & Requirements', 'Paid Worker Expeditions', 'Player Loadout & Biome Combat'],
+      'Drop Chance % and Ore Hardness / Mob Level govern both Squad Expeditions and Personal Biome Raids.',
+    relatedTerms: ['Material Rarity Tiers, Difficulty & Requirements', '16 World Biomes, Hazards & Squad Expeditions', 'Blueprint Stat Ceilings & Quality Caps'],
   },
   {
     id: 'dict_guild_calibration',
@@ -559,14 +570,14 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
   },
   {
     id: 'dict_first_person_shop',
-    term: 'First-Person 3D Shop & Interactive Stations',
+    term: 'First-Person 3D Shop, Town Plaza & Customization',
     category: 'Progression & Endless',
-    shortTag: 'Walkable Smithy',
+    shortTag: 'Walkable Smithy & Outposts',
     definition:
-      'Step inside your workshop and storefront in 3D (WASD + Mouse Look or Touch Controls). Interact with the Drafting Desk to open the 21-Branch Research Tech Tree, Storage Chest for your owned Material Silo & Gear Vault, Forge Anvil to craft, Display Pedestals for Set bundles, Shop Counter for timed multi-item commissions, Dictionary Tome for rules, and Alder’s Town Armory outside.',
+      'Explore your expandable 3D Smithy (Base → East Showroom → Grand Foundry Annex) and Town Square freely without camera resets. Rearrange any workstation or display shelf in Move Mode [M] with a live green/red placement ghost, shop at Alder’s Emporium, Borin’s Joinery [B], Crimson Recruitment Hall [H], or the Wayfarer’s Biome Travel Gate [J], and toggle NPC Helmets (hidden by default) in Options [O].',
     formulaOrRule:
-      'Walking between stations reflects your exact Workshop Planner layout, active customer & live time clock.',
-    relatedTerms: ['Workshop Floor Layout', 'Research Workstation', 'Owned-Only Storage Chest'],
+      'Solid OBB station collision · Live Move Mode [M] ghost preview · Options [O] toggles Sensitivity, Resolution & NPC Helmets.',
+    relatedTerms: ['Workshop Floor Layout', 'Research Workstation', 'Player Loadout, 16 Biomes & Biome Travel Store'],
   },
   {
     id: 'dict_gear_feedback',
@@ -574,10 +585,10 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'Progression & Endless',
     shortTag: 'Core Progression Engine',
     definition:
-      'Crafted gear does not just vanish for gold—it drives every workshop system. Assigning high-tier Forge Hammers to Blacksmiths speeds research & quality; giving Pickaxes and Armor to Miners unlocks Tier 4–6 veins; arming Hunters lets them survive Apex Beast hunts; wearing Sets yourself conquers Biomes and the Endless Abyss.',
+      'Crafted gear does not just vanish for gold—it drives every workshop system. Assigning high-tier Forge Hammers to Blacksmiths speeds research & quality; giving Pickaxes and Armor to Miners beats higher Vein Hardness across Biomes; arming Hunters lets them survive Apex Boss hunts; wearing Sets yourself conquers Biomes and the Endless Abyss.',
     formulaOrRule:
       'Equipping top gear on crew before selling accelerates rare Tier 3 material income & Epic+ output.',
-    relatedTerms: ['Forge Hammers', 'Mining Pickaxes', 'Player Loadout & Biome Combat'],
+    relatedTerms: ['Forge Hammers', 'Mining Pickaxes', 'Player Loadout, 16 Biomes & Biome Travel Store'],
   },
   {
     id: 'dict_mysterious',
@@ -585,10 +596,10 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'Progression & Endless',
     shortTag: 'Class 8 of 8 · One of a Kind',
     definition:
-      'The pinnacle anomalous tier beyond Legendary—a true one-of-a-kind miracle (~0.02% to 0.40% even for master smiths). Unlocks only when Mastery Index reaches 114+ with a Tier 7+ Forge Hammer, strong Tempering (≥21), and an active Risk Modifier, Primordial purity, or Star-Tallow/Glacial Amber Quench, then scales sharply with your Luck.',
+      'The pinnacle anomalous tier beyond Legendary—a true one-of-a-kind miracle (~0.02% to 0.40% even for master smiths). Unlocks only on Master/Mythic blueprints when Mastery Index reaches 114+ with a Tier 7+ Forge Hammer, strong Tempering (≥21), and an active Risk Modifier, Primordial purity, or Star-Tallow/Glacial Amber Quench, shattering stat ceilings by 5.4× and commanding 175× base value.',
     formulaOrRule:
-      '3.6× Base Value · Max ~0.40% (~1 in 250) at Lv 200 + T10 Hammer + 100 Luck · Bonus "Anomalous Resonance" trait.',
-    relatedTerms: ['Quality Classes', 'Luck & Quality Breakthroughs', 'Material Purity'],
+      '~8.10× Power Scale · 5.4× Ceiling Breakthrough · 175.0× Base Value (4.0× Grand Auction) · Bonus "Anomalous Resonance".',
+    relatedTerms: ['Quality Classes (9 Tiers & Non-Linear Jumps)', 'Luck & Quality Breakthroughs', 'Material Purity'],
   },
   {
     id: 'dict_endless',

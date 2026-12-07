@@ -154,27 +154,39 @@ const PURITY_MASTERY_BONUS: Record<MaterialPurityId, number> = {
 };
 
 const QUALITY_EXEC_MULT: Record<QualityClassId, [number, number]> = {
-  Ruined: [0.48, 0.65],
-  Common: [0.85, 0.96],
-  Uncommon: [0.98, 1.08],
-  Rare: [1.08, 1.18],
-  'Very Rare': [1.16, 1.26],
-  Epic: [1.24, 1.34],
-  Unique: [1.3, 1.4],
-  Legendary: [1.36, 1.48],
-  Mysterious: [1.45, 1.62],
+  Ruined: [0.36, 0.52],
+  Common: [0.68, 0.78],
+  Uncommon: [0.88, 1.0],
+  Rare: [1.14, 1.3],
+  'Very Rare': [1.5, 1.72],
+  Epic: [2.38, 2.78],
+  Unique: [3.45, 4.0],
+  Legendary: [5.1, 5.95],
+  Mysterious: [7.4, 8.8],
+};
+
+export const QUALITY_CEILING_BREAKTHROUGH: Record<QualityClassId, number> = {
+  Ruined: 0.65,
+  Common: 0.85,
+  Uncommon: 0.96,
+  Rare: 1.0,
+  'Very Rare': 1.18,
+  Epic: 1.75,
+  Unique: 2.5,
+  Legendary: 3.7,
+  Mysterious: 5.4,
 };
 
 export const QUALITY_VALUE_MULT: Record<QualityClassId, number> = {
-  Ruined: 0.35,
+  Ruined: 0.25,
   Common: 1.0,
-  Uncommon: 1.25,
-  Rare: 1.55,
-  'Very Rare': 1.85,
-  Epic: 2.25,
-  Unique: 2.6,
-  Legendary: 3.0,
-  Mysterious: 3.6,
+  Uncommon: 1.55,
+  Rare: 2.5,
+  'Very Rare': 4.2,
+  Epic: 11.0,
+  Unique: 26.0,
+  Legendary: 70.0,
+  Mysterious: 175.0,
 };
 
 const RUNIC_COMPATIBLE_IDS = new Set([
@@ -1208,24 +1220,25 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     const qc = qSpec.id;
     const isCapped = qSpec.tierOrder > effectiveMaxQualityOrder;
     const [execMin, execMax] = QUALITY_EXEC_MULT[qc];
+    const qcCap = Math.max(4, Math.round(statCeilingValue * QUALITY_CEILING_BREAKTHROUGH[qc]));
     const trueMin = Math.max(
       2,
       Math.min(
-        statCeilingValue,
-        Math.round(midPower * 0.88 * (qc === 'Ruined' ? 0.55 : execMin * 0.88))
+        qcCap,
+        Math.round(midPower * 0.86 * execMin)
       )
     );
     const trueMax = Math.max(
       trueMin,
       Math.min(
-        statCeilingValue,
-        Math.round(midPower * 1.06 * (qc === 'Ruined' ? 0.55 : execMax * 0.88))
+        qcCap,
+        Math.round(midPower * 1.08 * execMax)
       )
     );
-    const minPower = Math.max(2, Math.min(statCeilingValue, Math.round(trueMin * (1 - err * 0.65))));
+    const minPower = Math.max(2, Math.min(qcCap, Math.round(trueMin * (1 - err * 0.65))));
     const maxPower = Math.max(
       minPower,
-      Math.min(statCeilingValue, Math.round(trueMax * (1 + err * 0.75)))
+      Math.min(qcCap, Math.round(trueMax * (1 + err * 0.75)))
     );
 
     const valMult = QUALITY_VALUE_MULT[qc];
@@ -1346,13 +1359,18 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
     ).toFixed(2)
   );
 
+  const qcCeilingMult = QUALITY_CEILING_BREAKTHROUGH[qualityClass] ?? 1.0;
+  const effectivePrimaryCeiling = Math.max(
+    4,
+    Math.round(blueprint.statCeilings.primaryStatMax * qcCeilingMult)
+  );
   const midPower = (proj.projectedPowerMin + proj.projectedPowerMax) / 2;
   const rawRolledPower = Math.round(
-    midPower * (0.88 + Math.random() * 0.18) * (qualityClass === 'Ruined' ? 0.55 : execScale * 0.88)
+    midPower * (0.88 + Math.random() * 0.18) * execScale
   );
   const rolledPower = Math.max(
     3,
-    Math.min(blueprint.statCeilings.primaryStatMax, rawRolledPower)
+    Math.min(effectivePrimaryCeiling, rawRolledPower)
   );
 
   const derived = deriveElementAndStatusFromSlots(slots, blueprint, rolledPower, execScale);
@@ -1361,7 +1379,7 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
   const baseMaxDurability = Math.max(
     45,
     Math.round(
-      (85 + blueprint.difficulty * 0.65 + derived.durabilityMod + classSpec.tierOrder * 10) *
+      (85 + blueprint.difficulty * 0.65 + derived.durabilityMod + classSpec.tierOrder * 16) *
         (prof.durabilityMult ?? 1.0)
     )
   );
@@ -1388,18 +1406,18 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
       2,
       Math.min(
         blueprint.statCeilings.critChanceMax ?? 65,
-        Math.round(baseCrit + (prof.critChanceBonus ?? 0) + derived.critBonus + classSpec.tierOrder * 2)
+        Math.round(baseCrit + (prof.critChanceBonus ?? 0) + derived.critBonus + classSpec.tierOrder * 3)
       )
     );
     const critDamage = Math.round(
-      145 + (prof.critDmgBonus ?? 0) + derived.critDmgBonus + classSpec.tierOrder * 8
+      145 + (prof.critDmgBonus ?? 0) + derived.critDmgBonus + Math.pow(classSpec.tierOrder, 1.35) * 9
     );
     const armorPen = Math.min(
       blueprint.statCeilings.armorPenMax ?? 80,
-      Math.round(baseSpec.basePen + (prof.armorPenBonus ?? 0) + derived.penBonus + classSpec.tierOrder * 2)
+      Math.round(baseSpec.basePen + (prof.armorPenBonus ?? 0) + derived.penBonus + classSpec.tierOrder * 3)
     );
     const cappedAttack = Math.min(
-      blueprint.statCeilings.attackPowerMax ?? blueprint.statCeilings.primaryStatMax,
+      Math.round((blueprint.statCeilings.attackPowerMax ?? blueprint.statCeilings.primaryStatMax) * qcCeilingMult),
       rolledPower
     );
 
@@ -1420,7 +1438,10 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
     const rawMagic = Math.round(rolledPower + derived.magicBonus * 0.42);
     const magicPower = Math.max(
       6,
-      Math.min(blueprint.statCeilings.magicPowerMax ?? blueprint.statCeilings.primaryStatMax, rawMagic)
+      Math.min(
+        Math.round((blueprint.statCeilings.magicPowerMax ?? blueprint.statCeilings.primaryStatMax) * qcCeilingMult),
+        rawMagic
+      )
     );
     const castSpeed = Math.max(
       4,
@@ -1429,12 +1450,12 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
           (prof.castSpeedBonus ?? 0) +
           (1.6 - Math.min(2.0, rolledWeight)) * 10 +
           derived.castSpeedSocketBonus +
-          classSpec.tierOrder * 3
+          Math.pow(classSpec.tierOrder, 1.3) * 3.5
       )
     );
-    const manaCapacity = Math.round(25 + blueprint.difficulty * 0.8 + derived.magicBonus * 0.7 + classSpec.tierOrder * 8);
+    const manaCapacity = Math.round(25 + blueprint.difficulty * 0.8 + derived.magicBonus * 0.7 + classSpec.tierOrder * 14);
     const manaRegen = Number(
-      (2.2 + blueprint.difficulty * 0.05 + (prof.manaRegenBonus ?? 0) * 0.4 + classSpec.tierOrder * 0.6).toFixed(1)
+      (2.2 + blueprint.difficulty * 0.05 + (prof.manaRegenBonus ?? 0) * 0.4 + classSpec.tierOrder * 1.1).toFixed(1)
     );
 
     rpgStats = {
@@ -1447,28 +1468,28 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
       lifestealPct: derived.lifestealPct,
       rareDropChancePct:
         (prof.rareDropBonus ?? 0) + derived.rareDropSocketBonus > 0
-          ? Math.min(35, (prof.rareDropBonus ?? 0) + derived.rareDropSocketBonus)
+          ? Math.min(45, (prof.rareDropBonus ?? 0) + derived.rareDropSocketBonus)
           : undefined,
       qualityBonusPct: prof.qualityBonus ? prof.qualityBonus : undefined,
     };
   } else if (category === 'shield') {
-    const blockChance = Math.min(68, Math.round(18 + blueprint.difficulty * 0.22 + classSpec.tierOrder * 3));
+    const blockChance = Math.min(72, Math.round(18 + blueprint.difficulty * 0.22 + classSpec.tierOrder * 4));
     const blockPower = Math.round(rolledPower * 1.15);
     const dodgeMoveSpeed = prof.dodgeBonus
       ? prof.dodgeBonus
       : Math.round(-Math.max(0, rolledWeight - 2.5) * 2.5);
     const cappedDef = Math.min(
-      blueprint.statCeilings.defenseMax ?? blueprint.statCeilings.primaryStatMax,
+      Math.round((blueprint.statCeilings.defenseMax ?? blueprint.statCeilings.primaryStatMax) * qcCeilingMult),
       Math.round(rolledPower * 0.94)
     );
     rpgStats = {
       category: 'shield',
       defense: cappedDef,
-      magicResist: Math.round(cappedDef * 0.48 + derived.magicBonus * 0.5),
+      magicResist: Math.round(cappedDef * 0.52 + derived.magicBonus * 0.55),
       blockChance,
       blockPower,
       dodgeMoveSpeed,
-      maxHealth: Math.round(18 + cappedDef * 0.9),
+      maxHealth: Math.round(18 + cappedDef * 1.05),
       elementalDamage: derived.elementalDamage,
       stunChance: derived.stunChance + (prof.stunBonus ?? 0),
     };
@@ -1477,12 +1498,12 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
       blueprint.typeId === 'light_armor' || blueprint.typeId === 'cloaks';
     // Light Armor gives positive Dodge / Move Speed % with ZERO weight penalty
     const dodgeMoveSpeed = isLightArmor
-      ? Math.max(4, Math.round((prof.dodgeBonus ?? 10) + classSpec.tierOrder * 2))
+      ? Math.max(4, Math.round((prof.dodgeBonus ?? 10) + classSpec.tierOrder * 3))
       : prof.dodgeBonus
       ? Math.round(prof.dodgeBonus)
       : Math.round(Math.min(4, (4.2 - rolledWeight) * 2.2));
     const cappedDef = Math.min(
-      blueprint.statCeilings.defenseMax ?? blueprint.statCeilings.primaryStatMax,
+      Math.round((blueprint.statCeilings.defenseMax ?? blueprint.statCeilings.primaryStatMax) * qcCeilingMult),
       rolledPower
     );
     rpgStats = {
@@ -1490,7 +1511,7 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
       defense: cappedDef,
       magicResist: Math.round(cappedDef * (isLightArmor ? 0.85 : 0.48) + derived.magicBonus * 0.55),
       dodgeMoveSpeed,
-      maxHealth: Math.round(22 + cappedDef * (blueprint.typeId === 'chestplates' ? 1.35 : 1.05) + classSpec.tierOrder * 6),
+      maxHealth: Math.round(22 + cappedDef * (blueprint.typeId === 'chestplates' ? 1.4 : 1.1) + classSpec.tierOrder * 10),
       castSpeed: prof.castSpeedBonus ? prof.castSpeedBonus + derived.castSpeedSocketBonus : undefined,
       manaRegen: prof.manaRegenBonus ? Number((prof.manaRegenBonus * 0.4).toFixed(1)) : undefined,
       craftingSpeedPct: prof.craftSpeedBonus ? prof.craftSpeedBonus + classSpec.tierOrder : undefined,
@@ -1503,19 +1524,19 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
       Math.round(rolledPower * (prof.miningPowerMult ?? 1.0) * (blueprint.isStarter ? 0.95 : 1.04))
     );
     const miningPower = Math.min(
-      blueprint.statCeilings.miningPowerMax ?? blueprint.statCeilings.primaryStatMax,
+      Math.round((blueprint.statCeilings.miningPowerMax ?? blueprint.statCeilings.primaryStatMax) * qcCeilingMult),
       rawMining
     );
     const gatherYieldPct = Math.round(
-      10 + (prof.gatherYieldBonus ?? 0) + blueprint.difficulty * 0.35 + classSpec.tierOrder * 5
+      10 + (prof.gatherYieldBonus ?? 0) + blueprint.difficulty * 0.35 + Math.pow(classSpec.tierOrder, 1.35) * 6
     );
     const rareDropChancePct = Math.min(
-      48,
+      55,
       Math.round(
         2 +
           (prof.rareDropBonus ?? 0) +
           derived.rareDropSocketBonus +
-          classSpec.tierOrder * 2 +
+          classSpec.tierOrder * 3 +
           (derived.elementalDamage ? 4 : 0)
       )
     );
@@ -1529,14 +1550,14 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
   } else {
     // forge_hammers
     const rawCraftSpeed = Math.round(
-      6 + (prof.craftSpeedBonus ?? 0) + blueprint.difficulty * 0.32 + classSpec.tierOrder * 4 + Math.max(0, derived.speedMod * 16)
+      6 + (prof.craftSpeedBonus ?? 0) + blueprint.difficulty * 0.32 + Math.pow(classSpec.tierOrder, 1.45) * 5 + Math.max(0, derived.speedMod * 16)
     );
     const craftingSpeedPct = Math.min(
-      blueprint.statCeilings.craftingSpeedMax ?? blueprint.statCeilings.primaryStatMax,
+      Math.round((blueprint.statCeilings.craftingSpeedMax ?? blueprint.statCeilings.primaryStatMax) * qcCeilingMult),
       rawCraftSpeed
     );
     const qualityBonusPct = Math.round(
-      2 + (prof.qualityBonus ?? 0) + blueprint.difficulty * 0.2 + classSpec.tierOrder * 3
+      2 + (prof.qualityBonus ?? 0) + blueprint.difficulty * 0.2 + Math.pow(classSpec.tierOrder, 1.35) * 4
     );
     rpgStats = {
       category: 'hammer',
