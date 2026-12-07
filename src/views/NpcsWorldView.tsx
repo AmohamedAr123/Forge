@@ -894,6 +894,28 @@ export function NpcsWorldView() {
                         .map((id) => MATERIALS.find((m) => m.id === id)?.name ?? id)
                         .join(', ')}
                     </div>
+                    <div className="flex flex-wrap gap-1.5 pt-1 text-[10px] font-mono">
+                      {activeZone.minMiningPower !== undefined && (
+                        <span className="px-2 py-0.5 rounded bg-[#0B0D11] border border-amber-500/30 text-amber-300">
+                          Min Mining Power: {activeZone.minMiningPower}
+                        </span>
+                      )}
+                      {activeZone.minAttackPower !== undefined && (
+                        <span className="px-2 py-0.5 rounded bg-[#0B0D11] border border-rose-500/30 text-rose-300">
+                          Min Attack Power: {activeZone.minAttackPower}
+                        </span>
+                      )}
+                      {activeZone.minArmorPen !== undefined && (
+                        <span className="px-2 py-0.5 rounded bg-[#0B0D11] border border-orange-500/30 text-orange-300">
+                          Min Armor Pen: {activeZone.minArmorPen}%
+                        </span>
+                      )}
+                      {activeZone.minDefense !== undefined && activeZone.minDefense > 0 && (
+                        <span className="px-2 py-0.5 rounded bg-[#0B0D11] border border-sky-500/30 text-sky-300">
+                          Min Armor Def: {activeZone.minDefense}
+                        </span>
+                      )}
+                    </div>
                     <div className="pt-1.5 border-t border-slate-400/10 flex flex-wrap gap-1.5">
                       {activeZone.entityIds.map((eid) => {
                         const ent = WORLD_ENTITIES.find((e) => e.id === eid);
@@ -957,6 +979,13 @@ export function NpcsWorldView() {
                         </div>
                       </div>
                     </div>
+
+                    {expeditionForecast.unmetStatRequirements.length > 0 && (
+                      <div className="rounded-lg border border-amber-500/40 bg-[#1B160D] p-2.5 text-[11px] font-mono text-amber-200 space-y-1">
+                        <div className="text-amber-400 font-semibold">Unmet Expedition Gear Gates:</div>
+                        <div>{expeditionForecast.unmetStatRequirements.join(' · ')}</div>
+                      </div>
+                    )}
 
                     {expeditionForecast.warningText && (
                       <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 flex items-start gap-2 text-rose-300">

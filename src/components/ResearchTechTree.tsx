@@ -9,9 +9,13 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { useGameState } from '../context/GameStateContext';
+import {
+  checkBlueprintResearchPrereqs,
+  useGameState,
+} from '../context/GameStateContext';
 import { ALL_BLUEPRINTS, EQUIPMENT_TYPES } from '../data/blueprints';
 import type { Blueprint, BlueprintTier, EquipmentTypeId } from '../types/wiki';
+import { getSlotSocketBadge, isSpecializedSocket } from '../utils/forgeSimulator';
 import { EquipmentSvg } from './EquipmentSvg';
 
 const TECH_TIERS: BlueprintTier[] = [
@@ -54,14 +58,6 @@ export function ResearchTechTree({
     () => new Set(state.unlockedBlueprintIds),
     [state.unlockedBlueprintIds]
   );
-
-  const unlockedNameMap = useMemo(() => {
-    const map = new Map<string, Blueprint>();
-    ALL_BLUEPRINTS.forEach((b) => {
-      if (unlockedIdSet.has(b.id)) map.set(b.name, b);
-    });
-    return map;
-  }, [unlockedIdSet]);
 
   const branchCounts = useMemo(() => {
     const map: Record<string, { total: number; unlocked: number }> = {};
@@ -108,8 +104,9 @@ export function ResearchTechTree({
     const isActive = state.activeResearch?.blueprintId === bp.id;
     const queueIdx = state.researchQueue.findIndex((q) => q.blueprintId === bp.id);
     const isQueued = queueIdx >= 0;
+    const prereqStatus = checkBlueprintResearchPrereqs(bp, state);
     const prereqName = bp.researchCost.prerequisiteName;
-    const prereqMet = !prereqName || unlockedNameMap.has(prereqName);
+    const prereqMet = prereqStatus.ok;
     const goldCost = bp.isStarter ? 0 : Math.max(5, Math.round(bp.researchCost.gold * focusScale));
     const estDays = Math.max(1, Math.ceil(bp.researchCost.effort / dailyResearchEffortPerDay));
     return {
@@ -119,15 +116,14 @@ export function ResearchTechTree({
       queueIdx,
       prereqName,
       prereqMet,
+      prereqStatus,
       goldCost,
       estDays,
     };
   };
 
   const selectedStatus = getStatus(selectedBp);
-  const prereqBlueprint = selectedBp.researchCost.prerequisiteName
-    ? ALL_BLUEPRINTS.find((b) => b.name === selectedBp.researchCost.prerequisiteName) ?? null
-    : null;
+  const prereqBlueprint = selectedStatus.prereqStatus.prereqBlueprint;
   const childBlueprints = useMemo(
     () => branchBlueprints.filter((b) => b.researchCost.prerequisiteName === selectedBp.name),
     [branchBlueprints, selectedBp.name]
@@ -252,7 +248,7 @@ export function ResearchTechTree({
       {/* Equipment Branch Selector (21 Tech Branches) */}
       <div className="flex gap-1.5 overflow-x-auto pb-1">
         {EQUIPMENT_TYPES.map((t) => {
-          const cnt = branchCounts[t.id] ?? { total: 52, unlocked: 0 };
+          const cnt = branchCounts[t.id] ?? { total: 8, unlocked: 0 };
           const hasActiveInBranch =
             branchBlueprints.length >= 0 &&
             ((state.activeResearch &&
@@ -340,8 +336,8 @@ export function ResearchTechTree({
                               <div className="text-[11px] font-semibold text-[#F3EFE6] truncate">
                                 {bp.name}
                               </div>
-                              <div className="text-[10px] font-mono text-stone-400">
-                                Diff {bp.difficulty} · {bp.maxMaterialSlots} slots
+                              <div className="text-[10px] font-mono text-stone-400 truncate">
+                                Diff {bp.difficulty} · Max {bp.maxQualityClass === 'Mysterious' ? 'Mythic' : bp.maxQualityClass}
                               </div>
                             </div>
                           </div>
@@ -398,10 +394,18 @@ export function ResearchTechTree({
             tier={selectedBp.tier}
             className="w-14 h-14 shrink-0"
           />
-          <div className="space-y-1 min-w-0">
+          <div className="space-y-1.5 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono text-[11px] text-amber-400">
-                {selectedBp.tier} · {selectedBp.typeName}
+                {selectedBp.tier} · {selectedBp.typeName} · {selectedBp.archetypeDifficultyBand}
+              </span>
+              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#181C24] border border-amber-500/30 text-amber-200">
+                Max Quality:{' '}
+                {selectedBp.maxQualityClass === 'Mysterious'
+                  ? 'Mythic'
+                  : selectedBp.exceptionalQualityClass
+                  ? `${selectedBp.maxQualityClass} (${selectedBp.exceptionalQualityClass} roll)`
+                  : selectedBp.maxQualityClass}
               </span>
               {selectedBp.setId && (
                 <span className="inline-flex items-center gap-1 text-[10px] font-mono text-purple-300 bg-purple-500/15 border border-purple-500/30 px-1.5 py-0.5 rounded">
@@ -411,36 +415,85 @@ export function ResearchTechTree({
             </div>
             <h4 className="font-display text-base font-bold text-[#F3EFE6]">{selectedBp.name}</h4>
             <p className="text-xs text-stone-300">{selectedBp.lore}</p>
+            <p className="text-[11px] text-sky-300">{selectedBp.mechanicalNotes}</p>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-stone-400 pt-0.5">
               <span>
                 {selectedBp.primaryStatLabel}:{' '}
                 <strong className="text-stone-200 font-mono">
                   {selectedBp.basePowerMin}–{selectedBp.basePowerMax}
-                </strong>
+                </strong>{' '}
+                <span className="text-amber-300/90 font-mono">
+                  (Cap {selectedBp.statCeilings.primaryStatMax})
+                </span>
               </span>
               <span>
                 Slots:{' '}
                 <strong className="text-stone-200 font-mono">
-                  {selectedBp.slotQuantities.join(' / ')} units
+                  {selectedBp.slotSpecs
+                    .map((s) => `${getSlotSocketBadge(s.kind).replace(' Slot', '')} ${s.quantity}`)
+                    .join(' · ')}
                 </strong>
               </span>
-              {prereqBlueprint && (
-                <button
-                  onClick={() => setSelectedBpId(prereqBlueprint.id)}
-                  className={`underline cursor-pointer ${
-                    selectedStatus.prereqMet ? 'text-emerald-300' : 'text-rose-300'
-                  }`}
-                >
-                  Prereq: {prereqBlueprint.name}{' '}
-                  {selectedStatus.prereqMet ? '(Met)' : '(Click to inspect)'}
-                </button>
-              )}
-              {childBlueprints.length > 0 && (
-                <span className="text-sky-300">
-                  Unlocks {childBlueprints.length} next-tier node(s)
+              {selectedBp.slotSpecs.some((s) => isSpecializedSocket(s.kind)) && (
+                <span className="text-emerald-300 font-mono">
+                  Specialized Sockets Unlocked
                 </span>
               )}
             </div>
+
+            {!selectedBp.isStarter && (
+              <div className="flex flex-wrap items-center gap-2 pt-1 text-[10px] font-mono">
+                <span
+                  className={`px-1.5 py-0.5 rounded border ${
+                    selectedStatus.prereqStatus.mainXpOk
+                      ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                      : 'border-rose-500/35 bg-rose-500/10 text-rose-300'
+                  }`}
+                >
+                  Main XP {selectedStatus.prereqStatus.currentMainXp}/{selectedStatus.prereqStatus.requiredMainXp}
+                </span>
+                <span
+                  className={`px-1.5 py-0.5 rounded border ${
+                    selectedStatus.prereqStatus.typeXpOk
+                      ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                      : 'border-rose-500/35 bg-rose-500/10 text-rose-300'
+                  }`}
+                >
+                  {selectedBp.typeName} XP {selectedStatus.prereqStatus.currentTypeXp}/
+                  {selectedStatus.prereqStatus.requiredTypeXp}
+                </span>
+                {prereqBlueprint && (
+                  <button
+                    onClick={() => setSelectedBpId(prereqBlueprint.id)}
+                    className={`px-1.5 py-0.5 rounded border underline cursor-pointer ${
+                      selectedStatus.prereqStatus.prereqUnlocked
+                        ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                        : 'border-rose-500/35 bg-rose-500/10 text-rose-300'
+                    }`}
+                  >
+                    Parent: {prereqBlueprint.name}{' '}
+                    {selectedStatus.prereqStatus.prereqUnlocked ? '✓' : '(Locked)'}
+                  </button>
+                )}
+                {prereqBlueprint && selectedStatus.prereqStatus.requiredParentQuality && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded border ${
+                      selectedStatus.prereqStatus.parentQualityMet
+                        ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                        : 'border-rose-500/35 bg-rose-500/10 text-rose-300'
+                    }`}
+                  >
+                    Forge Parent at {selectedStatus.prereqStatus.requiredParentQuality}+{' '}
+                    {selectedStatus.prereqStatus.parentQualityMet ? '✓' : '(Pending)'}
+                  </span>
+                )}
+                {childBlueprints.length > 0 && (
+                  <span className="text-sky-300">
+                    → Unlocks {childBlueprints.length} next-tier node(s)
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -477,7 +530,7 @@ export function ResearchTechTree({
               <FlaskConical className="w-3.5 h-3.5" />
               <span>
                 {!selectedStatus.prereqMet
-                  ? 'Prerequisite Locked'
+                  ? 'Prerequisites Unmet'
                   : state.activeResearch
                   ? `Queue (${selectedStatus.goldCost}g · ~${selectedStatus.estDays}d)`
                   : `Research (${selectedStatus.goldCost}g · ~${selectedStatus.estDays}d)`}

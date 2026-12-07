@@ -136,7 +136,7 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'Forging & Risk',
     shortTag: '21 Branches × 6 Tiers',
     definition:
-      'You begin with 5 Starter Blueprints and can unlock all 1,092 designs across 21 equipment branches through the interactive Research Workstation Tech Tree (inside the 3D Drafting Desk or Blueprints view). Each branch maps Starter → Apprentice → Journeyman → Veteran → Master → Mythic prerequisites. Starting research pays Gold up front and fills Effort day-by-day without instant time-skips.',
+      'You begin with 5 Starter Blueprints and can unlock the full hand-crafted blueprint tree across 21 equipment branches through the interactive Research Workstation Tech Tree (inside the 3D Drafting Desk or Blueprints view). Each branch maps Starter → Apprentice → Journeyman → Veteran → Master → Mythic prerequisites gated by Main XP, Type XP, and forging parent tiers at Rare+/Epic+. Starting research pays Gold up front and fills Effort day-by-day without instant time-skips.',
     formulaOrRule:
       'Effort/Day = (18 × DeskFocus) + Blacksmith Staff Effort + (Crimson Arcanum Standing × 0.2) · Cancel refunds 50% (Active) / 80% (Queued).',
     relatedTerms: ['Workshop Floor Layout', 'Daily Upkeep', 'Five Guilds'],

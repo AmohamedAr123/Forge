@@ -11,6 +11,7 @@ import {
   QUALITY_CLASSES,
 } from '../data/systemsAndLore';
 import type {
+  Blueprint,
   BlueprintTier,
   ElementType,
   EquipmentTypeId,
@@ -30,7 +31,11 @@ import {
   type ShopFurnitureKind,
   type StationTransform,
 } from '../data/shopFurnitureCatalog';
-import { computeRpgBaseValue, getRpgCategory } from '../utils/forgeSimulator';
+import {
+  computeRpgBaseValue,
+  getQualityTierOrder,
+  getRpgCategory,
+} from '../utils/forgeSimulator';
 
 export type TextureQuality = 'high' | 'performance';
 export type TimeSpeed = 0 | 1 | 2;
@@ -63,6 +68,12 @@ export interface ActiveCustomerCommission {
   maxWeightKg: number | null;
   desiredElement: ElementType | null;
   minDurability: number;
+  minArmorPen?: number;
+  minCritChance?: number;
+  minCastSpeed?: number;
+  minMiningPower?: number;
+  minLifestealPct?: number;
+  specializedSpecSummary?: string;
   loreNote: string;
   rewardGoldPerItem: number;
   bonusGoldOnCompletion: number;
@@ -87,6 +98,7 @@ export interface VaultGearItem {
   maxDurability: number;
   rpgStats: RpgItemStats;
   emergedTraits: string[];
+  slotColors?: string[];
   materialCost: number;
   estimatedValue: number;
   auctionEligible: boolean;
@@ -162,6 +174,7 @@ export interface ExpeditionForecast {
   gearPowerScore: number;
   gearRequirement: number;
   gearRequirementMet: boolean;
+  unmetStatRequirements: string[];
   pityBonus: number;
   warningText: string | null;
 }
@@ -233,6 +246,7 @@ export interface GameState {
   materials: Record<string, number>;
   materialPurities: Record<string, PurityBuckets>;
   unlockedBlueprintIds: string[];
+  forgedBlueprintMaxQuality: Record<string, number>;
   activeResearch: ActiveResearchProject | null;
   researchQueue: ActiveResearchProject[];
   refiningJobs: RefiningJob[];
@@ -496,6 +510,7 @@ function hydrateVaultItem(raw: Partial<VaultGearItem> & { id: string; name: stri
     maxDurability: maxDur,
     rpgStats: raw.rpgStats ?? synth.rpgStats,
     emergedTraits: Array.isArray(raw.emergedTraits) ? raw.emergedTraits : ['Workshop Temper'],
+    slotColors: Array.isArray(raw.slotColors) ? raw.slotColors : undefined,
     materialCost: typeof raw.materialCost === 'number' ? raw.materialCost : 25,
     estimatedValue: typeof raw.estimatedValue === 'number' ? raw.estimatedValue : 45,
     auctionEligible: Boolean(raw.auctionEligible),
@@ -504,6 +519,81 @@ function hydrateVaultItem(raw: Partial<VaultGearItem> & { id: string; name: stri
     createdDay: typeof raw.createdDay === 'number' ? raw.createdDay : 1,
     stockedOnShelf: Boolean(raw.stockedOnShelf),
     assignedToWorkerId: raw.assignedToWorkerId ?? null,
+  };
+}
+
+export interface BlueprintResearchPrereqStatus {
+  ok: boolean;
+  reason: string | null;
+  prereqBlueprint: Blueprint | null;
+  prereqUnlocked: boolean;
+  requiredParentQuality: QualityClassId | null;
+  parentMaxOrder: number;
+  requiredParentOrder: number;
+  parentQualityMet: boolean;
+  currentMainXp: number;
+  requiredMainXp: number;
+  mainXpOk: boolean;
+  currentTypeXp: number;
+  requiredTypeXp: number;
+  typeXpOk: boolean;
+}
+
+export function checkBlueprintResearchPrereqs(
+  bp: Blueprint,
+  state: GameState
+): BlueprintResearchPrereqStatus {
+  const prereqBlueprint = bp.researchCost.prerequisiteName
+    ? ALL_BLUEPRINTS.find((b) => b.name === bp.researchCost.prerequisiteName) ?? null
+    : null;
+  const prereqUnlocked = !prereqBlueprint || state.unlockedBlueprintIds.includes(prereqBlueprint.id);
+  const requiredParentQuality = bp.requiredParentQuality ?? null;
+  const requiredParentOrder = requiredParentQuality
+    ? getQualityTierOrder(requiredParentQuality)
+    : 0;
+  const parentMaxOrder = prereqBlueprint
+    ? state.forgedBlueprintMaxQuality[prereqBlueprint.id] ?? 0
+    : 0;
+  const parentQualityMet =
+    !requiredParentQuality || !prereqBlueprint || parentMaxOrder >= requiredParentOrder;
+
+  const currentMainXp = state.xp.mainXp;
+  const requiredMainXp = bp.requiredMainXpLevel;
+  const mainXpOk = currentMainXp >= requiredMainXp;
+
+  const currentTypeXp = state.xp.typeXp[bp.typeId] ?? 0;
+  const requiredTypeXp = bp.requiredTypeXpLevel;
+  const typeXpOk = currentTypeXp >= requiredTypeXp;
+
+  const reasons: string[] = [];
+  if (!prereqUnlocked && prereqBlueprint) {
+    reasons.push(`Unlock "${prereqBlueprint.name}" first`);
+  }
+  if (prereqUnlocked && !parentQualityMet && prereqBlueprint && requiredParentQuality) {
+    reasons.push(`Forge "${prereqBlueprint.name}" at ${requiredParentQuality}+ quality`);
+  }
+  if (!mainXpOk) {
+    reasons.push(`Main XP Lv ${requiredMainXp} (now ${currentMainXp})`);
+  }
+  if (!typeXpOk) {
+    reasons.push(`${bp.typeName} XP Lv ${requiredTypeXp} (now ${currentTypeXp})`);
+  }
+
+  return {
+    ok: prereqUnlocked && parentQualityMet && mainXpOk && typeXpOk,
+    reason: reasons.length > 0 ? `Locked: ${reasons.join(' · ')}.` : null,
+    prereqBlueprint,
+    prereqUnlocked,
+    requiredParentQuality,
+    parentMaxOrder,
+    requiredParentOrder,
+    parentQualityMet,
+    currentMainXp,
+    requiredMainXp,
+    mainXpOk,
+    currentTypeXp,
+    requiredTypeXp,
+    typeXpOk,
   };
 }
 
@@ -669,33 +759,70 @@ export function evaluateExpeditionForecast(
   const primaryBroken = primaryGear ? primaryGear.durability <= 0 : false;
   const armorBroken = armorGear ? armorGear.durability <= 0 : false;
 
+  const pickStats = primaryGear && !primaryBroken ? primaryGear.rpgStats : null;
+  const weapStats = primaryGear && !primaryBroken ? primaryGear.rpgStats : null;
+  const armStats = armorGear && !armorBroken ? armorGear.rpgStats : null;
+
   let gearPowerScore = 8; // bare hands baseline
   let gearRareBonus = 0;
   if (worker.role === 'miner') {
-    const pick = primaryGear && !primaryBroken ? primaryGear.rpgStats : null;
-    const arm = armorGear && !armorBroken ? armorGear.rpgStats : null;
     gearPowerScore =
-      (pick?.miningPower ?? 8) +
-      (arm ? Math.round((arm.defense ?? 0) * 0.45) : 0);
-    gearRareBonus = pick?.rareDropChancePct ?? 0;
+      (pickStats?.miningPower ?? 8) +
+      (armStats ? Math.round((armStats.defense ?? 0) * 0.45) : 0);
+    gearRareBonus = pickStats?.rareDropChancePct ?? 0;
   } else {
-    const weap = primaryGear && !primaryBroken ? primaryGear.rpgStats : null;
-    const arm = armorGear && !armorBroken ? armorGear.rpgStats : null;
-    const weapScore = weap
-      ? (weap.attackPower ?? weap.magicPower ?? 10) +
-        (weap.attackSpeed ?? 1) * 8 +
-        (weap.critChance ?? 5) * 0.4
+    const weapScore = weapStats
+      ? (weapStats.attackPower ?? weapStats.magicPower ?? 10) +
+        (weapStats.attackSpeed ?? 1) * 8 +
+        (weapStats.critChance ?? 5) * 0.4
       : 8;
-    const armScore = arm
-      ? (arm.defense ?? 0) * 0.7 + (arm.maxHealth ?? 0) * 0.15
+    const armScore = armStats
+      ? (armStats.defense ?? 0) * 0.7 + (armStats.maxHealth ?? 0) * 0.15
       : 0;
     gearPowerScore = Math.round(weapScore + armScore);
-    gearRareBonus = weap ? Math.round((weap.critChance ?? 5) * 0.35 + (weap.elementalDamage ? 4 : 0)) : 0;
+    gearRareBonus = weapStats
+      ? Math.round((weapStats.critChance ?? 5) * 0.35 + (weapStats.elementalDamage ? 4 : 0))
+      : 0;
+  }
+
+  const unmetStatRequirements: string[] = [];
+  if (worker.role === 'miner' && zone.minMiningPower !== undefined) {
+    const curMine = pickStats?.miningPower ?? 8;
+    if (curMine < zone.minMiningPower) {
+      unmetStatRequirements.push(
+        `Needs ${zone.minMiningPower}+ Mining Power (now ${curMine})`
+      );
+    }
+  }
+  if (worker.role === 'hunter' && zone.minAttackPower !== undefined) {
+    const curAtk = Math.max(weapStats?.attackPower ?? 0, weapStats?.magicPower ?? 0, 8);
+    if (curAtk < zone.minAttackPower) {
+      unmetStatRequirements.push(
+        `Needs ${zone.minAttackPower}+ Attack Power (now ${curAtk})`
+      );
+    }
+  }
+  if (worker.role === 'hunter' && zone.minArmorPen !== undefined) {
+    const curPen = weapStats?.armorPen ?? 0;
+    if (curPen < zone.minArmorPen) {
+      unmetStatRequirements.push(
+        `Needs ${zone.minArmorPen}%+ Armor Pen (now ${curPen}%)`
+      );
+    }
+  }
+  if (zone.minDefense !== undefined && zone.minDefense > 0) {
+    const curDef = armStats?.defense ?? 0;
+    if (curDef < zone.minDefense) {
+      unmetStatRequirements.push(
+        `Needs ${zone.minDefense}+ Armor Defense (now ${curDef})`
+      );
+    }
   }
 
   const levelVsDiffScore = Math.round(worker.level * 11 - zone.difficulty);
   const gearRequirement = zone.hardnessOrDangerReq;
-  const gearRequirementMet = gearPowerScore >= gearRequirement;
+  const gearRequirementMet =
+    gearPowerScore >= gearRequirement && unmetStatRequirements.length === 0;
 
   const gearDelta = gearPowerScore - gearRequirement;
   const stanceSuccessShift = stance === 'cautious' ? 14 : -10;
@@ -712,7 +839,7 @@ export function evaluateExpeditionForecast(
     (worker.morale - 65) * 0.15;
 
   if (!gearRequirementMet) {
-    rawSuccess = Math.min(rawSuccess, 38);
+    rawSuccess = Math.min(rawSuccess, unmetStatRequirements.length > 0 ? 26 : 38);
   }
 
   const successChance = Math.max(8, Math.min(97, Math.round(rawSuccess)));
@@ -724,6 +851,8 @@ export function evaluateExpeditionForecast(
   let warningText: string | null = null;
   if (primaryBroken || armorBroken) {
     warningText = 'Equipped gear has 0 Durability! Repair it in the Vault before dispatching.';
+  } else if (unmetStatRequirements.length > 0) {
+    warningText = `Zone Gear Gate Locked: ${unmetStatRequirements.join(' · ')}. Research & forge higher-tier blueprints!`;
   } else if (!gearRequirementMet) {
     warningText =
       worker.role === 'miner'
@@ -740,6 +869,7 @@ export function evaluateExpeditionForecast(
     gearPowerScore,
     gearRequirement,
     gearRequirementMet,
+    unmetStatRequirements,
     pityBonus,
     warningText,
   };
@@ -811,7 +941,8 @@ export function formatShopClock(minutes: number): string {
 export function generateCustomerCommission(
   day: number,
   seed: number,
-  unlockedIds: string[]
+  unlockedIds: string[],
+  fame = 0
 ): ActiveCustomerCommission {
   const npc = generateRandomNpc('Customer / Adventurer');
   const classes: CustomerArchetypeClass[] = [
@@ -825,20 +956,35 @@ export function generateCustomerCommission(
   const expectedClass = classes[Math.abs(seed + day) % classes.length];
   const cfg = CLASS_COMMISSION_CONFIG[expectedClass];
 
+  // As Workshop Fame rises, patrons specifically seek researched patterns & high-tier silhouettes
   const unlockedSet = new Set(unlockedIds);
-  const poolUnlocked = ALL_BLUEPRINTS.filter(
-    (b) => cfg.typeIds.includes(b.typeId) && unlockedSet.has(b.id)
+  const desiredTiers: BlueprintTier[] =
+    fame >= 320
+      ? ['Veteran', 'Master', 'Journeyman']
+      : fame >= 160
+      ? ['Journeyman', 'Veteran', 'Apprentice']
+      : fame >= 60
+      ? ['Apprentice', 'Journeyman']
+      : ['Starter', 'Apprentice'];
+
+  const fameTierPool = ALL_BLUEPRINTS.filter(
+    (b) => cfg.typeIds.includes(b.typeId) && desiredTiers.includes(b.tier)
   );
-  const poolStarterOrEarly = ALL_BLUEPRINTS.filter(
-    (b) =>
-      cfg.typeIds.includes(b.typeId) &&
-      (b.tier === 'Starter' || b.tier === 'Apprentice' || (day >= 4 && b.tier === 'Journeyman'))
+  const unlockedHighPool = ALL_BLUEPRINTS.filter(
+    (b) => cfg.typeIds.includes(b.typeId) && unlockedSet.has(b.id) && (!b.isStarter || fame < 80)
   );
+  const iconicKeywords = ['flamberge', 'bodkin', 'arcane orb', 'astrolabe', 'runic', 'warhammer', 'halberd', 'rapier'];
+  const iconicPool = fameTierPool.filter((b) =>
+    iconicKeywords.some((kw) => b.name.toLowerCase().includes(kw) || b.silhouette.toLowerCase().includes(kw))
+  );
+
   const candidates =
-    poolUnlocked.length > 0 && Math.abs(seed) % 4 !== 0
-      ? poolUnlocked
-      : poolStarterOrEarly.length > 0
-      ? poolStarterOrEarly
+    fame >= 120 && iconicPool.length > 0 && Math.abs(seed) % 2 === 0
+      ? iconicPool
+      : unlockedHighPool.length > 0 && Math.abs(seed) % 3 !== 0
+      ? unlockedHighPool
+      : fameTierPool.length > 0
+      ? fameTierPool
       : ALL_BLUEPRINTS.filter((b) => cfg.typeIds.includes(b.typeId));
 
   const bp = candidates[Math.abs(seed * 7 + day * 3) % candidates.length] ?? ALL_BLUEPRINTS[0];
@@ -859,26 +1005,80 @@ export function generateCustomerCommission(
       : 1
     : 1;
 
-  const minQualityTier = day >= 8 && Math.abs(seed) % 3 === 0 ? 3 : day >= 3 ? 2 : 1;
+  const minQualityTier =
+    fame >= 320 && (bp.tier === 'Veteran' || bp.tier === 'Master' || bp.tier === 'Mythic')
+      ? 4 // Very Rare+
+      : fame >= 160 || day >= 8
+      ? 3 // Rare+
+      : fame >= 60 || day >= 3
+      ? 2 // Uncommon+
+      : 1;
   const qSpec = QUALITY_CLASSES.find((q) => q.tierOrder === minQualityTier) ?? QUALITY_CLASSES[1];
 
   const midBasePower = Math.round((bp.basePowerMin + bp.basePowerMax) / 2);
-  const minPrimaryStat = Math.max(10, Math.round(midBasePower * (0.9 + minQualityTier * 0.1)));
+  const minPrimaryStat = Math.min(
+    bp.statCeilings.primaryStatMax,
+    Math.max(10, Math.round(midBasePower * (0.9 + minQualityTier * 0.08)))
+  );
   const maxWeightKg = cfg.weightCapBase
     ? Number(Math.max(cfg.weightCapBase, bp.baseVolume * 1.18).toFixed(2))
     : null;
   const desiredElement =
-    day >= 2 || expectedClass === 'Mage'
+    bp.slotSpecs.some((s) => s.kind === 'monster_core' || s.kind === 'gemstone' || s.kind === 'runic') &&
+    (fame >= 80 || day >= 2 || expectedClass === 'Mage')
       ? cfg.elements[Math.abs(seed + 2) % cfg.elements.length]
       : null;
   const minDurability = expectedClass === 'Paladin' || expectedClass === 'Miner Captain' ? 85 : 70;
 
+  // Specialized RPG stat thresholds for Fame-scaled high-end buyers
+  let minArmorPen: number | undefined;
+  let minCritChance: number | undefined;
+  let minCastSpeed: number | undefined;
+  let minMiningPower: number | undefined;
+  let minLifestealPct: number | undefined;
+  const specTags: string[] = [];
+
+  if (fame >= 90) {
+    if (
+      (expectedClass === 'Warrior' || expectedClass === 'Paladin') &&
+      (bp.typeId === 'warhammers' || bp.typeId === 'axes' || bp.typeId === 'crossbows' || bp.typeId === 'longswords')
+    ) {
+      minArmorPen = bp.tier === 'Veteran' || bp.tier === 'Master' ? 22 : 14;
+      specTags.push(`Armor Pen ≥ ${minArmorPen}%`);
+    } else if (
+      (expectedClass === 'Rogue' || expectedClass === 'Ranger') &&
+      (bp.typeId === 'daggers' || bp.typeId === 'bows' || bp.typeId === 'crossbows' || bp.typeId === 'shortswords')
+    ) {
+      minCritChance = bp.tier === 'Veteran' || bp.tier === 'Master' ? 16 : 11;
+      specTags.push(`Crit ≥ ${minCritChance}%`);
+    } else if (
+      expectedClass === 'Mage' &&
+      (bp.typeId === 'orbs' || bp.typeId === 'staves' || bp.typeId === 'jewelry')
+    ) {
+      minCastSpeed = bp.tier === 'Veteran' || bp.tier === 'Master' ? 16 : 10;
+      specTags.push(`Cast Speed ≥ +${minCastSpeed}%`);
+    } else if (expectedClass === 'Miner Captain' && bp.typeId === 'pickaxes') {
+      minMiningPower = Math.min(bp.statCeilings.miningPowerMax ?? bp.statCeilings.primaryStatMax, minPrimaryStat);
+      specTags.push(`Mining Power ≥ ${minMiningPower}`);
+    }
+    if (fame >= 240 && bp.slotSpecs.some((s) => s.kind === 'monster_core') && Math.abs(seed) % 4 === 0) {
+      minLifestealPct = 2;
+      specTags.push('Lifesteal ≥ 2%');
+    }
+  }
+
   const rewardGoldPerItem = Math.max(
     75,
-    Math.round(70 + bp.difficulty * 9 + minQualityTier * 48 + (desiredElement ? 35 : 0))
+    Math.round(
+      75 +
+        bp.difficulty * 9.5 +
+        minQualityTier * 54 +
+        (desiredElement ? 45 : 0) +
+        specTags.length * 42
+    )
   );
-  const bonusGoldOnCompletion = Math.round(rewardGoldPerItem * requiredQty * (requiredQty > 1 ? 0.35 : 0.2));
-  const bonusFame = 10 + requiredQty * 5 + minQualityTier * 4;
+  const bonusGoldOnCompletion = Math.round(rewardGoldPerItem * requiredQty * (requiredQty > 1 ? 0.38 : 0.25));
+  const bonusFame = 12 + requiredQty * 5 + minQualityTier * 5 + (bp.tier === 'Veteran' || bp.tier === 'Master' ? 8 : 0);
 
   return {
     id: `comm_${day}_${seed}_${Date.now().toString(36).slice(-4)}`,
@@ -901,7 +1101,16 @@ export function generateCustomerCommission(
     maxWeightKg,
     desiredElement,
     minDurability,
-    loreNote: cfg.notes[0],
+    minArmorPen,
+    minCritChance,
+    minCastSpeed,
+    minMiningPower,
+    minLifestealPct,
+    specializedSpecSummary: specTags.length > 0 ? specTags.join(' · ') : undefined,
+    loreNote:
+      fame >= 140
+        ? `At Fame ${fame}, ${expectedClass} patrons seek specialized ${bp.tier} patterns (${bp.name}). ${cfg.notes[0]}`
+        : cfg.notes[0],
     rewardGoldPerItem,
     bonusGoldOnCompletion,
     bonusFame,
@@ -945,7 +1154,37 @@ export function evaluateCommissionItemMatch(
     commission.desiredElement &&
     item.rpgStats.elementalDamage?.type !== commission.desiredElement
   ) {
-    reasons.push(`Needs ${commission.desiredElement} affix`);
+    reasons.push(`Needs ${commission.desiredElement} socket affix`);
+  }
+  if (
+    commission.minArmorPen !== undefined &&
+    (item.rpgStats.armorPen ?? 0) < commission.minArmorPen
+  ) {
+    reasons.push(`Armor Pen ${item.rpgStats.armorPen ?? 0}% < ${commission.minArmorPen}%`);
+  }
+  if (
+    commission.minCritChance !== undefined &&
+    (item.rpgStats.critChance ?? 0) < commission.minCritChance
+  ) {
+    reasons.push(`Crit ${item.rpgStats.critChance ?? 0}% < ${commission.minCritChance}%`);
+  }
+  if (
+    commission.minCastSpeed !== undefined &&
+    (item.rpgStats.castSpeed ?? 0) < commission.minCastSpeed
+  ) {
+    reasons.push(`Cast Speed +${item.rpgStats.castSpeed ?? 0}% < +${commission.minCastSpeed}%`);
+  }
+  if (
+    commission.minMiningPower !== undefined &&
+    (item.rpgStats.miningPower ?? 0) < commission.minMiningPower
+  ) {
+    reasons.push(`Mining Power ${item.rpgStats.miningPower ?? 0} < ${commission.minMiningPower}`);
+  }
+  if (
+    commission.minLifestealPct !== undefined &&
+    (item.rpgStats.lifestealPct ?? 0) < commission.minLifestealPct
+  ) {
+    reasons.push(`Lifesteal ${item.rpgStats.lifestealPct ?? 0}% < ${commission.minLifestealPct}%`);
   }
 
   return {
@@ -981,6 +1220,7 @@ function loadInitialGameState(): GameState {
     materials,
     materialPurities,
     unlockedBlueprintIds: [...STARTER_IDS],
+    forgedBlueprintMaxQuality: {},
     activeResearch: null,
     researchQueue: [],
     refiningJobs: [],
@@ -1033,7 +1273,7 @@ function loadInitialGameState(): GameState {
     timeSpeed: 1,
     shopClockMinutes: 480,
     customerSeed: 101,
-    activeCustomer: generateCustomerCommission(1, 101, STARTER_IDS),
+    activeCustomer: generateCustomerCommission(1, 101, STARTER_IDS, 120),
     dailyNpcChats: {},
     dailyNpcGifts: {},
     townNpcTrust: {},
@@ -1044,10 +1284,13 @@ function loadInitialGameState(): GameState {
     if (unifiedRaw) {
       const parsed = JSON.parse(unifiedRaw) as Partial<GameState>;
       if (parsed && typeof parsed.gold === 'number') {
+        const validBpIds = new Set(ALL_BLUEPRINTS.map((b) => b.id));
         const mergedUnlocked = Array.from(
           new Set([
             ...STARTER_IDS,
-            ...(Array.isArray(parsed.unlockedBlueprintIds) ? parsed.unlockedBlueprintIds : []),
+            ...(Array.isArray(parsed.unlockedBlueprintIds)
+              ? parsed.unlockedBlueprintIds.filter((id) => validBpIds.has(id))
+              : []),
           ])
         );
         const loadedMaterials =
@@ -1070,6 +1313,31 @@ function loadInitialGameState(): GameState {
           ? parsed.gearVault.map((g) => hydrateVaultItem(g))
           : [];
 
+        const forgedMax: Record<string, number> = {};
+        if (parsed.forgedBlueprintMaxQuality && typeof parsed.forgedBlueprintMaxQuality === 'object') {
+          for (const [bpId, order] of Object.entries(parsed.forgedBlueprintMaxQuality)) {
+            if (validBpIds.has(bpId) && typeof order === 'number') {
+              forgedMax[bpId] = order;
+            }
+          }
+        }
+        hydratedVault.forEach((g) => {
+          if (g.blueprintId && validBpIds.has(g.blueprintId) && g.qualityClass !== 'Ruined') {
+            forgedMax[g.blueprintId] = Math.max(
+              forgedMax[g.blueprintId] ?? 0,
+              getQualityTierOrder(g.qualityClass)
+            );
+          }
+        });
+
+        const parsedActiveResearch =
+          parsed.activeResearch && validBpIds.has(parsed.activeResearch.blueprintId)
+            ? parsed.activeResearch
+            : null;
+        const parsedQueue = Array.isArray(parsed.researchQueue)
+          ? parsed.researchQueue.filter((q) => validBpIds.has(q.blueprintId))
+          : [];
+
         return {
           ...baseState,
           gold: Math.max(0, parsed.gold),
@@ -1084,8 +1352,9 @@ function loadInitialGameState(): GameState {
           materials: loadedMaterials,
           materialPurities: loadedPurities,
           unlockedBlueprintIds: mergedUnlocked,
-          activeResearch: parsed.activeResearch ?? null,
-          researchQueue: Array.isArray(parsed.researchQueue) ? parsed.researchQueue : [],
+          forgedBlueprintMaxQuality: forgedMax,
+          activeResearch: parsedActiveResearch,
+          researchQueue: parsedQueue,
           refiningJobs: Array.isArray(parsed.refiningJobs) ? parsed.refiningJobs : [],
           gearVault: hydratedVault,
           workshopStations:
@@ -1145,7 +1414,8 @@ function loadInitialGameState(): GameState {
               : generateCustomerCommission(
                   typeof parsed.day === 'number' ? parsed.day : 1,
                   typeof parsed.customerSeed === 'number' ? parsed.customerSeed : 101,
-                  mergedUnlocked
+                  mergedUnlocked,
+                  typeof parsed.fame === 'number' ? parsed.fame : baseState.fame
                 ),
           dailyNpcChats:
             parsed.dailyNpcChats && typeof parsed.dailyNpcChats === 'object'
@@ -1402,7 +1672,7 @@ function advanceSingleDay(state: GameState, extraSalesGold = 0): GameState {
     day: nextDay,
     shopClockMinutes: 480,
     customerSeed: nextSeed,
-    activeCustomer: generateCustomerCommission(nextDay, nextSeed, nextUnlocked),
+    activeCustomer: generateCustomerCommission(nextDay, nextSeed, nextUnlocked, state.fame),
     dailyNpcChats: {},
     dailyNpcGifts: {},
     materials: nextMaterials,
@@ -1498,6 +1768,8 @@ function gameReducer(state: GameState, action: GameAction): GameState {
     }
 
     case 'START_RESEARCH': {
+      const bp = ALL_BLUEPRINTS.find((b) => b.id === action.blueprintId);
+      if (!bp) return state;
       if (state.unlockedBlueprintIds.includes(action.blueprintId)) return state;
       if (
         state.activeResearch?.blueprintId === action.blueprintId ||
@@ -1505,6 +1777,8 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       ) {
         return state;
       }
+      const prereqs = checkBlueprintResearchPrereqs(bp, state);
+      if (!prereqs.ok) return state;
       if (state.gold < action.goldCost) return state;
 
       const project: ActiveResearchProject = {
@@ -1655,12 +1929,27 @@ function gameReducer(state: GameState, action: GameAction): GameState {
 
       const prevTypeXp = state.xp.typeXp[action.typeId] ?? 0;
       const prevBpXp = state.xp.blueprintXp[action.blueprintId] ?? 0;
+      const forgedOrder =
+        !action.freeTestMode && action.vaultItem.qualityClass !== 'Ruined'
+          ? getQualityTierOrder(action.vaultItem.qualityClass)
+          : 0;
+      const nextForgedMax =
+        forgedOrder > 0
+          ? {
+              ...state.forgedBlueprintMaxQuality,
+              [action.blueprintId]: Math.max(
+                state.forgedBlueprintMaxQuality[action.blueprintId] ?? 0,
+                forgedOrder
+              ),
+            }
+          : state.forgedBlueprintMaxQuality;
 
       return {
         ...state,
         fame: state.fame + action.fameGain,
         materials: nextMaterials,
         materialPurities: nextPurities,
+        forgedBlueprintMaxQuality: nextForgedMax,
         gearVault: [action.vaultItem, ...nextVaultBase],
         xp: {
           mainXp: Math.min(200, state.xp.mainXp + action.mainXpGain),
@@ -2082,7 +2371,8 @@ function gameReducer(state: GameState, action: GameAction): GameState {
           activeCustomer: generateCustomerCommission(
             state.day,
             nextSeed,
-            state.unlockedBlueprintIds
+            state.unlockedBlueprintIds,
+            state.fame
           ),
         };
       }
@@ -2104,7 +2394,8 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         activeCustomer: generateCustomerCommission(
           state.day,
           nextSeed,
-          state.unlockedBlueprintIds
+          state.unlockedBlueprintIds,
+          state.fame
         ),
       };
     }
@@ -2601,12 +2892,9 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
         ) {
           return { ok: false, message: `${bp.name} is already in your Research Queue.` };
         }
-        const prereq = bp.researchCost.prerequisiteName;
-        if (prereq) {
-          const prereqBp = ALL_BLUEPRINTS.find((b) => b.name === prereq);
-          if (prereqBp && !state.unlockedBlueprintIds.includes(prereqBp.id)) {
-            return { ok: false, message: `Prerequisite "${prereq}" must be unlocked first.` };
-          }
+        const prereqs = checkBlueprintResearchPrereqs(bp, state);
+        if (!prereqs.ok && prereqs.reason) {
+          return { ok: false, message: prereqs.reason };
         }
         const focusScale = Math.max(0.65, Math.min(1.25, 1 - synergies.researchBonusPct / 150));
         const goldCost = bp.isStarter ? 0 : Math.max(5, Math.round(bp.researchCost.gold * focusScale));

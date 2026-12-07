@@ -23,10 +23,10 @@ export function CoreSystemsView({ onNavigate }: CoreSystemsViewProps) {
                 Ember &amp; Anvil: Master Blacksmith RPG
               </h1>
               <p className="text-[15px] leading-relaxed text-stone-300 max-w-xl">
-                Begin with four humble starter blueprints at a stone charcoal hearth. Research
-                over a thousand designs, freely blend any materials into blueprint-defined slot
-                quantities, gamble on uncertain heat and hammer strikes, auction Epic+
-                masterworks for gold and fame, lay out your forge in isometric 3D, and explore
+                Begin with five humble starter blueprints at a stone charcoal hearth. Research
+                hand-crafted blueprints with specialized sockets and quality ceilings, blend
+                materials into tailored slots, gamble on uncertain heat and hammer strikes, auction
+                Epic+ masterworks for gold and fame, lay out your forge in isometric 3D, and explore
                 deadly realms wearing your own steel.
               </p>
             </div>
@@ -119,7 +119,7 @@ export function CoreSystemsView({ onNavigate }: CoreSystemsViewProps) {
             {
               step: 'II. Research & Blend',
               title: 'Free Material Mixing',
-              body: 'Invest Effort, Days, and Gold to research harder blueprints beyond your 4 starters. Combine any materials together into each blueprint’s fixed slot quantities to shape traits and physical Weight.',
+              body: 'Invest Effort, Days, XP, and parent mastery to research harder blueprints beyond your 5 starters. Combine materials into structural and specialized sockets to awaken traits, elemental damage, and physical Weight.',
             },
             {
               step: 'III. Risky Forge & Auction',
@@ -287,13 +287,13 @@ export function CoreSystemsView({ onNavigate }: CoreSystemsViewProps) {
               <span>Blueprint Research &amp; Starter Constraints</span>
             </div>
             <p className="text-sm text-stone-300 leading-relaxed">
-              You open your shop knowing only <strong className="text-stone-100">4 simple starter blueprints</strong>{' '}
-              (Crude Iron Dagger, Simple Shortsword, Wooden Buckler, Apprentice Smith Hammer).
+              You open your shop knowing only <strong className="text-stone-100">5 simple starter blueprints</strong>{' '}
+              (Crude Iron Dagger, Simple Shortsword, Wooden Buckler, Apprentice Smith Hammer, Starter Copper Pickaxe).
             </p>
             <p className="text-sm text-stone-300 leading-relaxed">
               Unlocking any of the remaining {ALL_BLUEPRINTS.length - STARTER_BLUEPRINTS.length} blueprints requires{' '}
               <strong className="text-stone-100">Research</strong>—investing Effort, Days, and Gold
-              plus mastering prerequisite designs. Attempting blueprints beyond your XP spikes failure risk.
+              plus mastering prerequisite designs and forging parent pieces at Rare+/Epic+ quality.
             </p>
           </div>
 
@@ -304,7 +304,7 @@ export function CoreSystemsView({ onNavigate }: CoreSystemsViewProps) {
             </div>
             <p className="text-sm text-stone-300 leading-relaxed">
               <strong className="text-stone-100">Forge Hammers &amp; Tools</strong> are a full
-              52-blueprint equipment type. Craft superior hammers using Star-Iron, Titan Cores, or
+              progression branch. Craft superior hammers using Star-Iron, Titan Cores, or
               Ironbark and equip them on <strong className="text-stone-100">yourself and your Blacksmith employees</strong>.
             </p>
             <div className="flex items-center gap-2 text-xs text-stone-400 pt-1">

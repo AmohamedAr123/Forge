@@ -14,7 +14,11 @@ import {
 } from 'lucide-react';
 import { EquipmentSvg } from '../components/EquipmentSvg';
 import { MaterialIconSvg } from '../components/MaterialIconSvg';
-import { useGameState, type VaultGearItem } from '../context/GameStateContext';
+import {
+  checkBlueprintResearchPrereqs,
+  useGameState,
+  type VaultGearItem,
+} from '../context/GameStateContext';
 import { ALL_BLUEPRINTS, EQUIPMENT_TYPES } from '../data/blueprints';
 import { ALLOY_RECIPES, MATERIALS } from '../data/materials';
 import { PURITY_TIERS, QUALITY_CLASSES, RISK_MODIFIERS } from '../data/systemsAndLore';
@@ -23,6 +27,9 @@ import {
   computeForgeProjection,
   computeWorkshopLuck,
   executeSimulatedForge,
+  getSlotSocketBadge,
+  isMaterialAllowedForSlot,
+  isSpecializedSocket,
   type SimulatedForgeOutcome,
   type SlotSelection,
 } from '../utils/forgeSimulator';
@@ -37,24 +44,29 @@ const CRUCIBLE_FLUXES = MATERIALS.filter((m) => m.forgeRole === 'flux');
 const QUENCH_MEDIA = MATERIALS.filter((m) => m.forgeRole === 'quench');
 
 function defaultSlotsForBlueprint(bp: Blueprint): SlotSelection[] {
-  const defaults = [
-    MATERIALS.find((m) => m.id === 'bog_iron') ?? CRAFT_MATERIALS[0],
-    MATERIALS.find((m) => m.id === 'ashwood') ?? CRAFT_MATERIALS[1],
-    MATERIALS.find((m) => m.id === 'bronze') ?? CRAFT_MATERIALS[2],
-    MATERIALS.find((m) => m.id === 'carbon_steel') ?? CRAFT_MATERIALS[3],
-    MATERIALS.find((m) => m.id === 'sapphire') ?? CRAFT_MATERIALS[4],
-    MATERIALS.find((m) => m.id === 'cinder_heart') ?? CRAFT_MATERIALS[5],
-  ];
+  const preferredByKind: Record<string, string[]> = {
+    metal: bp.isStarter ? ['bog_iron', 'bronze', 'carbon_steel'] : ['carbon_steel', 'bog_iron', 'mithril_ore'],
+    wood: ['ashwood', 'ironbark', 'whisperwillow'],
+    hide: ['boarhide', 'drakescale', 'astral_silk'],
+    structural: ['ashwood', 'bog_iron', 'boarhide', 'bronze'],
+    monster_core: ['cinder_heart', 'frost_marrow', 'storm_gland'],
+    gemstone: ['sapphire', 'obsidian_shard', 'void_opal'],
+    runic: ['sapphire', 'star_iron', 'lumina_sap', 'cinder_heart'],
+  };
 
-  return bp.slotQuantities.map((_, idx) => ({
-    material:
-      bp.isStarter
-        ? idx === 0
-          ? MATERIALS.find((m) => m.id === 'bog_iron') ?? CRAFT_MATERIALS[0]
-          : MATERIALS.find((m) => m.id === 'ashwood') ?? CRAFT_MATERIALS[0]
-        : defaults[idx % defaults.length],
-    purity: 'Standard' as MaterialPurityId,
-  }));
+  return bp.slotQuantities.map((_, idx) => {
+    const spec = bp.slotSpecs[idx];
+    const allowed = CRAFT_MATERIALS.filter((m) => isMaterialAllowedForSlot(m, spec));
+    const prefs = spec ? preferredByKind[spec.kind] ?? [] : [];
+    const chosen =
+      prefs.map((id) => allowed.find((m) => m.id === id)).find(Boolean) ??
+      allowed[0] ??
+      CRAFT_MATERIALS[0];
+    return {
+      material: chosen,
+      purity: 'Standard' as MaterialPurityId,
+    };
+  });
 }
 
 export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
@@ -131,6 +143,10 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
     [state.unlockedBlueprintIds]
   );
   const isBlueprintUnlocked = unlockedSet.has(blueprint.id);
+  const prereqStatus = useMemo(
+    () => checkBlueprintResearchPrereqs(blueprint, state),
+    [blueprint, state]
+  );
 
   // Active XP & Hammer either comes from live player progression or Sandbox sliders
   const activeMainXp = freeTestMode ? sandboxMainXp : state.xp.mainXp;
@@ -372,6 +388,7 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
         maxDurability: result.maxDurability,
         rpgStats: result.rpgStats,
         emergedTraits: result.emergedTraits,
+        slotColors: slots.map((s) => s.material.colorHex),
         materialCost: result.materialCost,
         estimatedValue: topOffer,
         auctionEligible: result.auctionEligible,
@@ -424,9 +441,9 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
   const quickPresets = useMemo(
     () =>
       [
-        ALL_BLUEPRINTS.find((b) => b.isStarter && b.typeId === 'daggers'),
-        ALL_BLUEPRINTS.find((b) => b.isStarter && b.typeId === 'shortswords'),
-        ALL_BLUEPRINTS.find((b) => b.typeId === 'spears' && b.tier === 'Veteran'),
+        ALL_BLUEPRINTS.find((b) => b.id === 'daggers_1'),
+        ALL_BLUEPRINTS.find((b) => b.id === 'pickaxes_1'),
+        ALL_BLUEPRINTS.find((b) => b.typeId === 'longswords' && b.tier === 'Veteran'),
         ALL_BLUEPRINTS.find((b) => b.typeId === 'orbs' && b.tier === 'Master'),
       ].filter((b): b is Blueprint => Boolean(b)),
     []
@@ -583,25 +600,40 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-4 pt-2 border-t border-slate-400/10">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2 border-t border-slate-400/10">
               <div className="flex items-center gap-4 min-w-0">
                 <EquipmentSvg
                   typeId={blueprint.typeId}
                   name={blueprint.name}
                   silhouette={blueprint.silhouette}
                   tier={blueprint.tier}
+                  slotColors={slots.map((s) => s.material.colorHex)}
                   className="w-16 h-16 shrink-0"
                 />
                 <div className="text-xs text-stone-300 space-y-1">
                   <div>{blueprint.lore}</div>
+                  <div className="text-sky-300">{blueprint.mechanicalNotes}</div>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono text-amber-300/90">
+                    <span>Band: {blueprint.archetypeDifficultyBand}</span>
+                    <span>·</span>
+                    <span>Max Quality: {projection.maxQualityLabel}</span>
+                    <span>·</span>
+                    <span>
+                      {blueprint.primaryStatLabel} Cap: {projection.statCeilingValue}
+                    </span>
+                  </div>
                   <div className="text-stone-400">
                     {blueprint.isStarter
                       ? 'Starter Blueprint (Available Day 1 · 0g Research)'
                       : `Research Cost: ${blueprint.researchCost.gold}g · ${blueprint.researchCost.days}d${
                           blueprint.researchCost.prerequisiteName
-                            ? ` · Prereq: ${blueprint.researchCost.prerequisiteName}`
+                            ? ` · Prereq: ${blueprint.researchCost.prerequisiteName}${
+                                blueprint.requiredParentQuality
+                                  ? ` (${blueprint.requiredParentQuality}+)`
+                                  : ''
+                              }`
                             : ''
-                        }`}
+                        } · Req XP ${blueprint.requiredMainXpLevel}/${blueprint.requiredTypeXpLevel}`}
                   </div>
                 </div>
               </div>
@@ -609,61 +641,80 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
               {!freeTestMode && !isBlueprintUnlocked && (
                 <button
                   onClick={handleQuickResearch}
-                  className="px-3 py-2 rounded-lg border border-amber-500/50 bg-[#181C24] hover:bg-amber-500/15 text-xs font-semibold text-amber-300 shrink-0 cursor-pointer"
+                  disabled={!prereqStatus.ok}
+                  title={prereqStatus.reason ?? undefined}
+                  className="px-3 py-2 rounded-lg border border-amber-500/50 bg-[#181C24] hover:bg-amber-500/15 disabled:opacity-45 text-xs font-semibold text-amber-300 shrink-0 cursor-pointer"
                 >
                   {state.activeResearch?.blueprintId === blueprint.id
                     ? 'Researching...'
+                    : !prereqStatus.ok
+                    ? 'Prereqs Unmet'
                     : `Queue Research (${Math.max(5, Math.round(blueprint.researchCost.gold * Math.max(0.65, 1 - synergies.researchBonusPct / 150)))}g)`}
                 </button>
               )}
             </div>
           </section>
 
-          {/* 2. Free-Choice Material Slots + Partitioned Fuel, Flux & Quench */}
+          {/* 2. Typed & Specialized Socket Material Slots + Partitioned Fuel, Flux & Quench */}
           <section className="rounded-xl border border-amber-500/15 bg-[#12151C] p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-lg font-semibold text-[#F3EFE6]">
-                2. Materials, Fuel, Flux &amp; Quench
+                2. Materials, Sockets, Fuel, Flux &amp; Quench
               </h2>
               <span className="text-xs text-stone-400">
-                Any material allowed · Slot quantities preset
+                {blueprint.slotSpecs.some((s) => isSpecializedSocket(s.kind))
+                  ? 'Specialized sockets awaken elemental & arcane affixes'
+                  : 'Starter structural slots (no core/gem sockets)'}
               </span>
             </div>
 
             <div className="space-y-3">
               {slots.map((slot, idx) => {
                 const qty = blueprint.slotQuantities[idx] ?? 1;
+                const spec = blueprint.slotSpecs[idx];
+                const specialized = spec ? isSpecializedSocket(spec.kind) : false;
+                const allowedMaterials = CRAFT_MATERIALS.filter((m) =>
+                  isMaterialAllowedForSlot(m, spec)
+                );
                 const owned = state.materials[slot.material.id] ?? 0;
                 const purityOwned = state.materialPurities[slot.material.id]?.[slot.purity] ?? 0;
                 const enough = freeTestMode || owned >= qty;
                 return (
                   <div
                     key={idx}
-                    className="grid sm:grid-cols-12 gap-2.5 items-center rounded-lg bg-[#181C24] border border-slate-400/10 p-3"
+                    className={`grid sm:grid-cols-12 gap-2.5 items-center rounded-lg border p-3 ${
+                      specialized
+                        ? 'bg-[#191524] border-purple-500/30'
+                        : 'bg-[#181C24] border-slate-400/10'
+                    }`}
                   >
-                    <div className="sm:col-span-3 flex items-center gap-2.5">
+                    <div className="sm:col-span-4 flex items-center gap-2.5">
                       <MaterialIconSvg material={slot.material} className="w-9 h-9 shrink-0" />
-                      <div>
-                        <div className="text-xs font-semibold text-stone-200">
-                          Slot {idx + 1}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-semibold text-stone-200 truncate">
+                            {spec?.label ?? `Slot ${idx + 1}`}
+                          </span>
                         </div>
-                        <div
-                          className={`font-mono tabular-nums text-xs ${
-                            enough ? 'text-amber-400' : 'text-rose-400'
-                          }`}
-                        >
-                          {qty} units {!freeTestMode && `(${owned})`}
+                        <div className="flex items-center gap-1.5 text-[10px] font-mono">
+                          <span className={specialized ? 'text-purple-300' : 'text-stone-400'}>
+                            {spec ? getSlotSocketBadge(spec.kind) : 'Slot'}
+                          </span>
+                          <span>·</span>
+                          <span className={enough ? 'text-amber-400' : 'text-rose-400'}>
+                            {qty}u {!freeTestMode && `(${owned})`}
+                          </span>
                         </div>
                       </div>
                     </div>
 
-                    <div className="sm:col-span-5">
+                    <div className="sm:col-span-4">
                       <select
                         value={slot.material.id}
                         onChange={(e) => updateSlotMaterial(idx, e.target.value)}
                         className="w-full px-2.5 py-1.5 rounded-md bg-[#0B0D11] border border-slate-400/20 text-xs text-stone-100 focus:outline-none focus:border-amber-500/60"
                       >
-                        {CRAFT_MATERIALS.map((m) => (
+                        {allowedMaterials.map((m) => (
                           <option key={m.id} value={m.id}>
                             {m.name} ({m.family.split(' ')[0]} · Own {state.materials[m.id] ?? 0})
                           </option>
@@ -999,6 +1050,23 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
               </div>
             )}
 
+            {(projection.difficultyGuidance.length > 0 || projection.dormantSocketWarnings.length > 0) && (
+              <div className="rounded-lg border border-amber-500/35 bg-[#19150E] p-3 space-y-1.5 text-xs">
+                {projection.difficultyGuidance.map((msg, i) => (
+                  <div key={`dg-${i}`} className="text-amber-200 flex items-start gap-2">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                    <span>{msg}</span>
+                  </div>
+                ))}
+                {projection.dormantSocketWarnings.map((msg, i) => (
+                  <div key={`dw-${i}`} className="text-purple-300 flex items-start gap-2">
+                    <Sparkles className="w-3.5 h-3.5 text-purple-400 shrink-0 mt-0.5" />
+                    <span>{msg}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {!freeTestMode && missingMaterials.length > 0 && (
               <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200 space-y-1">
                 <div className="font-semibold">Missing Silo Materials:</div>
@@ -1102,19 +1170,24 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                 </div>
                 {projection.classForecasts.map((cf) => {
                   const qSpec = QUALITY_CLASSES.find((q) => q.id === cf.qualityClass);
-                  const oddsLabel =
-                    cf.probabilityPct <= 0
-                      ? 'Locked'
-                      : cf.probabilityPct < 1
-                      ? `${cf.probabilityPct.toFixed(2)}%`
-                      : cf.probabilityPct < 10
-                      ? `${cf.probabilityPct.toFixed(1)}%`
-                      : `${Math.round(cf.probabilityPct)}%`;
+                  const oddsLabel = cf.isCapped
+                    ? 'Capped'
+                    : cf.probabilityPct <= 0
+                    ? 'Locked'
+                    : cf.probabilityPct < 1
+                    ? `${cf.probabilityPct.toFixed(2)}%`
+                    : cf.probabilityPct < 10
+                    ? `${cf.probabilityPct.toFixed(1)}%`
+                    : `${Math.round(cf.probabilityPct)}%`;
                   return (
                     <div
                       key={cf.qualityClass}
                       className={`grid grid-cols-12 items-center text-[11px] py-1 rounded px-1.5 ${
-                        cf.probabilityPct >= 15 ? 'bg-[#0B0D11]/80' : ''
+                        cf.isCapped
+                          ? 'opacity-45'
+                          : cf.probabilityPct >= 15
+                          ? 'bg-[#0B0D11]/80'
+                          : ''
                       }`}
                     >
                       <span className={`col-span-4 font-semibold truncate ${qSpec?.colorClass ?? 'text-stone-200'}`}>
@@ -1122,7 +1195,7 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                       </span>
                       <span
                         className={`col-span-2 text-right font-mono ${
-                          cf.probabilityPct <= 0
+                          cf.isCapped || cf.probabilityPct <= 0
                             ? 'text-stone-600'
                             : cf.qualityClass === 'Legendary' || cf.qualityClass === 'Mysterious'
                             ? 'text-cyan-300'
@@ -1136,21 +1209,23 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                           cf.isHazy ? 'text-stone-400 italic' : 'text-stone-100'
                         }`}
                         title={
-                          cf.isHazy
+                          cf.isCapped
+                            ? `Capped at ${projection.maxQualityLabel} for ${blueprint.tier} blueprints`
+                            : cf.isHazy
                             ? 'Raise Smith XP & Hammer Tier to narrow this high-tier estimate'
                             : 'Predicted stat bounds for this quality class'
                         }
                       >
-                        {cf.isHazy ? '~' : ''}
-                        {cf.minPower}–{cf.maxPower}
+                        {cf.isCapped ? '—' : `${cf.isHazy ? '~' : ''}${cf.minPower}–${cf.maxPower}`}
                       </span>
                       <span
                         className={`col-span-3 text-right font-mono ${
                           cf.isHazy ? 'text-amber-300/60 italic' : 'text-amber-300'
                         }`}
                       >
-                        {cf.isHazy ? '~' : ''}
-                        {cf.valueEstimateMin}–{cf.valueEstimateMax}g
+                        {cf.isCapped
+                          ? '—'
+                          : `${cf.isHazy ? '~' : ''}${cf.valueEstimateMin}–${cf.valueEstimateMax}g`}
                       </span>
                     </div>
                   );
@@ -1196,12 +1271,21 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                 </div>
                 <div className="space-y-1.5">
                   {projection.traitOdds.map((t) => (
-                    <div key={t.trait} className="flex items-center justify-between text-xs">
+                    <div
+                      key={t.trait}
+                      className={`flex items-center justify-between text-xs ${
+                        t.dormant ? 'opacity-55' : ''
+                      }`}
+                    >
                       <span className="text-stone-300 truncate pr-2">
-                        {t.trait} <span className="text-stone-500">({t.source})</span>
+                        {t.trait}{' '}
+                        <span className="text-stone-500">
+                          ({t.source}
+                          {t.dormant ? ' · Dormant: Needs Specialized Socket' : ''})
+                        </span>
                       </span>
                       <span className="font-mono tabular-nums text-stone-200 shrink-0">
-                        ~{t.probability}%
+                        {t.dormant ? 'Dormant' : `~${t.probability}%`}
                       </span>
                     </div>
                   ))}

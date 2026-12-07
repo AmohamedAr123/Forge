@@ -232,13 +232,31 @@ function drawMetallicPoly(
   ctx.stroke();
 }
 
+function mixHex(hexA: string, hexB: string, t: number): string {
+  const cleanA = hexA.replace('#', '');
+  const cleanB = hexB.replace('#', '');
+  if (cleanA.length !== 6 || cleanB.length !== 6) return hexA;
+  const rA = parseInt(cleanA.slice(0, 2), 16);
+  const gA = parseInt(cleanA.slice(2, 4), 16);
+  const bA = parseInt(cleanA.slice(4, 6), 16);
+  const rB = parseInt(cleanB.slice(0, 2), 16);
+  const gB = parseInt(cleanB.slice(2, 4), 16);
+  const bB = parseInt(cleanB.slice(4, 6), 16);
+  const r = Math.round(rA + (rB - rA) * t);
+  const g = Math.round(gA + (gB - gA) * t);
+  const b = Math.round(bA + (bB - bA) * t);
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+}
+
 export function paintGearIcon(
   typeId: EquipmentTypeId,
   name: string,
   silhouette: string,
-  tier: BlueprintTier
+  tier: BlueprintTier,
+  slotColors?: string[]
 ): string {
-  const key = `${typeId}_${name}_${silhouette}_${tier}_v1`;
+  const colorSig = slotColors?.filter(Boolean).join('|') ?? '';
+  const key = `${typeId}_${name}_${silhouette}_${tier}_${colorSig}_v2`;
   const cached = GEAR_ICON_CACHE.get(key);
   if (cached) return cached;
 
@@ -251,7 +269,36 @@ export function paintGearIcon(
 
   const seed = hashString(key);
   const sil = silhouette.toLowerCase();
-  const pal = getGearPalette(name, tier, seed);
+  const basePal = getGearPalette(name, tier, seed);
+  const c0 = slotColors?.[0];
+  const c1 = slotColors?.[1];
+  const c2 = slotColors?.[2] ?? slotColors?.[3];
+  const pal: GearPalette = {
+    ...basePal,
+    ...(c0
+      ? {
+          mid: c0,
+          light: mixHex(c0, '#FFFFFF', 0.58),
+          dark: mixHex(c0, '#090D16', 0.68),
+          aura: c0,
+        }
+      : {}),
+    ...(c1
+      ? {
+          woodLight: mixHex(c1, '#FFFFFF', 0.18),
+          woodDark: mixHex(c1, '#090D16', 0.56),
+          trimMain: c1,
+          trimLight: mixHex(c1, '#FFFFFF', 0.45),
+          trimDark: mixHex(c1, '#090D16', 0.62),
+        }
+      : {}),
+    ...(c2
+      ? {
+          gem: c2,
+          glow: mixHex(c2, '#FFFFFF', 0.3),
+        }
+      : {}),
+  };
 
   // 1. Rich Atmospheric Card Backdrop
   roundRectPath(ctx, 5, 5, size - 10, size - 10, 26);
@@ -299,13 +346,18 @@ export function paintGearIcon(
   switch (typeId) {
     case 'axes': {
       ctx.translate(100, 100);
-      ctx.rotate(-0.35);
+      const isHatchet = sil.includes('hatchet') || sil.includes('tomahawk');
+      const isCleaver = sil.includes('cleaver');
+      const isBearded = sil.includes('bearded');
+      ctx.rotate(isHatchet ? -0.45 : -0.35);
       // Hardwood Haft
       const haft = ctx.createLinearGradient(-7, -60, 7, 72);
       haft.addColorStop(0, pal.woodLight);
       haft.addColorStop(1, pal.woodDark);
       ctx.fillStyle = haft;
-      roundRectPath(ctx, -6, -58, 12, 134, 5);
+      const haftTop = isHatchet ? -42 : -58;
+      const haftLen = isHatchet ? 104 : 134;
+      roundRectPath(ctx, -6, haftTop, 12, haftLen, 5);
       ctx.fill();
       ctx.strokeStyle = 'rgba(5,7,12,0.92)';
       ctx.lineWidth = 2;
@@ -313,7 +365,7 @@ export function paintGearIcon(
 
       // Grip wrap bands
       ctx.fillStyle = pal.trimMain;
-      roundRectPath(ctx, -7, 36, 14, 26, 3);
+      roundRectPath(ctx, -7, isHatchet ? 24 : 36, 14, 24, 3);
       ctx.fill();
       ctx.stroke();
 
@@ -321,12 +373,30 @@ export function paintGearIcon(
         ctx.save();
         ctx.scale(flip, 1);
         ctx.beginPath();
-        ctx.moveTo(4, -36);
-        ctx.quadraticCurveTo(34, -48, 52, -52);
-        ctx.quadraticCurveTo(60, -24, 50, 8);
-        ctx.quadraticCurveTo(28, -4, 4, -14);
+        if (isCleaver) {
+          ctx.moveTo(4, -44);
+          ctx.lineTo(48, -48);
+          ctx.quadraticCurveTo(54, -18, 46, 12);
+          ctx.lineTo(4, -6);
+        } else if (isHatchet) {
+          ctx.moveTo(4, -34);
+          ctx.quadraticCurveTo(26, -38, 38, -40);
+          ctx.quadraticCurveTo(42, -20, 34, 2);
+          ctx.quadraticCurveTo(20, -8, 4, -16);
+        } else if (isBearded) {
+          ctx.moveTo(4, -38);
+          ctx.quadraticCurveTo(32, -46, 50, -48);
+          ctx.quadraticCurveTo(54, -12, 42, 22);
+          ctx.quadraticCurveTo(24, 8, 22, -10);
+          ctx.lineTo(4, -14);
+        } else {
+          ctx.moveTo(4, -36);
+          ctx.quadraticCurveTo(34, -48, 52, -52);
+          ctx.quadraticCurveTo(60, -24, 50, 8);
+          ctx.quadraticCurveTo(28, -4, 4, -14);
+        }
         ctx.closePath();
-        const hg = ctx.createLinearGradient(4, -52, 56, 8);
+        const hg = ctx.createLinearGradient(4, -52, 56, 18);
         hg.addColorStop(0, pal.dark);
         hg.addColorStop(0.5, pal.mid);
         hg.addColorStop(0.85, pal.light);
@@ -341,8 +411,13 @@ export function paintGearIcon(
         ctx.strokeStyle = 'rgba(255,255,255,0.75)';
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.moveTo(48, -48);
-        ctx.quadraticCurveTo(56, -24, 47, 4);
+        if (isHatchet) {
+          ctx.moveTo(35, -37);
+          ctx.quadraticCurveTo(39, -18, 32, -1);
+        } else {
+          ctx.moveTo(48, -48);
+          ctx.quadraticCurveTo(56, -24, 47, 4);
+        }
         ctx.stroke();
         ctx.restore();
       };
@@ -352,8 +427,11 @@ export function paintGearIcon(
         drawAxeHead(-1);
       } else {
         drawAxeHead(1);
-        // Back poll spike
-        drawMetallicPoly(ctx, [[-4, -32], [-22, -26], [-4, -18]], pal, -22, -32, -4, -18, true);
+        if (isHatchet) {
+          drawMetallicPoly(ctx, [[-14, -34], [-4, -34], [-4, -16], [-14, -16]], pal, -14, -34, -4, -16, true);
+        } else {
+          drawMetallicPoly(ctx, [[-4, -32], [-22, -26], [-4, -18]], pal, -22, -32, -4, -18, true);
+        }
       }
       // Socket collar
       drawMetallicPoly(ctx, [[-9, -38], [9, -38], [9, -12], [-9, -12]], pal, -9, -38, 9, -12, true);
@@ -364,6 +442,38 @@ export function paintGearIcon(
     case 'forge_hammers': {
       ctx.translate(102, 102);
       ctx.rotate(-0.48);
+
+      if (sil.includes('club')) {
+        // Tapered Iron-Banded Cudgel with Studs!
+        const cg = ctx.createLinearGradient(-16, -56, 16, 68);
+        cg.addColorStop(0, pal.woodLight);
+        cg.addColorStop(1, pal.woodDark);
+        ctx.fillStyle = cg;
+        ctx.beginPath();
+        ctx.moveTo(-6, 70);
+        ctx.lineTo(-16, -20);
+        ctx.quadraticCurveTo(-18, -54, 0, -58);
+        ctx.quadraticCurveTo(18, -54, 16, -20);
+        ctx.lineTo(6, 70);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(5,7,12,0.92)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Iron Bands & Studs
+        drawMetallicPoly(ctx, [[-15, -42], [15, -42], [16, -32], [-16, -32]], pal, -16, -42, 16, -32, true);
+        drawMetallicPoly(ctx, [[-13, -18], [13, -18], [12, -10], [-12, -10]], pal, -13, -18, 13, -10, true);
+        [[-8, -50], [8, -50], [-9, -25], [9, -25], [0, -37]].forEach(([sx, sy]) => {
+          ctx.fillStyle = pal.light;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        });
+        break;
+      }
+
       // Shaft
       const sg = ctx.createLinearGradient(-6, -40, 6, 72);
       sg.addColorStop(0, pal.woodLight);
@@ -376,7 +486,6 @@ export function paintGearIcon(
       ctx.stroke();
 
       if (sil.includes('morningstar')) {
-        // Spiked Iron Sphere Head
         const spG = ctx.createRadialGradient(-6, -40, 4, 0, -34, 28);
         spG.addColorStop(0, pal.light);
         spG.addColorStop(0.5, pal.mid);
@@ -406,19 +515,40 @@ export function paintGearIcon(
             true
           );
         }
+      } else if (sil.includes('mace')) {
+        // 6-Flanged Star Mace Head
+        drawMetallicPoly(ctx, [[-11, -54], [11, -54], [13, -14], [-13, -14]], pal, -13, -54, 13, -14);
+        drawMetallicPoly(ctx, [[-26, -48], [-11, -54], [-11, -18], [-24, -22]], pal, -26, -54, -11, -18, true);
+        drawMetallicPoly(ctx, [[11, -54], [26, -48], [24, -22], [11, -18]], pal, 11, -54, 26, -18, true);
+        drawMetallicPoly(ctx, [[-6, -66], [0, -76], [6, -66], [8, -54], [-8, -54]], pal, -8, -76, 8, -54, true);
+      } else if (sil.includes('bec de corbin')) {
+        // Curved Crow-Beak Spike opposite Compact Hammer Block + Top Spike
+        drawMetallicPoly(ctx, [[-24, -44], [6, -46], [6, -24], [-24, -22]], pal, -24, -46, 6, -22);
+        drawMetallicPoly(ctx, [[6, -44], [38, -36], [50, -18], [32, -26], [6, -28]], pal, 6, -44, 50, -18, true);
+        drawMetallicPoly(ctx, [[-5, -46], [0, -72], [5, -46]], pal, -5, -72, 5, -46, true);
       } else {
-        // Heavy Sculpted Hammer Head (Cross-Peen / Maul / Forge Hammer)
-        const isPeen = sil.includes('cross-peen') || typeId === 'forge_hammers';
+        // Heavy Sculpted Hammer Head (Cross-Peen / Rounding / Ball-Peen / Maul)
+        const isPeen = sil.includes('cross-peen') || sil.includes('fuller') || typeId === 'forge_hammers';
+        const isBallPeen = sil.includes('ball-peen');
         const pts: [number, number][] = isPeen
           ? [[-34, -52], [38, -46], [38, -24], [-34, -18]]
           : [[-36, -54], [36, -54], [36, -18], [-36, -18]];
         drawMetallicPoly(ctx, pts, pal, -36, -54, 36, -18);
 
-        // Beveled End Caps & Gold Trim Bands
-        drawMetallicPoly(ctx, [[-44, -49], [-34, -54], [-34, -18], [-44, -23]], pal, -44, -54, -34, -18, true);
-        drawMetallicPoly(ctx, [[34, -52], [44, -46], [44, -24], [34, -18]], pal, 34, -52, 44, -18, true);
+        if (isBallPeen) {
+          const bpG = ctx.createRadialGradient(34, -36, 2, 36, -36, 15);
+          bpG.addColorStop(0, pal.light);
+          bpG.addColorStop(1, pal.dark);
+          ctx.fillStyle = bpG;
+          ctx.beginPath();
+          ctx.arc(38, -36, 13, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          drawMetallicPoly(ctx, [[-44, -49], [-34, -54], [-34, -18], [-44, -23]], pal, -44, -54, -34, -18, true);
+          drawMetallicPoly(ctx, [[34, -52], [44, -46], [44, -24], [34, -18]], pal, 34, -52, 44, -18, true);
+        }
 
-        // Engraved Emblem / Rune on Hammer Cheek
         ctx.fillStyle = pal.gem;
         ctx.beginPath();
         ctx.arc(0, -36, 5.5, 0, Math.PI * 2);
@@ -444,22 +574,66 @@ export function paintGearIcon(
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      // Curved Pickaxe Blade (tapered dual-point / chisel)
-      drawMetallicPoly(
-        ctx,
-        [[-56, -14], [-22, -34], [0, -38], [24, -34], [58, -12], [44, -22], [14, -24], [0, -22], [-16, -24], [-44, -20]],
-        pal,
-        -56,
-        -40,
-        58,
-        -12
-      );
+      if (sil.includes('mattock')) {
+        // Broad horizontal Adze blade on left + Chisel Pick on right!
+        drawMetallicPoly(
+          ctx,
+          [[-56, -40], [-14, -36], [14, -36], [56, -14], [44, -22], [10, -22], [-14, -20], [-52, -14]],
+          pal,
+          -56,
+          -40,
+          56,
+          -14
+        );
+      } else if (sil.includes('auger')) {
+        // Spiral-Fluted Auger Pick
+        drawMetallicPoly(
+          ctx,
+          [[-60, -10], [-28, -38], [0, -44], [28, -38], [60, -10], [42, -22], [12, -24], [0, -20], [-12, -24], [-42, -22]],
+          pal,
+          -60,
+          -44,
+          60,
+          -10
+        );
+        ctx.strokeStyle = pal.gem;
+        ctx.lineWidth = 2;
+        [-38, -26, 26, 38].forEach((fx) => {
+          ctx.beginPath();
+          ctx.moveTo(fx, -32);
+          ctx.lineTo(fx + 5, -18);
+          ctx.stroke();
+        });
+      } else {
+        // Curved Pickaxe Blade (Heavy Pick / Obsidian Splitter / Crystal Bore-Pick)
+        const thick = sil.includes('splitter') || sil.includes('heavy') ? 6 : 0;
+        drawMetallicPoly(
+          ctx,
+          [
+            [-56, -14],
+            [-22, -36 - thick * 0.4],
+            [0, -40 - thick * 0.5],
+            [24, -36 - thick * 0.4],
+            [58, -12],
+            [44, -22],
+            [14, -22],
+            [0, -20],
+            [-16, -22],
+            [-44, -20],
+          ],
+          pal,
+          -56,
+          -44,
+          58,
+          -12
+        );
+      }
       // Collar Socket
       drawMetallicPoly(ctx, [[-10, -40], [10, -40], [10, -18], [-10, -18]], pal, -10, -40, 10, -18, true);
       // Center Vein-Gem
       ctx.fillStyle = pal.gem;
       ctx.beginPath();
-      ctx.arc(0, -29, 4.2, 0, Math.PI * 2);
+      ctx.arc(0, -29, 4.4, 0, Math.PI * 2);
       ctx.fill();
       drawMetallicPoly(ctx, [[-8, 68], [8, 68], [6, 77], [-6, 77]], pal, -8, 68, 8, 77, true);
       break;
@@ -596,28 +770,37 @@ export function paintGearIcon(
         ctx.lineWidth = 2;
         ctx.stroke();
 
-        // Steel Prod Bow Arms
+        if (sil.includes('repeating')) {
+          // Box magazine atop stock
+          drawMetallicPoly(ctx, [[-26, -14], [8, -14], [8, -4], [-26, -4]], pal, -26, -14, 8, -4, true);
+        }
+        // Steel Prod Bow Arms (wider/thicker on Bodkin & Siege Crossbows)
+        const prodSpread = sil.includes('bodkin') || sil.includes('siege') || sil.includes('scorpion') ? 56 : 48;
         ctx.strokeStyle = 'rgba(5,7,12,0.95)';
-        ctx.lineWidth = 10;
+        ctx.lineWidth = sil.includes('bodkin') ? 11.5 : 9.5;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.moveTo(8, -50);
-        ctx.quadraticCurveTo(46, 0, 8, 50);
+        ctx.moveTo(8, -prodSpread);
+        ctx.quadraticCurveTo(46, 0, 8, prodSpread);
         ctx.stroke();
         ctx.strokeStyle = pal.light;
-        ctx.lineWidth = 6;
+        ctx.lineWidth = sil.includes('bodkin') ? 7.2 : 5.8;
         ctx.stroke();
 
-        // Drawn String & Loaded Steel Bolt
+        // Drawn String & Loaded Steel Bolt (Flared armor-piercing tip on Bodkin)
         ctx.strokeStyle = '#CBD5E1';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.moveTo(8, -50);
+        ctx.moveTo(8, -prodSpread);
         ctx.lineTo(-16, 0);
-        ctx.lineTo(8, 50);
+        ctx.lineTo(8, prodSpread);
         ctx.stroke();
 
-        drawMetallicPoly(ctx, [[42, -6], [62, 0], [42, 6]], pal, 42, -6, 62, 6, true);
+        if (sil.includes('bodkin')) {
+          drawMetallicPoly(ctx, [[38, -7.5], [68, 0], [38, 7.5], [44, 0]], pal, 38, -8, 68, 8, true);
+        } else {
+          drawMetallicPoly(ctx, [[42, -6], [62, 0], [42, 6]], pal, 42, -6, 62, 6, true);
+        }
       }
       break;
     }
@@ -642,35 +825,52 @@ export function paintGearIcon(
         drawMetallicPoly(ctx, [[34, -14], [54, -22], [44, -4], [44, 4], [54, 22], [34, 14]], pal, 34, -22, 54, 22, true);
       } else {
         ctx.translate(100, 100);
-        // Intricate Astrolabe Brass Gimbal Rings around Orb
-        ctx.strokeStyle = pal.trimMain;
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.ellipse(0, 0, 56, 22, -0.45, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.strokeStyle = pal.trimLight;
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
-
-        ctx.strokeStyle = pal.trimMain;
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.ellipse(0, 0, 56, 22, 0.55, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.strokeStyle = pal.trimLight;
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
+        if (sil.includes('glass')) {
+          // Simple brass pedestal cradle below Glass Sphere
+          drawMetallicPoly(ctx, [[-22, 26], [22, 26], [28, 42], [-28, 42]], pal, -28, 26, 28, 42, true);
+        } else if (sil.includes('caged')) {
+          // Wrought-iron vertical cage ribs
+          ctx.strokeStyle = pal.trimMain;
+          ctx.lineWidth = 3.8;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 22, 42, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 42, 16, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        } else {
+          // Arcane Orb / Astrolabe Orb / Void Sphere rotating armillary rings
+          const ringCount = sil.includes('astrolabe') ? 3 : 2;
+          const angles = ringCount === 3 ? [-0.45, 0.55, 1.55] : [-0.45, 0.55];
+          angles.forEach((ang) => {
+            ctx.strokeStyle = pal.trimMain;
+            ctx.lineWidth = 3.8;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, 56, 20, ang, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.strokeStyle = pal.trimLight;
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+          });
+        }
       }
 
       // Luminous Faceted Gem / Arcane Orb Core
       const ox = typeId === 'staves' ? 54 : 0;
-      const oy = 0;
-      const or = typeId === 'staves' ? 14 : 30;
+      const oy = sil.includes('glass') ? -4 : 0;
+      const or = typeId === 'staves' ? 14 : sil.includes('void') ? 28 : 30;
       const orbG = ctx.createRadialGradient(ox - or * 0.32, oy - or * 0.35, or * 0.1, ox, oy, or);
-      orbG.addColorStop(0, '#FFFFFF');
-      orbG.addColorStop(0.35, pal.gem);
-      orbG.addColorStop(0.85, pal.aura);
-      orbG.addColorStop(1, pal.dark);
+      if (sil.includes('void')) {
+        orbG.addColorStop(0, '#090614');
+        orbG.addColorStop(0.65, pal.dark);
+        orbG.addColorStop(0.9, pal.gem);
+        orbG.addColorStop(1, '#FFFFFF');
+      } else {
+        orbG.addColorStop(0, '#FFFFFF');
+        orbG.addColorStop(0.35, pal.gem);
+        orbG.addColorStop(0.85, pal.aura);
+        orbG.addColorStop(1, pal.dark);
+      }
       ctx.fillStyle = orbG;
       ctx.beginPath();
       ctx.arc(ox, oy, or, 0, Math.PI * 2);
@@ -848,29 +1048,42 @@ export function paintGearIcon(
         ctx.strokeStyle = 'rgba(5,7,12,0.9)';
         ctx.stroke();
       } else {
-        // Sculpted Cuirass / Leather Jerkin + Pauldrons + Waist Belt
+        // Sculpted Plate Cuirass vs Sleek Light Armor Jerkin / Scholar Robe
         const isPlate = typeId === 'chestplates';
-        // Left & Right Pauldrons
-        drawMetallicPoly(ctx, [[-58, -16], [-48, -46], [-22, -46], [-26, -12]], pal, -58, -46, -22, -12, isPlate);
-        drawMetallicPoly(ctx, [[58, -16], [48, -46], [22, -46], [26, -12]], pal, 22, -46, 58, -12, isPlate);
-
-        // Main Torso Armor
-        drawMetallicPoly(
-          ctx,
-          [[-36, -46], [-14, -48], [0, -34], [14, -48], [36, -46], [40, 10], [32, 54], [-32, 54], [-40, 10]],
-          pal,
-          -40,
-          -48,
-          40,
-          54
-        );
+        if (isPlate) {
+          // Heavy Pauldrons
+          drawMetallicPoly(ctx, [[-58, -16], [-48, -46], [-22, -46], [-26, -12]], pal, -58, -46, -22, -12, true);
+          drawMetallicPoly(ctx, [[58, -16], [48, -46], [22, -46], [26, -12]], pal, 22, -46, 58, -12, true);
+          drawMetallicPoly(
+            ctx,
+            [[-36, -46], [-14, -48], [0, -34], [14, -48], [36, -46], [40, 10], [32, 54], [-32, 54], [-40, 10]],
+            pal,
+            -40,
+            -48,
+            40,
+            54
+          );
+        } else {
+          // Agile Light Jerkin / Scholar Robe (fitted V-lapel, tapered sleeves, zero bulky plate)
+          drawMetallicPoly(
+            ctx,
+            [[-38, -44], [-14, -48], [0, -22], [14, -48], [38, -44], [32, 12], [44, 54], [-44, 54], [-32, 12]],
+            pal,
+            -44,
+            -48,
+            44,
+            54
+          );
+          // Collar & Diagonal Strap
+          drawMetallicPoly(ctx, [[-14, -48], [0, -22], [14, -48], [8, -32], [0, -14], [-8, -32]], pal, -14, -48, 14, -14, true);
+        }
 
         // Center Spine Ridge & Trim Belt
         drawMetallicPoly(ctx, [[-34, 24], [34, 24], [34, 34], [-34, 34]], pal, -34, 24, 34, 34, true);
         ctx.strokeStyle = pal.trimLight;
         ctx.lineWidth = 2.4;
         ctx.beginPath();
-        ctx.moveTo(0, -34);
+        ctx.moveTo(0, isPlate ? -34 : -14);
         ctx.lineTo(0, 24);
         ctx.stroke();
 

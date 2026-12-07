@@ -15,10 +15,14 @@ import {
 } from 'lucide-react';
 import { EquipmentSvg } from '../components/EquipmentSvg';
 import { ResearchTechTree } from '../components/ResearchTechTree';
-import { useGameState } from '../context/GameStateContext';
+import {
+  checkBlueprintResearchPrereqs,
+  useGameState,
+} from '../context/GameStateContext';
 import { ALL_BLUEPRINTS, EQUIPMENT_TYPES } from '../data/blueprints';
 import { EQUIPMENT_SETS } from '../data/materials';
 import type { Blueprint, BlueprintTier, EquipmentTypeId } from '../types/wiki';
+import { getSlotSocketBadge, isSpecializedSocket } from '../utils/forgeSimulator';
 
 interface BlueprintsViewProps {
   onSendToSimulator: (blueprint: Blueprint) => void;
@@ -88,14 +92,6 @@ export function BlueprintsView({
     [state.unlockedBlueprintIds]
   );
 
-  const unlockedNameSet = useMemo(() => {
-    const names = new Set<string>();
-    ALL_BLUEPRINTS.forEach((b) => {
-      if (unlockedIdSet.has(b.id)) names.add(b.name);
-    });
-    return names;
-  }, [unlockedIdSet]);
-
   const countsByType = useMemo(() => {
     const map: Record<string, number> = {};
     ALL_BLUEPRINTS.forEach((b) => {
@@ -142,8 +138,9 @@ export function BlueprintsView({
   const isSelectedUnlocked = unlockedIdSet.has(selectedBlueprint.id);
   const isActivelyResearching = state.activeResearch?.blueprintId === selectedBlueprint.id;
   const isQueuedForResearch = state.researchQueue.some((q) => q.blueprintId === selectedBlueprint.id);
+  const prereqStatus = checkBlueprintResearchPrereqs(selectedBlueprint, state);
   const prereqName = selectedBlueprint.researchCost.prerequisiteName;
-  const prereqMet = !prereqName || unlockedNameSet.has(prereqName);
+  const prereqMet = prereqStatus.ok;
 
   const handleResearchStart = () => {
     if (isSelectedUnlocked) return;
@@ -171,10 +168,10 @@ export function BlueprintsView({
             The Royal Blueprint Registry
           </h1>
           <p className="text-sm leading-relaxed text-stone-300">
-            Every blueprint defines an archetype-scaled number of free-mix material slots (2–6).
+            Each hand-crafted pattern has distinct slot sockets, stat ceilings, and Max Quality caps.
             Research progresses day-by-day using your{' '}
             <strong className="text-amber-300 font-mono">{dailyResearchEffortPerDay} Effort/Day</strong>{' '}
-            (quiet Drafting Desks, hired Blacksmiths, and Crimson Arcanum standing) as days advance.
+            (quiet Drafting Desks, hired Blacksmiths, and Crimson Arcanum standing) once experience and parent mastery prerequisites are met.
           </p>
         </div>
 
@@ -514,10 +511,11 @@ export function BlueprintsView({
                       </div>
                       <div className="text-right shrink-0">
                         <div className="text-xs font-mono tabular-nums text-stone-200">
-                          Diff {bp.difficulty}
+                          Diff {bp.difficulty} · Max{' '}
+                          {bp.maxQualityClass === 'Mysterious' ? 'Mythic' : bp.maxQualityClass}
                         </div>
                         <div className="text-[11px] font-mono tabular-nums text-stone-400">
-                          {bp.maxMaterialSlots} slots ({bp.slotQuantities.join('/')})
+                          Cap {bp.statCeilings.primaryStatMax} · {bp.maxMaterialSlots} slots
                         </div>
                       </div>
                     </button>
@@ -578,54 +576,91 @@ export function BlueprintsView({
           </div>
 
           <p className="text-sm text-stone-300 leading-relaxed">{selectedBlueprint.lore}</p>
+          <div className="rounded-lg bg-[#181C24] border border-sky-500/25 px-3 py-2 text-xs text-sky-200">
+            <span className="font-mono uppercase text-[10px] text-sky-400 block mb-0.5">
+              Archetype Profile · {selectedBlueprint.archetypeDifficultyBand}
+            </span>
+            {selectedBlueprint.mechanicalNotes}
+          </div>
 
-          {/* Pre-Set Slot Quantities */}
+          {/* Typed & Specialized Socket Slots */}
           <div className="space-y-2 pt-2 border-t border-slate-400/15">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-stone-200">
-                Material Slots ({selectedBlueprint.maxMaterialSlots} Free-Choice)
+                Forge Sockets ({selectedBlueprint.maxMaterialSlots} Slots)
               </span>
-              <span className="text-stone-400">Any Material Allowed</span>
+              <span className="text-stone-400">
+                {selectedBlueprint.slotSpecs.some((s) => isSpecializedSocket(s.kind))
+                  ? 'Specialized Sockets Active'
+                  : 'Structural Slots Only'}
+              </span>
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              {selectedBlueprint.slotQuantities.map((qty, idx) => (
-                <div
-                  key={idx}
-                  className="rounded-lg bg-[#181C24] border border-slate-400/15 px-3 py-2 text-center"
-                >
-                  <div className="text-[11px] text-stone-400">Slot {idx + 1}</div>
-                  <div className="font-mono tabular-nums text-sm font-semibold text-amber-400">
-                    {qty} units
+            <div className="grid grid-cols-2 gap-2">
+              {selectedBlueprint.slotSpecs.map((spec, idx) => {
+                const specialized = isSpecializedSocket(spec.kind);
+                return (
+                  <div
+                    key={idx}
+                    className={`rounded-lg border px-2.5 py-2 ${
+                      specialized
+                        ? 'bg-[#191524] border-purple-500/35'
+                        : 'bg-[#181C24] border-slate-400/15'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className={specialized ? 'text-purple-300 font-semibold' : 'text-stone-300'}>
+                        {getSlotSocketBadge(spec.kind)}
+                      </span>
+                      <span className="font-mono text-amber-400 font-semibold">{spec.quantity}u</span>
+                    </div>
+                    <div className="text-[10px] text-stone-400 truncate mt-0.5">{spec.label}</div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
-          {/* Physical & Readiness Metrics */}
+          {/* Physical, Ceiling & Readiness Metrics */}
           <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-400/15 text-xs">
             <div>
-              <div className="text-stone-400">Forging Difficulty</div>
+              <div className="text-stone-400">Max Quality Ceiling</div>
+              <div className="font-mono tabular-nums text-sm font-semibold text-amber-300">
+                {selectedBlueprint.maxQualityClass === 'Mysterious'
+                  ? 'Mythic (Mysterious)'
+                  : selectedBlueprint.exceptionalQualityClass
+                  ? `${selectedBlueprint.maxQualityClass} (${selectedBlueprint.exceptionalQualityClass} roll)`
+                  : selectedBlueprint.maxQualityClass}
+              </div>
+            </div>
+            <div>
+              <div className="text-stone-400">
+                {selectedBlueprint.primaryStatLabel} Band &amp; Cap
+              </div>
               <div className="font-mono tabular-nums text-sm font-semibold text-stone-100">
-                {selectedBlueprint.difficulty} / 120
+                {selectedBlueprint.basePowerMin}–{selectedBlueprint.basePowerMax}{' '}
+                <span className="text-amber-400 text-xs">
+                  (Cap {selectedBlueprint.statCeilings.primaryStatMax})
+                </span>
               </div>
             </div>
             <div>
-              <div className="text-stone-400">Base {selectedBlueprint.primaryStatLabel} Band</div>
-              <div className="font-mono tabular-nums text-sm font-semibold text-stone-100">
-                {selectedBlueprint.basePowerMin} – {selectedBlueprint.basePowerMax}
+              <div className="text-stone-400">Required Main XP</div>
+              <div
+                className={`font-mono tabular-nums text-sm ${
+                  prereqStatus.mainXpOk ? 'text-emerald-300' : 'text-rose-300'
+                }`}
+              >
+                Lv {prereqStatus.currentMainXp} / {prereqStatus.requiredMainXp}
               </div>
             </div>
             <div>
-              <div className="text-stone-400">Recommended Main XP</div>
-              <div className="font-mono tabular-nums text-sm text-stone-200">
-                Lv {selectedBlueprint.recommendedMainXp}
-              </div>
-            </div>
-            <div>
-              <div className="text-stone-400">Recommended Type XP</div>
-              <div className="font-mono tabular-nums text-sm text-stone-200">
-                Lv {selectedBlueprint.recommendedTypeXp}
+              <div className="text-stone-400">Required {selectedBlueprint.typeName} XP</div>
+              <div
+                className={`font-mono tabular-nums text-sm ${
+                  prereqStatus.typeXpOk ? 'text-emerald-300' : 'text-rose-300'
+                }`}
+              >
+                Lv {prereqStatus.currentTypeXp} / {prereqStatus.requiredTypeXp}
               </div>
             </div>
           </div>
@@ -638,7 +673,9 @@ export function BlueprintsView({
             </div>
             {selectedBlueprint.isStarter ? (
               <p className="text-xs text-emerald-400">
-                Starter Blueprint — Unlocked automatically on Day 1 at zero research cost.
+                Starter Blueprint — Unlocked Day 1. Capped at{' '}
+                {selectedBlueprint.statCeilings.primaryStatMax} {selectedBlueprint.primaryStatLabel} &amp;{' '}
+                {selectedBlueprint.maxQualityClass} ({selectedBlueprint.exceptionalQualityClass} roll).
               </p>
             ) : (
               <div className="space-y-1.5 text-xs text-stone-300">
@@ -668,10 +705,23 @@ export function BlueprintsView({
                     <span className="text-stone-400 shrink-0">Parent Blueprint</span>
                     <span
                       className={`text-right truncate ${
-                        prereqMet ? 'text-emerald-400' : 'text-rose-400'
+                        prereqStatus.prereqUnlocked ? 'text-emerald-400' : 'text-rose-400'
                       }`}
                     >
-                      {prereqName} {prereqMet ? '✓' : '(Locked)'}
+                      {prereqName} {prereqStatus.prereqUnlocked ? '✓' : '(Locked)'}
+                    </span>
+                  </div>
+                )}
+                {prereqName && prereqStatus.requiredParentQuality && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-stone-400 shrink-0">Parent Mastery Req</span>
+                    <span
+                      className={`text-right truncate ${
+                        prereqStatus.parentQualityMet ? 'text-emerald-400' : 'text-rose-400'
+                      }`}
+                    >
+                      Forge {prereqName} at {prereqStatus.requiredParentQuality}+{' '}
+                      {prereqStatus.parentQualityMet ? '✓' : '(Not forged yet)'}
                     </span>
                   </div>
                 )}
@@ -717,7 +767,7 @@ export function BlueprintsView({
                     : isQueuedForResearch
                     ? 'In Research Queue'
                     : !prereqMet
-                    ? `Unlock ${prereqName} First`
+                    ? 'Prerequisites Unmet'
                     : `${state.activeResearch ? 'Queue Research' : 'Start Research'} (${adjustedResearchGold}g · ~${estimatedResearchDays}d)`}
                 </span>
               </button>

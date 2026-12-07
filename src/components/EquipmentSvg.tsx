@@ -10,7 +10,24 @@ interface EquipmentSvgProps {
   tier?: BlueprintTier;
   primaryColor?: string;
   secondaryColor?: string;
+  slotColors?: string[];
   className?: string;
+}
+
+function mixHex(hexA: string, hexB: string, t: number): string {
+  const cleanA = hexA.replace('#', '');
+  const cleanB = hexB.replace('#', '');
+  if (cleanA.length !== 6 || cleanB.length !== 6) return hexA;
+  const rA = parseInt(cleanA.slice(0, 2), 16);
+  const gA = parseInt(cleanA.slice(2, 4), 16);
+  const bA = parseInt(cleanA.slice(4, 6), 16);
+  const rB = parseInt(cleanB.slice(0, 2), 16);
+  const gB = parseInt(cleanB.slice(2, 4), 16);
+  const bB = parseInt(cleanB.slice(4, 6), 16);
+  const r = Math.round(rA + (rB - rA) * t);
+  const g = Math.round(gA + (gB - gA) * t);
+  const b = Math.round(bA + (bB - bA) * t);
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
 }
 
 const TIER_FRAME_COLORS: Record<BlueprintTier, string> = {
@@ -209,9 +226,11 @@ function getDaggerTheme(name: string, tier: BlueprintTier): DaggerTheme {
 function paintDaggerIcon(
   name: string,
   silhouette: string,
-  tier: BlueprintTier
+  tier: BlueprintTier,
+  slotColors?: string[]
 ): string {
-  const key = `${name}_${silhouette}_${tier}_v1`;
+  const colorSig = slotColors?.filter(Boolean).join('|') ?? '';
+  const key = `${name}_${silhouette}_${tier}_${colorSig}_v2`;
   const existing = DAGGER_ICON_CACHE.get(key);
   if (existing) return existing;
 
@@ -222,7 +241,35 @@ function paintDaggerIcon(
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
 
-  const theme = getDaggerTheme(name, tier);
+  const baseTheme = getDaggerTheme(name, tier);
+  const c0 = slotColors?.[0];
+  const c1 = slotColors?.[1];
+  const c2 = slotColors?.[2] ?? slotColors?.[3];
+  const theme: DaggerTheme = {
+    ...baseTheme,
+    ...(c0
+      ? {
+          bladeMid: c0,
+          bladeLight: mixHex(c0, '#FFFFFF', 0.6),
+          bladeDark: mixHex(c0, '#090D16', 0.7),
+          aura: c0,
+        }
+      : {}),
+    ...(c1
+      ? {
+          guardMain: c1,
+          guardLight: mixHex(c1, '#FFFFFF', 0.45),
+          gripMain: mixHex(c1, '#090D16', 0.35),
+          gripAccent: mixHex(c1, '#FFFFFF', 0.25),
+        }
+      : {}),
+    ...(c2
+      ? {
+          gemColor: c2,
+          fullerGlow: mixHex(c2, '#FFFFFF', 0.28),
+        }
+      : {}),
+  };
   const seed = hashString(key);
   const sil = silhouette.toLowerCase();
 
@@ -656,11 +703,26 @@ export function EquipmentSvg({
   name = '',
   silhouette = '',
   tier = 'Journeyman',
+  primaryColor,
+  secondaryColor,
+  slotColors,
   className = 'w-14 h-14',
 }: EquipmentSvgProps) {
+  const colorKey = slotColors?.join('|') || [primaryColor, secondaryColor].filter(Boolean).join('|');
+
   const paintedSrc = useMemo(() => {
+    const effectiveColors =
+      slotColors && slotColors.length > 0
+        ? slotColors
+        : [primaryColor, secondaryColor].filter((c): c is string => Boolean(c));
+
     if (typeId === 'daggers') {
-      return paintDaggerIcon(name || silhouette || 'Abyssal Shadowfang', silhouette || 'Shadowfang', tier);
+      return paintDaggerIcon(
+        name || silhouette || 'Abyssal Shadowfang',
+        silhouette || 'Shadowfang',
+        tier,
+        effectiveColors
+      );
     }
     if (typeId === 'shortswords' || typeId === 'longswords' || typeId === 'greatswords') {
       const defaultName =
@@ -679,7 +741,8 @@ export function EquipmentSvg({
         typeId as SwordCategory,
         name || silhouette || defaultName,
         silhouette || defaultSil,
-        tier
+        tier,
+        effectiveColors
       );
     }
     const showcase = DEFAULT_GEAR_SHOWCASE[typeId] ?? {
@@ -690,9 +753,10 @@ export function EquipmentSvg({
       typeId,
       name || silhouette || showcase.name,
       silhouette || showcase.silhouette,
-      tier
+      tier,
+      effectiveColors
     );
-  }, [typeId, name, silhouette, tier]);
+  }, [typeId, name, silhouette, tier, colorKey]);
 
   return (
     <img

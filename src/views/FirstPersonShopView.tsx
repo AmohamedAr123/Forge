@@ -1490,6 +1490,7 @@ export function FirstPersonShopView({
                                   name={g.name}
                                   silhouette={g.silhouette}
                                   tier={g.tier}
+                                  slotColors={g.slotColors}
                                   className="w-12 h-12 shrink-0"
                                 />
                                 <div className="min-w-0 flex-1">
@@ -1914,6 +1915,16 @@ export function FirstPersonShopView({
                       </span>
                     </div>
                   </div>
+                  {activeCustomer.specializedSpecSummary && (
+                    <div className="rounded bg-[#141925] px-2.5 py-1.5 border border-sky-500/30 text-[11px] flex items-center justify-between gap-2">
+                      <span className="text-sky-300 font-mono uppercase text-[10px]">
+                        Patron Specialized Threshold
+                      </span>
+                      <span className="font-mono font-semibold text-sky-100">
+                        {activeCustomer.specializedSpecSummary}
+                      </span>
+                    </div>
+                  )}
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-400/10 text-xs">
                     <div className="text-stone-300">
@@ -2523,6 +2534,7 @@ export function FirstPersonShopView({
                           name={currentGear.name}
                           silhouette={currentGear.silhouette}
                           tier={currentGear.tier}
+                          slotColors={currentGear.slotColors}
                           className="w-11 h-11 shrink-0"
                         />
                         <div className="min-w-0">

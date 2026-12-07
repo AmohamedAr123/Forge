@@ -40,6 +40,63 @@ export type BlueprintTier =
   | 'Master'
   | 'Mythic';
 
+export type BlueprintSlotKind =
+  | 'metal'
+  | 'wood'
+  | 'hide'
+  | 'structural'
+  | 'monster_core'
+  | 'gemstone'
+  | 'runic';
+
+export interface BlueprintSlotSpec {
+  slotIndex: number;
+  label: string;
+  kind: BlueprintSlotKind;
+  quantity: number;
+  description: string;
+}
+
+export type BlueprintDifficultyBand =
+  | 'Beginner'
+  | 'Intermediate'
+  | 'Veteran'
+  | 'Master & Mythic';
+
+export interface BlueprintStatProfile {
+  powerMult: number;
+  attackSpeedMult?: number;
+  critChanceBonus?: number;
+  critDmgBonus?: number;
+  armorPenBonus?: number;
+  stunBonus?: number;
+  bleedBonus?: number;
+  rangeOverride?: number;
+  defenseMult?: number;
+  dodgeBonus?: number;
+  weightMult?: number;
+  durabilityMult?: number;
+  magicPowerMult?: number;
+  castSpeedBonus?: number;
+  manaRegenBonus?: number;
+  miningPowerMult?: number;
+  gatherYieldBonus?: number;
+  rareDropBonus?: number;
+  craftSpeedBonus?: number;
+  qualityBonus?: number;
+}
+
+export interface BlueprintStatCeilings {
+  primaryStatMax: number;
+  attackPowerMax?: number;
+  magicPowerMax?: number;
+  defenseMax?: number;
+  miningPowerMax?: number;
+  craftingSpeedMax?: number;
+  armorPenMax?: number;
+  critChanceMax?: number;
+}
+
 export interface ResearchCost {
   effort: number;
   days: number;
@@ -57,9 +114,19 @@ export interface Blueprint {
   lore: string;
   maxMaterialSlots: number;
   slotQuantities: number[];
+  slotSpecs: BlueprintSlotSpec[];
   difficulty: number;
+  archetypeDifficultyBand: BlueprintDifficultyBand;
   recommendedMainXp: number;
   recommendedTypeXp: number;
+  requiredMainXpLevel: number;
+  requiredTypeXpLevel: number;
+  requiredParentQuality: QualityClassId | null;
+  maxQualityClass: QualityClassId;
+  exceptionalQualityClass?: QualityClassId;
+  statCeilings: BlueprintStatCeilings;
+  statProfile: BlueprintStatProfile;
+  mechanicalNotes: string;
   baseVolume: number;
   primaryStatLabel: 'Attack' | 'Defense' | 'Arcane Power' | 'Forge Precision' | 'Mining Power';
   basePowerMin: number;
@@ -300,6 +367,10 @@ export interface ExpeditionZoneSpec {
   tierLabel: string;
   difficulty: number;
   hardnessOrDangerReq: number;
+  minMiningPower?: number;
+  minAttackPower?: number;
+  minArmorPen?: number;
+  minDefense?: number;
   feeGold: number;
   rareDropTargetId: string;
   rareDropBaseRate: number; // percentage e.g. 12 = 12%

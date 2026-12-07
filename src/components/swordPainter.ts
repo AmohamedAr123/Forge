@@ -324,13 +324,31 @@ function getSwordTheme(
   };
 }
 
+function mixHex(hexA: string, hexB: string, t: number): string {
+  const cleanA = hexA.replace('#', '');
+  const cleanB = hexB.replace('#', '');
+  if (cleanA.length !== 6 || cleanB.length !== 6) return hexA;
+  const rA = parseInt(cleanA.slice(0, 2), 16);
+  const gA = parseInt(cleanA.slice(2, 4), 16);
+  const bA = parseInt(cleanA.slice(4, 6), 16);
+  const rB = parseInt(cleanB.slice(0, 2), 16);
+  const gB = parseInt(cleanB.slice(2, 4), 16);
+  const bB = parseInt(cleanB.slice(4, 6), 16);
+  const r = Math.round(rA + (rB - rA) * t);
+  const g = Math.round(gA + (gB - gA) * t);
+  const b = Math.round(bA + (bB - bA) * t);
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+}
+
 export function paintSwordIcon(
   category: SwordCategory,
   name: string,
   silhouette: string,
-  tier: BlueprintTier
+  tier: BlueprintTier,
+  slotColors?: string[]
 ): string {
-  const key = `${category}_${name}_${silhouette}_${tier}_v1`;
+  const colorSig = slotColors?.filter(Boolean).join('|') ?? '';
+  const key = `${category}_${name}_${silhouette}_${tier}_${colorSig}_v2`;
   const cached = SWORD_ICON_CACHE.get(key);
   if (cached) return cached;
 
@@ -343,7 +361,36 @@ export function paintSwordIcon(
 
   const seed = hashString(key);
   const sil = silhouette.toLowerCase();
-  const theme = getSwordTheme(name, category, tier, seed);
+  const baseTheme = getSwordTheme(name, category, tier, seed);
+  const c0 = slotColors?.[0];
+  const c1 = slotColors?.[1];
+  const c2 = slotColors?.[2] ?? slotColors?.[3];
+  const theme: SwordTheme = {
+    ...baseTheme,
+    ...(c0
+      ? {
+          bladeMid: c0,
+          bladeLight: mixHex(c0, '#FFFFFF', 0.62),
+          bladeDark: mixHex(c0, '#090D16', 0.72),
+          aura: c0,
+        }
+      : {}),
+    ...(c1
+      ? {
+          guardMain: c1,
+          guardLight: mixHex(c1, '#FFFFFF', 0.45),
+          guardDark: mixHex(c1, '#090D16', 0.65),
+          gripMain: mixHex(c1, '#0B0D11', 0.38),
+          gripAccent: mixHex(c1, '#FFFFFF', 0.25),
+        }
+      : {}),
+    ...(c2
+      ? {
+          gemColor: c2,
+          runicColor: mixHex(c2, '#FFFFFF', 0.3),
+        }
+      : {}),
+  };
 
   // 1. Deep Atmospheric RPG Backdrop + Volumetric Slash Light
   roundRectPath(ctx, 5, 5, size - 10, size - 10, 26);
@@ -621,6 +668,20 @@ export function paintSwordIcon(
       [[bladeStart, 8], [bladeTip - 8, 7], [bladeTip, 3]],
       true
     );
+  } else if (sil.includes('rapier')) {
+    // Sleek stiff tapered duelist rapier needle blade
+    paintBladeFaces(
+      [[bladeStart, -4.8], [bladeStart + 16, -3.2], [bladeTip + 4, 0]],
+      [[bladeStart, 0], [bladeTip + 4, 0]],
+      [[bladeStart, 4.8], [bladeStart + 16, 3.2], [bladeTip + 4, 0]]
+    );
+  } else if (sil.includes('broadsword')) {
+    // Extra-wide parallel double-edged Broadsword
+    paintBladeFaces(
+      [[bladeStart, -11.4], [bladeTip - 14, -10.2], [bladeTip, 0]],
+      [[bladeStart, 0], [bladeTip, 0]],
+      [[bladeStart, 11.4], [bladeTip - 14, 10.2], [bladeTip, 0]]
+    );
   } else if (sil.includes('estoc')) {
     // Slender stiff needle-tapered armor piercer
     paintBladeFaces(
@@ -832,6 +893,43 @@ export function paintSwordIcon(
     ctx.lineTo(guardX - 10, gSpan - 3);
     ctx.bezierCurveTo(guardX + 4, gSpan * 0.6, guardX - 14, -gSpan * 0.6, guardX + 2, -gSpan + 3);
     ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (sil.includes('rapier')) {
+    // Swept-Hilt Rapier Basket Guard + Twin Finger Loops + Knuckle Bow
+    ctx.strokeStyle = theme.guardLight;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(guardX, gSpan * 0.55);
+    ctx.bezierCurveTo(guardX - 12, gSpan + 4, gripStart + 8, gSpan, gripStart + 2, 4);
+    ctx.stroke();
+
+    ctx.strokeStyle = theme.guardMain;
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.arc(guardX + 4, 0, 11, -Math.PI / 2, Math.PI / 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(guardX + 1, 0, 7.5, -Math.PI / 2, Math.PI / 2);
+    ctx.stroke();
+
+    ctx.fillStyle = guardG;
+    ctx.strokeStyle = 'rgba(5,7,12,0.95)';
+    ctx.lineWidth = 1.6;
+    roundRectPath(ctx, guardX - 2.5, -gSpan * 0.85, 5, gSpan * 1.7, 2.5);
+    ctx.fill();
+    ctx.stroke();
+  } else if (sil.includes('broadsword')) {
+    // Reinforced Broadsword Basket / Ribbed Bar Guard
+    ctx.strokeStyle = theme.guardLight;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.ellipse(guardX - 8, 0, 12, gSpan * 0.55, 0, Math.PI * 0.55, Math.PI * 1.45);
+    ctx.stroke();
+    ctx.fillStyle = guardG;
+    ctx.strokeStyle = 'rgba(5,7,12,0.95)';
+    ctx.lineWidth = 1.8;
+    roundRectPath(ctx, guardX - 4, -gSpan * 0.95, 8, gSpan * 1.9, 3);
     ctx.fill();
     ctx.stroke();
   } else if (sil.includes('estoc') || sil.includes('side-sword') || sil.includes('montante')) {
