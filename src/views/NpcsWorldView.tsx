@@ -128,13 +128,24 @@ export function NpcsWorldView() {
   const [selectedBiomeId, setSelectedBiomeId] = useState<string>(BIOMES[0].id);
   const [biomeLog, setBiomeLog] = useState<string | null>(null);
 
+  const npcSocialKey = `${state.day}_${npc.name}`;
+  const npcDailyInteractions = state.dailyNpcChats[npcSocialKey] ?? 0;
+  const maxDailyNpcInteractions = 3;
+
   const rerollNpc = (role?: NpcRole) => {
     const targetRole = role ?? roleFilter;
     setNpc(generateRandomNpc(targetRole));
     setInteractionLog('Generated a new persistent NPC with procedural appearance and story.');
   };
 
-  const applyRelationDelta = (delta: number, fameDelta: number, message: string) => {
+  const applyRelationDelta = (delta: number, fameDelta: number, message: string, countsTowardDailyLimit = true) => {
+    if (countsTowardDailyLimit && npcDailyInteractions >= maxDailyNpcInteractions) {
+      setInteractionLog(`${npc.name} has already reached today's social limit (${maxDailyNpcInteractions}/${maxDailyNpcInteractions}). Advance the day to interact again.`);
+      return;
+    }
+    if (countsTowardDailyLimit) {
+      dispatch({ type: 'TOWN_NPC_CHAT', npcKey: npcSocialKey, currentScore: npc.relationshipScore });
+    }
     setNpc((prev) => {
       const nextScore = Math.max(-100, Math.min(100, prev.relationshipScore + delta));
       const nextNeg = Math.max(6, Math.min(97, Math.round(42 + nextScore * 0.45)));
@@ -150,6 +161,10 @@ export function NpcsWorldView() {
   };
 
   const handleNegotiate = () => {
+    if (npcDailyInteractions >= maxDailyNpcInteractions) {
+      setInteractionLog(`${npc.name} is done bargaining for today (${maxDailyNpcInteractions}/${maxDailyNpcInteractions}).`);
+      return;
+    }
     const roll = Math.random() * 100;
     if (roll <= npc.negotiationAcceptChance) {
       applyRelationDelta(
@@ -473,8 +488,15 @@ export function NpcsWorldView() {
             </div>
 
             <div className="space-y-2.5 pt-3 border-t border-slate-400/10">
+              <div className="flex items-center justify-between text-[11px] font-mono text-stone-400">
+                <span>Daily Social Interactions Used</span>
+                <span className={npcDailyInteractions >= maxDailyNpcInteractions ? 'text-rose-300' : 'text-amber-300'}>
+                  {Math.min(maxDailyNpcInteractions, npcDailyInteractions)} / {maxDailyNpcInteractions} today
+                </span>
+              </div>
               <div className="flex flex-wrap gap-2">
                 <button
+                  disabled={npcDailyInteractions >= maxDailyNpcInteractions}
                   onClick={() =>
                     applyRelationDelta(
                       12,
@@ -482,12 +504,13 @@ export function NpcsWorldView() {
                       `Gave ${npc.favoriteGift}! Liking rose +12 and Fame increased +8.`
                     )
                   }
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#181C24] border border-slate-400/20 hover:border-amber-500/50 text-xs text-stone-200 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#181C24] border border-slate-400/20 hover:border-amber-500/50 disabled:opacity-40 text-xs text-stone-200 cursor-pointer"
                 >
                   <Gift className="w-3.5 h-3.5 text-amber-400" />
                   <span>Give Gift (+12 Liking)</span>
                 </button>
                 <button
+                  disabled={npcDailyInteractions >= maxDailyNpcInteractions}
                   onClick={() =>
                     applyRelationDelta(
                       9,
@@ -495,12 +518,13 @@ export function NpcsWorldView() {
                       'Offered a fair discount on quality work! Liking +9, Fame +5.'
                     )
                   }
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#181C24] border border-slate-400/20 hover:border-amber-500/50 text-xs text-stone-200 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#181C24] border border-slate-400/20 hover:border-amber-500/50 disabled:opacity-40 text-xs text-stone-200 cursor-pointer"
                 >
                   <Store className="w-3.5 h-3.5 text-emerald-400" />
                   <span>Fair Discount (+9 Liking)</span>
                 </button>
                 <button
+                  disabled={npcDailyInteractions >= maxDailyNpcInteractions}
                   onClick={() =>
                     applyRelationDelta(
                       14,
@@ -508,14 +532,15 @@ export function NpcsWorldView() {
                       'Delivered custom order ahead of deadline! Liking +14, Fame +12.'
                     )
                   }
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#181C24] border border-slate-400/20 hover:border-amber-500/50 text-xs text-stone-200 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#181C24] border border-slate-400/20 hover:border-amber-500/50 disabled:opacity-40 text-xs text-stone-200 cursor-pointer"
                 >
                   <Handshake className="w-3.5 h-3.5 text-sky-400" />
                   <span>Deliver On Time (+14 Liking)</span>
                 </button>
                 <button
+                  disabled={npcDailyInteractions >= maxDailyNpcInteractions}
                   onClick={handleNegotiate}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/40 hover:bg-amber-500/25 text-xs text-amber-300 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/40 hover:bg-amber-500/25 disabled:opacity-40 text-xs text-amber-300 cursor-pointer"
                 >
                   <span>Attempt Price Negotiation ({npc.negotiationAcceptChance}%)</span>
                 </button>

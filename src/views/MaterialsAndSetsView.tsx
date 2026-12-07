@@ -44,6 +44,7 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
   const [dictSearch, setDictSearch] = useState('');
   const [family, setFamily] = useState<'All' | MaterialFamily>('All');
   const [matSearch, setMatSearch] = useState('');
+  const [onlyOwnedStorage, setOnlyOwnedStorage] = useState(false);
   const [workshopMsg, setWorkshopMsg] = useState<string | null>(null);
   const [refineMatId, setRefineMatId] = useState<string>('bog_iron');
   const [refineFromPurity, setRefineFromPurity] = useState<MaterialPurityId>('Impure');
@@ -87,6 +88,7 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
   const filteredMaterials = useMemo(() => {
     const q = matSearch.trim().toLowerCase();
     return MATERIALS.filter((m) => {
+      if (onlyOwnedStorage && (state.materials[m.id] ?? 0) <= 0) return false;
       if (family !== 'All' && m.family !== family) return false;
       if (q) {
         return (
@@ -97,7 +99,7 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
       }
       return true;
     });
-  }, [family, matSearch]);
+  }, [family, matSearch, onlyOwnedStorage, state.materials]);
 
   const refinableMaterials = useMemo(
     () =>
@@ -308,17 +310,22 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
 
                 <div className="grid sm:grid-cols-3 gap-2.5 text-xs">
                   <div>
-                    <label className="block text-stone-400 mb-1">Material in Silo</label>
+                    <label className="block text-stone-400 mb-1">Owned Material in Silo</label>
                     <select
                       value={refineMatId}
                       onChange={(e) => setRefineMatId(e.target.value)}
-                      className="w-full px-2.5 py-2 rounded-lg bg-[#0B0D11] border border-slate-400/20 text-stone-100"
+                      disabled={refinableMaterials.length === 0}
+                      className="w-full px-2.5 py-2 rounded-lg bg-[#0B0D11] border border-slate-400/20 text-stone-100 disabled:opacity-50"
                     >
-                      {(refinableMaterials.length > 0 ? refinableMaterials : MATERIALS.slice(0, 8)).map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name} ({state.materials[m.id] ?? 0})
-                        </option>
-                      ))}
+                      {refinableMaterials.length === 0 ? (
+                        <option value="">No owned materials in Silo</option>
+                      ) : (
+                        refinableMaterials.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name} ({state.materials[m.id] ?? 0})
+                          </option>
+                        ))
+                      )}
                     </select>
                   </div>
                   <div>
@@ -482,15 +489,27 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
           {/* Material Catalog with Scarcity Tiers & Live Silo Purities */}
           <section className="space-y-5">
             <div className="rounded-xl border border-amber-500/15 bg-[#12151C] p-4 space-y-3">
-              <div className="relative">
-                <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={matSearch}
-                  onChange={(e) => setMatSearch(e.target.value)}
-                  placeholder="Filter by material, effect (Ignite, Lifesteal, Weight), or scarcity..."
-                  className="w-full pl-9 pr-3 py-2 rounded-lg bg-[#0B0D11] border border-slate-400/20 text-sm text-stone-100 placeholder:text-stone-500 focus:outline-none focus:border-amber-500/60"
-                />
+              <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={matSearch}
+                    onChange={(e) => setMatSearch(e.target.value)}
+                    placeholder="Filter by material, effect (Ignite, Lifesteal, Weight), or scarcity..."
+                    className="w-full pl-9 pr-3 py-2 rounded-lg bg-[#0B0D11] border border-slate-400/20 text-sm text-stone-100 placeholder:text-stone-500 focus:outline-none focus:border-amber-500/60"
+                  />
+                </div>
+                <button
+                  onClick={() => setOnlyOwnedStorage((prev) => !prev)}
+                  className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors shrink-0 cursor-pointer ${
+                    onlyOwnedStorage
+                      ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-200'
+                      : 'bg-[#181C24] border-slate-400/20 text-stone-300 hover:border-amber-500/40'
+                  }`}
+                >
+                  {onlyOwnedStorage ? 'Storage View: Owned Only' : 'Show Owned in Storage Only'}
+                </button>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {FAMILIES.map((fam) => (

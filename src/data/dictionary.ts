@@ -121,11 +121,11 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
   },
   {
     id: 'dict_research',
-    term: 'Blueprint Research & Queue',
+    term: 'Research Workstation, Queue & Tech Tree',
     category: 'Forging & Risk',
-    shortTag: 'Time-Based Unlocking',
+    shortTag: '21 Branches × 6 Tiers',
     definition:
-      'You begin with 5 Starter Blueprints and can unlock all 1,092 designs across 21 equipment types via the Drafting Desk. Starting research pays Gold up front (scaled by Quiet Desk layout) and places the pattern on your Active Research Bench or Queue—never instant day-skips. Each End-of-Day applies daily Research Effort until Effort is filled.',
+      'You begin with 5 Starter Blueprints and can unlock all 1,092 designs across 21 equipment branches through the interactive Research Workstation Tech Tree (inside the 3D Drafting Desk or Blueprints view). Each branch maps Starter → Apprentice → Journeyman → Veteran → Master → Mythic prerequisites. Starting research pays Gold up front and fills Effort day-by-day without instant time-skips.',
     formulaOrRule:
       'Effort/Day = (18 × DeskFocus) + Blacksmith Staff Effort + (Crimson Arcanum Standing × 0.2) · Cancel refunds 50% (Active) / 80% (Queued).',
     relatedTerms: ['Workshop Floor Layout', 'Daily Upkeep', 'Five Guilds'],
@@ -397,25 +397,36 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
   },
   {
     id: 'dict_market_storage',
-    term: 'Material Silo & Finished Gear Vault',
+    term: 'Owned-Only Storage Chest, Silo & Gear Vault',
     category: 'Economy & Auctions',
     shortTag: 'Purity & Armory Storage',
     definition:
-      'Your Material Silo tracks exact unit counts across all 6 Purity grades for every resource so you can stockpile surpluses or queue Refining batches. Your Finished Gear Vault holds crafted and purchased equipment for crew assignment, personal combat loadout, shop shelves, repairs, guild contracts, or auctions.',
+      'Your Workshop Storage Chest displays only the materials you actually own (qty > 0) along with exact per-Purity unit counts across all 6 grades (Cracked through Primordial), keeping unowned catalog items out of the way. Your Finished Gear Vault holds crafted and purchased equipment for multi-item commissions, crew assignment, personal combat loadout, shop shelves, repairs, guild contracts, or auctions.',
     formulaOrRule:
-      'Silo tracks per-Purity buckets · Vault items retain individual Durability, Weight, RPG Stats & Owner.',
+      'Storage Chest & Refining Bench filter strictly to Owned Stock > 0 · Vault items track Durability, Weight & RPG Stats.',
     relatedTerms: ['Material Purity', 'Gear Durability', 'Gear Feedback Loop'],
   },
   {
-    id: 'dict_negotiation',
-    term: 'Price Negotiation & Haggling',
+    id: 'dict_detailed_commissions',
+    term: 'Detailed Multi-Item Commissions & Buyer Classes',
     category: 'Economy & Auctions',
-    shortTag: 'Counter-Offer Risk',
+    shortTag: '1–3 Units · Exact Specs',
     definition:
-      'When selling directly to customers at your 3D shop counter or settling merchant deals, you may accept the fair bid or counter-haggle for higher margins. Success depends on customer Relationship Score, Guild Tax Discounts, and hired Merchant skill—pushing too greedily causes walkouts and liking penalties.',
+      'Every visiting shop customer places a detailed commission naming their expected RPG Class (Warrior, Rogue, Mage, Paladin, Ranger, or Miner Captain), exact Blueprint, required quantity (1 to 3 items), minimum Quality tier, minimum Primary Stat, minimum Durability, optional Weight cap, and optional Desired Element. Delivering matching gear earns per-item gold (+25% for exact blueprint matches) plus a multi-item Completion Bonus and Fame.',
     formulaOrRule:
-      'Higher Relationship + Hired Merchants widen safe haggle margin · Rejection lowers customer liking.',
-    relatedTerms: ['Universal NPC Relationships', 'Four Employee Classes', 'First-Person 3D Shop'],
+      'Deliverable only if Type/Blueprint, Quality, Primary Stat, Durability, Weight & Element checks all pass.',
+    relatedTerms: ['Customer Stay Timer', 'Characteristic & Buyer-Fit Pricing', 'Finished Gear Vault'],
+  },
+  {
+    id: 'dict_customer_stay_timer',
+    term: 'Persistent Shop Customer & 1-Hour Stay Timer',
+    category: 'Economy & Auctions',
+    shortTag: '60m Window Across Tabs',
+    definition:
+      'The visiting customer at your counter persists in global workshop state—switching to the Forge Bench, Blueprints Tech Tree, or Materials never despawns or replaces them. Each customer waits for 1 in-game hour (60 minutes) before departing for the next patron, giving you time to inspect specs, craft their weapons, and return to deliver.',
+    formulaOrRule:
+      'Default Stay = 60 in-game minutes · Chat (+5m) and Gift Ale (+10m) extend stay up to 60m.',
+    relatedTerms: ['Time Speed Controls', 'Detailed Multi-Item Commissions', 'Chat & Gift Limits'],
   },
 
   // =========================================================================
@@ -482,25 +493,47 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'NPCs, Staff & Guilds',
     shortTag: 'All 6 Character Roles',
     definition:
-      'Customers, Independent Merchants, Miners, Hunters, Employees, and Guild Envoys all carry modular portraits, distinct personalities, liking scores, and multi-chapter story arcs. Fair pricing, timely deliveries, and high-quality gear grow your Total Realm Fame and attract wealthier patrons.',
+      'Customers, Independent Merchants, Miners, Hunters, Employees, and Guild Envoys all carry modular portraits, distinct personalities, liking scores, and multi-chapter story arcs. Fulfilling commissions on spec, trading fairly, and building Guild standing grow your Total Realm Fame and attract higher-tier patrons.',
     formulaOrRule:
-      'Total Fame grows from Epic+ forging, Grand Auctions, Guild Contracts, Expeditions & Biome victories.',
-    relatedTerms: ['Price Negotiation', 'Grand Forge Auction', 'Four Employee Classes'],
+      'Total Fame grows from Commissions, Epic+ forging, Grand Auctions, Guild Contracts & Expeditions.',
+    relatedTerms: ['Chat & Gift Limits', 'Grand Forge Auction', 'Four Employee Classes'],
+  },
+  {
+    id: 'dict_social_limits',
+    term: 'Chat, Greet & Gift Limits (Anti-Farm Rule)',
+    category: 'NPCs, Staff & Guilds',
+    shortTag: 'Daily & Visit Caps',
+    definition:
+      'Social actions cannot be spammed endlessly for infinite Trust. Shop Counter customers allow up to 2 Chat & Greet interactions (+4 Trust, +5m stay each) and 1 Gift Ale (-30g, +18 Trust, +10m stay) per visit; wandering Town NPCs allow 2 Chats and 1 Gift per day; NPC Studio social actions cap at 3 interactions per NPC each day.',
+    formulaOrRule:
+      'Counter = 2 Chats + 1 Gift/Visit · Town NPC = 2 Chats + 1 Gift/Day · NPC Studio = 3 Social Actions/Day.',
+    relatedTerms: ['Universal NPC Relationships', 'Persistent Shop Customer'],
   },
 
   // =========================================================================
   // PROGRESSION & ENDLESS
   // =========================================================================
   {
+    id: 'dict_time_controls',
+    term: 'Time Speed Controls (Pause · 1× · 2×) & Shop Hours',
+    category: 'Progression & Endless',
+    shortTag: '0× · 1× · 2× Clock',
+    definition:
+      'A live workshop clock ticks from 08:00 AM to 10:00 PM across every screen. Use the Time Speed bar at the top to Pause (0×) while browsing blueprints or forging complex orders, run Normal (1× = 1 in-game min/sec), or Fast-Forward (2× = 2 in-game min/sec). Reaching 10:00 PM automatically settles the End-of-Day Ledger.',
+    formulaOrRule:
+      'Shop Day = 08:00 AM → 10:00 PM · Pause (0×) freezes both the day clock and the 60m customer countdown.',
+    relatedTerms: ['Persistent Shop Customer', 'Daily Upkeep', 'Research Workstation'],
+  },
+  {
     id: 'dict_first_person_shop',
     term: 'First-Person 3D Shop & Interactive Stations',
     category: 'Progression & Endless',
     shortTag: 'Walkable Smithy',
     definition:
-      'Step inside your workshop and storefront in 3D (WASD + Mouse Look or Touch Controls). Interact directly with the Anvil/Forge to craft, Storage Chest for your Gear Vault & Material Silo, Display Shelves to stock items, Shop Counter & wandering Customers to sell or haggle, Dictionary Tome for rules, and the Ledger Board to end the day.',
+      'Step inside your workshop and storefront in 3D (WASD + Mouse Look or Touch Controls). Interact with the Drafting Desk to open the 21-Branch Research Tech Tree, Storage Chest for your owned Material Silo & Gear Vault, Forge Anvil to craft, Display Pedestals for Set bundles, Shop Counter for timed multi-item commissions, Dictionary Tome for rules, and Alder’s Town Armory outside.',
     formulaOrRule:
-      'Walking between stations reflects your exact Workshop Planner layout & active customers.',
-    relatedTerms: ['Workshop Floor Layout', 'Daily Upkeep', 'Price Negotiation'],
+      'Walking between stations reflects your exact Workshop Planner layout, active customer & live time clock.',
+    relatedTerms: ['Workshop Floor Layout', 'Research Workstation', 'Owned-Only Storage Chest'],
   },
   {
     id: 'dict_gear_feedback',

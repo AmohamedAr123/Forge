@@ -4,7 +4,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  FlaskConical,
   Hammer,
+  LayoutGrid,
   Lock,
   ScrollText,
   Search,
@@ -12,8 +14,9 @@ import {
   X,
 } from 'lucide-react';
 import { EquipmentSvg } from '../components/EquipmentSvg';
+import { ResearchTechTree } from '../components/ResearchTechTree';
 import { useGameState } from '../context/GameStateContext';
-import { ALL_BLUEPRINTS, EQUIPMENT_TYPES, STARTER_BLUEPRINTS } from '../data/blueprints';
+import { ALL_BLUEPRINTS, EQUIPMENT_TYPES } from '../data/blueprints';
 import { EQUIPMENT_SETS } from '../data/materials';
 import type { Blueprint, BlueprintTier, EquipmentTypeId } from '../types/wiki';
 
@@ -48,6 +51,9 @@ export function BlueprintsView({
     cancelResearch,
     advanceDay,
   } = useGameState();
+  const [viewMode, setViewMode] = useState<'tree' | 'catalog'>(() =>
+    initialBlueprintId ? 'catalog' : 'tree'
+  );
   const [selectedType, setSelectedType] = useState<'all' | EquipmentTypeId>('all');
   const [tierFilter, setTierFilter] = useState<'All' | BlueprintTier>('All');
   const [onlySets, setOnlySets] = useState(false);
@@ -67,6 +73,7 @@ export function BlueprintsView({
     if (initialBlueprintId) {
       const found = ALL_BLUEPRINTS.find((b) => b.id === initialBlueprintId);
       if (found) {
+        setViewMode('catalog');
         setSelectedBlueprint(found);
         setSelectedType(found.typeId);
         setTierFilter('All');
@@ -171,118 +178,151 @@ export function BlueprintsView({
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
-          {(
-            [
-              { typeId: 'daggers', name: 'Abyssal Shadowfang', silhouette: 'Shadowfang' },
-              { typeId: 'shortswords', name: 'Sovereign Gladius', silhouette: 'Gladius' },
-              { typeId: 'longswords', name: 'Celestial Flamberge', silhouette: 'Flamberge' },
-              { typeId: 'pickaxes', name: 'Astral Vein-Breaker', silhouette: 'Mattock' },
-              { typeId: 'greatswords', name: 'Abyss-Reaver Odachi', silhouette: 'Odachi' },
-            ] as const
-          ).map((item, idx) => (
-            <EquipmentSvg
-              key={`${item.typeId}-${idx}`}
-              typeId={item.typeId}
-              name={item.name}
-              silhouette={item.silhouette}
-              tier="Mythic"
-              className="w-12 h-12"
-            />
-          ))}
+        <div className="flex flex-col items-start lg:items-end gap-3 shrink-0">
+          <div className="inline-flex items-center gap-1 rounded-lg border border-slate-400/20 bg-[#0D1017] p-1">
+            <button
+              onClick={() => setViewMode('tree')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
+                viewMode === 'tree'
+                  ? 'bg-sky-500 text-[#0B0D11]'
+                  : 'text-stone-300 hover:text-stone-100'
+              }`}
+            >
+              <FlaskConical className="w-3.5 h-3.5" />
+              <span>Research Tech Tree</span>
+            </button>
+            <button
+              onClick={() => setViewMode('catalog')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
+                viewMode === 'catalog'
+                  ? 'bg-amber-500 text-[#0B0D11]'
+                  : 'text-stone-300 hover:text-stone-100'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span>Full Catalog ({ALL_BLUEPRINTS.length})</span>
+            </button>
+          </div>
+          <div className="flex items-center gap-2.5">
+            {(
+              [
+                { typeId: 'daggers', name: 'Abyssal Shadowfang', silhouette: 'Shadowfang' },
+                { typeId: 'shortswords', name: 'Sovereign Gladius', silhouette: 'Gladius' },
+                { typeId: 'longswords', name: 'Celestial Flamberge', silhouette: 'Flamberge' },
+                { typeId: 'pickaxes', name: 'Astral Vein-Breaker', silhouette: 'Mattock' },
+                { typeId: 'greatswords', name: 'Abyss-Reaver Odachi', silhouette: 'Odachi' },
+              ] as const
+            ).map((item, idx) => (
+              <EquipmentSvg
+                key={`${item.typeId}-${idx}`}
+                typeId={item.typeId}
+                name={item.name}
+                silhouette={item.silhouette}
+                tier="Mythic"
+                className="w-12 h-12"
+              />
+            ))}
+          </div>
         </div>
       </section>
 
-      {/* Active Time-Based Research Queue Bar */}
-      <section className="rounded-xl border border-sky-500/25 bg-[#12151C] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-2 flex-1 min-w-0">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="inline-flex items-center gap-1.5 font-mono uppercase tracking-wider text-sky-300 font-semibold">
-              <Clock className="w-3.5 h-3.5" />
-              Active Research Bench (Day {state.day})
-            </span>
-            <span className="text-stone-500">·</span>
-            <span className="font-mono text-amber-300">
-              +{dailyResearchEffortPerDay} Effort/Day
-            </span>
-            <span className="text-stone-400">
-              (Desk Focus {synergies.researchBonusPct >= 0 ? `+${synergies.researchBonusPct}%` : `${synergies.researchBonusPct}%`} · {state.workers.filter((w) => w.role === 'blacksmith').length} Blacksmiths)
-            </span>
-          </div>
-
-          {state.activeResearch ? (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-3 text-xs">
-                <span className="font-semibold text-[#F3EFE6] truncate">
-                  Researching: {state.activeResearch.name}
+      {viewMode === 'tree' ? (
+        <ResearchTechTree
+          initialTypeId={selectedType === 'all' ? 'longswords' : selectedType}
+          onSendToForge={onSendToSimulator}
+        />
+      ) : (
+        <>
+          {/* Active Time-Based Research Queue Bar */}
+          <section className="rounded-xl border border-sky-500/25 bg-[#12151C] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-2 flex-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-mono uppercase tracking-wider text-sky-300 font-semibold">
+                  <Clock className="w-3.5 h-3.5" />
+                  Active Research Bench (Day {state.day})
                 </span>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="font-mono tabular-nums text-sky-300">
-                    {state.activeResearch.accumulatedEffort} / {state.activeResearch.requiredEffort} Effort ({activePct}%)
-                  </span>
-                  <button
-                    onClick={() => cancelResearch(state.activeResearch!.blueprintId)}
-                    className="p-1 rounded bg-[#181C24] text-stone-400 hover:text-rose-300 cursor-pointer"
-                    title="Cancel & refund 50%"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                <span className="text-stone-500">·</span>
+                <span className="font-mono text-amber-300">
+                  +{dailyResearchEffortPerDay} Effort/Day
+                </span>
+                <span className="text-stone-400">
+                  (Desk Focus {synergies.researchBonusPct >= 0 ? `+${synergies.researchBonusPct}%` : `${synergies.researchBonusPct}%`} · {state.workers.filter((w) => w.role === 'blacksmith').length} Blacksmiths)
+                </span>
               </div>
-              <div className="h-2 rounded-full bg-[#0B0D11] overflow-hidden border border-slate-400/15">
-                <div
-                  className="h-full bg-sky-400 transition-all"
-                  style={{ width: `${activePct}%` }}
-                />
-              </div>
-              {state.researchQueue.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] text-stone-400">
-                  <span>Queued:</span>
-                  {state.researchQueue.map((q) => (
-                    <span
-                      key={q.blueprintId}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#181C24] border border-slate-400/15 text-stone-200"
-                    >
-                      <span>{q.name}</span>
-                      <button
-                        onClick={() => cancelResearch(q.blueprintId)}
-                        className="text-stone-400 hover:text-rose-300 cursor-pointer"
-                        title="Remove from queue"
-                      >
-                        ×
-                      </button>
+
+              {state.activeResearch ? (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-3 text-xs">
+                    <span className="font-semibold text-[#F3EFE6] truncate">
+                      Researching: {state.activeResearch.name}
                     </span>
-                  ))}
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono tabular-nums text-sky-300">
+                        {state.activeResearch.accumulatedEffort} / {state.activeResearch.requiredEffort} Effort ({activePct}%)
+                      </span>
+                      <button
+                        onClick={() => cancelResearch(state.activeResearch!.blueprintId)}
+                        className="p-1 rounded bg-[#181C24] text-stone-400 hover:text-rose-300 cursor-pointer"
+                        title="Cancel & refund 50%"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="h-2 rounded-full bg-[#0B0D11] overflow-hidden border border-slate-400/15">
+                    <div
+                      className="h-full bg-sky-400 transition-all"
+                      style={{ width: `${activePct}%` }}
+                    />
+                  </div>
+                  {state.researchQueue.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] text-stone-400">
+                      <span>Queued:</span>
+                      {state.researchQueue.map((q) => (
+                        <span
+                          key={q.blueprintId}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#181C24] border border-slate-400/15 text-stone-200"
+                        >
+                          <span>{q.name}</span>
+                          <button
+                            onClick={() => cancelResearch(q.blueprintId)}
+                            className="text-stone-400 hover:text-rose-300 cursor-pointer"
+                            title="Remove from queue"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
+              ) : (
+                <p className="text-xs text-stone-400">
+                  No blueprint currently in study. Select any locked blueprint on the right to start daily research instead of skipping time.
+                </p>
               )}
             </div>
-          ) : (
-            <p className="text-xs text-stone-400">
-              No blueprint currently in study. Select any locked blueprint on the right to start daily research instead of skipping time.
-            </p>
-          )}
-        </div>
 
-        <div className="flex flex-col sm:items-end gap-1.5 shrink-0">
-          <button
-            onClick={() => {
-              advanceDay();
-              setResearchFeedback(
-                `Advanced to Day ${state.day + 1}: settled ${dailyWageTotal}g wages + ${dailyHearthUpkeep.goldCost}g hearth upkeep and applied +${dailyResearchEffortPerDay} research effort.`
-              );
-            }}
-            className="px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-[#0B0D11] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
-          >
-            Advance 1 Day (+{dailyResearchEffortPerDay} Effort &amp; Settle Ledger)
-          </button>
-          <span className="text-[11px] font-mono text-stone-400">
-            Daily Upkeep: {dailyWageTotal}g wages + ~{dailyHearthUpkeep.goldCost}g hearth
-          </span>
-        </div>
-      </section>
+            <div className="flex flex-col sm:items-end gap-1.5 shrink-0">
+              <button
+                onClick={() => {
+                  advanceDay();
+                  setResearchFeedback(
+                    `Advanced to Day ${state.day + 1}: settled ${dailyWageTotal}g wages + ${dailyHearthUpkeep.goldCost}g hearth upkeep and applied +${dailyResearchEffortPerDay} research effort.`
+                  );
+                }}
+                className="px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-[#0B0D11] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Advance 1 Day (+{dailyResearchEffortPerDay} Effort &amp; Settle Ledger)
+              </button>
+              <span className="text-[11px] font-mono text-stone-400">
+                Daily Upkeep: {dailyWageTotal}g wages + ~{dailyHearthUpkeep.goldCost}g hearth
+              </span>
+            </div>
+          </section>
 
-      {/* Main 3-Column Browser */}
-      <div className="grid lg:grid-cols-12 gap-6 items-start">
+          {/* Main 3-Column Browser */}
+          <div className="grid lg:grid-cols-12 gap-6 items-start">
         {/* Left: 20 Equipment Types Sidebar */}
         <aside className="lg:col-span-3 rounded-xl border border-amber-500/15 bg-[#12151C] p-4 space-y-3">
           <div className="flex items-center justify-between px-2">
@@ -693,6 +733,8 @@ export function BlueprintsView({
           </div>
         </aside>
       </div>
+        </>
+      )}
     </div>
   );
 }

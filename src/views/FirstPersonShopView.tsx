@@ -7,6 +7,8 @@ import {
   CheckCircle2,
   Coins,
   Crown,
+  FastForward,
+  FlaskConical,
   Gamepad2,
   Gavel,
   Gift,
@@ -14,10 +16,13 @@ import {
   Layers,
   MessageSquare,
   MousePointerClick,
+  Pause,
+  Play,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
   Store,
+  Timer,
   Wrench,
   X,
   Zap,
@@ -32,12 +37,19 @@ import {
 } from '../components/FirstPersonShop3D';
 import { MaterialIconSvg } from '../components/MaterialIconSvg';
 import { NpcPortraitSvg } from '../components/NpcPortraitSvg';
-import { useGameState, type VaultGearItem } from '../context/GameStateContext';
+import { ResearchTechTree } from '../components/ResearchTechTree';
+import {
+  evaluateCommissionItemMatch,
+  formatShopClock,
+  PURITY_ORDER,
+  useGameState,
+  type VaultGearItem,
+} from '../context/GameStateContext';
 import { ALL_BLUEPRINTS } from '../data/blueprints';
 import { GAME_DICTIONARY, type DictionaryCategory } from '../data/dictionary';
 import { EQUIPMENT_SETS, MATERIALS } from '../data/materials';
-import { generateRandomNpc, getRelationshipTierLabel, type GeneratedNpc } from '../data/npcParts';
-import type { EquipmentSet, QualityClassId } from '../types/wiki';
+import { getRelationshipTierLabel, type GeneratedNpc } from '../data/npcParts';
+import type { Blueprint, EquipmentSet, EquipmentTypeId, QualityClassId } from '../types/wiki';
 
 export type ShopRouteTarget =
   | 'shop'
@@ -58,6 +70,7 @@ interface FirstPersonShopViewProps {
   onBuyGear: (item: Omit<PurchasedGearItem, 'boughtDay'>) => boolean;
   onAdjustStats: (deltaGold: number, deltaFame: number, advanceDay?: boolean) => void;
   onNavigateView: (target: ShopRouteTarget) => void;
+  onSendToForge?: (blueprint: Blueprint) => void;
 }
 
 const DICT_CATEGORIES: ('All' | DictionaryCategory)[] = [
@@ -70,14 +83,6 @@ const DICT_CATEGORIES: ('All' | DictionaryCategory)[] = [
   'Progression & Endless',
 ];
 
-const VISITOR_REQUESTS = [
-  { item: 'High-Carbon Longsword', typeHint: 'longswords', baseOffer: 145, note: 'Wants reliable edge sharpness for Frostpeak patrols.' },
-  { item: 'Embersteel Spear', typeHint: 'spears', baseOffer: 265, note: 'Seeking fire affinity and balanced reach for Cinder Rift.' },
-  { item: 'Astrolabe Arcane Orb', typeHint: 'orbs', baseOffer: 340, note: 'Requests low instability and resonant sapphire/quartz weave.' },
-  { item: 'Ironbark Kite Shield', typeHint: 'shields', baseOffer: 175, note: 'Needs splinter-proof poise for front-line vanguard duty.' },
-  { item: 'Mithril Shadow Dagger', typeHint: 'daggers', baseOffer: 310, note: 'Demands featherweight craft under 0.9 kg for silent strikes.' },
-];
-
 const STORE_CLASSES: QualityClassId[] = ['Common', 'Uncommon', 'Rare', 'Very Rare', 'Epic'];
 
 export function FirstPersonShopView({
@@ -88,8 +93,8 @@ export function FirstPersonShopView({
   externalModalOpen = false,
   onBuyMaterial,
   onBuyGear,
-  onAdjustStats,
   onNavigateView,
+  onSendToForge,
 }: FirstPersonShopViewProps) {
   const {
     state,
@@ -100,6 +105,7 @@ export function FirstPersonShopView({
     dailyHearthUpkeep,
     guildTaxDiscountPct,
     dispatch,
+    setTimeSpeed,
     advanceDay,
     buyMaterial,
     sellMaterial,
@@ -184,15 +190,11 @@ export function FirstPersonShopView({
   const [dictCat, setDictCat] = useState<'All' | DictionaryCategory>('All');
 
   const [counterOpen, setCounterOpen] = useState(false);
-  const [visitorSeed, setVisitorSeed] = useState(101);
-  const [visitorNpc, setVisitorNpc] = useState<GeneratedNpc>(() =>
-    generateRandomNpc('Customer / Adventurer')
-  );
-  const [askPrice, setAskPrice] = useState(150);
-  const [orderFulfilled, setOrderFulfilled] = useState(false);
   const [counterFeedback, setCounterFeedback] = useState<string | null>(null);
+  const [researchModalOpen, setResearchModalOpen] = useState(false);
+  const [researchFocusTypeId, setResearchFocusTypeId] = useState<EquipmentTypeId>('longswords');
 
-  // Outside Town Store & Satchel
+  // Outside Town Store & Storage Chest
   const [outsideStoreOpen, setOutsideStoreOpen] = useState(false);
   const [storeTab, setStoreTab] = useState<'materials' | 'gear' | 'satchel'>('materials');
   const [storeSearch, setStoreSearch] = useState('');
@@ -203,6 +205,9 @@ export function FirstPersonShopView({
   const [townFeedback, setTownFeedback] = useState<string | null>(null);
   const [ledgerOpen, setLedgerOpen] = useState(false);
 
+  const activeCustomer = state.activeCustomer;
+  const orderFulfilled = activeCustomer.completed;
+
   const anyModalOpen =
     dictionaryOpen ||
     counterOpen ||
@@ -210,15 +215,12 @@ export function FirstPersonShopView({
     activeTownNpc !== null ||
     settingsOpen ||
     ledgerOpen ||
+    researchModalOpen ||
     externalModalOpen;
 
-  const currentRequest = VISITOR_REQUESTS[visitorSeed % VISITOR_REQUESTS.length];
-
   useEffect(() => {
-    setAskPrice(currentRequest.baseOffer);
-    setOrderFulfilled(false);
     setCounterFeedback(null);
-  }, [visitorSeed, currentRequest.baseOffer]);
+  }, [activeCustomer.id]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -229,6 +231,8 @@ export function FirstPersonShopView({
         setOutsideStoreOpen(false);
         setActiveTownNpc(null);
         setSettingsOpen(false);
+        setLedgerOpen(false);
+        setResearchModalOpen(false);
         relockRef.current?.();
       }
     };
@@ -347,6 +351,7 @@ export function FirstPersonShopView({
     setActiveTownNpc(null);
     setSettingsOpen(false);
     setLedgerOpen(false);
+    setResearchModalOpen(false);
     relockRef.current?.();
   };
 
@@ -365,9 +370,12 @@ export function FirstPersonShopView({
     } else if (id === 'forge_anvil') {
       onNavigateView('sandbox');
     } else if (id === 'drafting_desk') {
-      onNavigateView('blueprints');
+      setResearchFocusTypeId(activeCustomer.typeId);
+      setResearchModalOpen(true);
     } else if (id === 'material_chest') {
-      onNavigateView('materials');
+      setStoreTab('satchel');
+      setStoreFeedback(null);
+      setOutsideStoreOpen(true);
     } else if (id === 'display_pedestal') {
       setStoreTab('satchel');
       setStoreFeedback(null);
@@ -377,62 +385,20 @@ export function FirstPersonShopView({
     }
   };
 
-  const handleHaggleSell = () => {
-    if (orderFulfilled) {
-      setCounterFeedback(
-        `${visitorNpc.name}'s commission is already fulfilled. Invite the Next Visitor to continue trading.`
-      );
+  const handleDeliverCommissionItem = (item: VaultGearItem) => {
+    if (orderFulfilled) return;
+    const check = evaluateCommissionItemMatch(item, activeCustomer);
+    if (!check.canDeliver) {
+      setCounterFeedback(`Cannot deliver ${item.name}: ${check.reasons.join(' · ')}.`);
       return;
     }
-
-    const ratio = askPrice / currentRequest.baseOffer;
-    const relBonus = Math.max(0, visitorNpc.relationshipScore) / 200;
-    const maxWilling = 1.15 + relBonus;
-
-    if (ratio <= maxWilling) {
-      const gainedFame = ratio <= 1.0 ? 14 : 7;
-      setOrderFulfilled(true);
-      onAdjustStats(askPrice, gainedFame, true);
-      setVisitorNpc((prev) => ({
-        ...prev,
-        relationshipScore: Math.min(100, prev.relationshipScore + (ratio <= 0.95 ? 16 : 8)),
-      }));
-      setCounterFeedback(
-        `Deal struck! Sold ${currentRequest.item} for ${askPrice}g (+${gainedFame} Fame). Click "Next Visitor" to welcome the next patron.`
-      );
-    } else {
-      setVisitorNpc((prev) => ({
-        ...prev,
-        relationshipScore: Math.max(-100, prev.relationshipScore - 12),
-      }));
-      setCounterFeedback(
-        `${visitorNpc.name} scoffed at ${askPrice}g (-12 Trust). Lower your asking price or offer a gift.`
-      );
-    }
-  };
-
-  const handleSellVaultItemToVisitor = (item: VaultGearItem) => {
-    if (orderFulfilled || item.assignedToWorkerId) return;
-    const matchesRequest = item.typeId === currentRequest.typeHint;
-    const trafficBonus = 1 + synergies.shopTrafficPct / 100;
-    const trustBonus = 1 + Math.max(0, visitorNpc.relationshipScore) / 400;
-    const marketMult = activeMarketEventSpec.sellTypeMultipliers[item.typeId] ?? 1.0;
-    const guildBonus = 1 + guildTaxDiscountPct / 200;
-    const matchMult = matchesRequest ? 1.25 : 1.0;
-    const saleGold = Math.max(
-      12,
-      Math.round(item.estimatedValue * trafficBonus * trustBonus * matchMult * marketMult * guildBonus)
-    );
-    const fameGain = item.auctionEligible ? 18 : matchesRequest ? 12 : 6;
-
-    sellVaultGear(item.id, saleGold, fameGain, true);
-    setOrderFulfilled(true);
-    setVisitorNpc((prev) => ({
-      ...prev,
-      relationshipScore: Math.min(100, prev.relationshipScore + (matchesRequest ? 15 : 8)),
-    }));
+    const nextDeliveredCount = activeCustomer.deliveredGearIds.length + 1;
+    const willComplete = nextDeliveredCount >= activeCustomer.requiredQty;
+    dispatch({ type: 'DELIVER_COMMISSION_ITEM', gearId: item.id });
     setCounterFeedback(
-      `Delivered ${item.name} to ${visitorNpc.name} for ${saleGold}g (+${fameGain} Fame · ${activeMarketEventSpec.name}) and settled Day ${day}!`
+      willComplete
+        ? `Commission complete! Delivered ${item.name} (${nextDeliveredCount}/${activeCustomer.requiredQty}) to ${activeCustomer.npc.name} for full payout + ${activeCustomer.bonusGoldOnCompletion}g completion bonus (+${activeCustomer.bonusFame} Fame)!`
+        : `Delivered ${item.name} (${nextDeliveredCount}/${activeCustomer.requiredQty}) to ${activeCustomer.npc.name}. Forge ${activeCustomer.requiredQty - nextDeliveredCount} more to earn the +${activeCustomer.bonusGoldOnCompletion}g completion bonus.`
     );
   };
 
@@ -484,47 +450,82 @@ export function FirstPersonShopView({
     );
   };
 
+  const handleChatCustomer = () => {
+    if (activeCustomer.chatCount >= 2) {
+      setCounterFeedback(
+        `${activeCustomer.npc.name} has already chatted twice this visit (2/2 limit). Focus on fulfilling the commission!`
+      );
+      return;
+    }
+    dispatch({ type: 'CHAT_CUSTOMER' });
+    setCounterFeedback(
+      `${activeCustomer.npc.name} enjoyed the conversation (+4 Trust, +5m stay · ${activeCustomer.chatCount + 1}/2 chats used this visit).`
+    );
+  };
+
   const handleGiveGift = () => {
+    if (activeCustomer.giftGiven) {
+      setCounterFeedback(`${activeCustomer.npc.name} already received hospitality this visit.`);
+      return;
+    }
     if (gold < 30) {
       setCounterFeedback('You need 30g for a whetstone & ale hospitality gift.');
       return;
     }
-    onAdjustStats(-30, 5, false);
-    setVisitorNpc((prev) => ({
-      ...prev,
-      relationshipScore: Math.min(100, prev.relationshipScore + 18),
-    }));
-    setCounterFeedback(`${visitorNpc.name} appreciated the hospitality (+18 Trust, +5 Fame).`);
+    dispatch({ type: 'GIFT_CUSTOMER' });
+    setCounterFeedback(
+      `${activeCustomer.npc.name} appreciated the hospitality (+18 Trust, +5 Fame, +10m stay).`
+    );
   };
 
   const handleNextVisitor = () => {
-    const nextSeed = visitorSeed + 37;
-    setVisitorSeed(nextSeed);
-    setOrderFulfilled(false);
-    setVisitorNpc(generateRandomNpc('Customer / Adventurer'));
+    dispatch({ type: 'NEXT_CUSTOMER' });
+    setCounterFeedback('Welcomed the next guild patron to your counter (1h stay timer reset).');
   };
+
+  const townNpcKey = activeTownNpc ? `${day}_${activeTownNpc.name}` : '';
+  const townChatsUsed = townNpcKey ? state.dailyNpcChats[townNpcKey] ?? 0 : 0;
+  const townGiftsUsed = townNpcKey ? state.dailyNpcGifts[townNpcKey] ?? 0 : 0;
+  const townNpcTrustScore = activeTownNpc
+    ? state.townNpcTrust[townNpcKey] ?? activeTownNpc.relationshipScore
+    : 0;
 
   const handleTownChat = () => {
     if (!activeTownNpc) return;
-    setActiveTownNpc((prev) =>
-      prev ? { ...prev, relationshipScore: Math.min(100, prev.relationshipScore + 3) } : null
-    );
+    if (townChatsUsed >= 2) {
+      setTownFeedback(
+        `${activeTownNpc.name} needs to return to town duties (2/2 daily chats reached).`
+      );
+      return;
+    }
+    dispatch({
+      type: 'TOWN_NPC_CHAT',
+      npcKey: townNpcKey,
+      currentScore: activeTownNpc.relationshipScore,
+    });
     setTownFeedback(
-      `${activeTownNpc.name} shared news from ${activeTownNpc.guildAffiliation} (+3 Trust).`
+      `${activeTownNpc.name} shared news from ${activeTownNpc.guildAffiliation} (+3 Trust · ${townChatsUsed + 1}/2 today).`
     );
   };
 
   const handleTownGift = () => {
     if (!activeTownNpc) return;
+    if (townGiftsUsed >= 1) {
+      setTownFeedback(`${activeTownNpc.name} already received a gift from you today (1/1 limit).`);
+      return;
+    }
     if (gold < 30) {
       setTownFeedback('You need 30g to gift travelers supplies & ale.');
       return;
     }
-    onAdjustStats(-30, 5, false);
-    setActiveTownNpc((prev) =>
-      prev ? { ...prev, relationshipScore: Math.min(100, prev.relationshipScore + 18) } : null
+    dispatch({
+      type: 'TOWN_NPC_GIFT',
+      npcKey: townNpcKey,
+      currentScore: activeTownNpc.relationshipScore,
+    });
+    setTownFeedback(
+      `${activeTownNpc.name} warmly accepted your gift (+18 Trust, +5 Fame · 1/1 today).`
     );
-    setTownFeedback(`${activeTownNpc.name} warmly accepted your gift (+18 Trust, +5 Fame).`);
   };
 
   const featuredMaterials = useMemo(() => MATERIALS.slice(0, 6), []);
@@ -589,7 +590,7 @@ export function FirstPersonShopView({
         }}
         onHoverChange={setHoveredInfo}
         onInteract={handleStationInteract}
-        npcTraits={visitorNpc.traits}
+        npcTraits={activeCustomer.npc.traits}
       />
 
       {/* Center Reticle Crosshair */}
@@ -603,9 +604,9 @@ export function FirstPersonShopView({
         />
       </div>
 
-      {/* Top-Left Player Status HUD + Ledger + Satchel Trigger */}
-      <div className="absolute top-2.5 left-2.5 z-20 flex flex-wrap items-center gap-2 pointer-events-auto">
-        <div className="rounded-lg border border-slate-400/20 bg-[#12151C] px-3 py-1.5 sm:px-3.5 sm:py-2 flex items-center gap-3 text-xs shadow-lg">
+      {/* Top-Left Player Status HUD + Time Controls + Customer Timer + Ledger + Storage */}
+      <div className="absolute top-2.5 left-2.5 z-20 flex flex-wrap items-center gap-2 pointer-events-auto max-w-[calc(100%-220px)]">
+        <div className="rounded-lg border border-slate-400/20 bg-[#12151C] px-3 py-1.5 sm:px-3.5 sm:py-2 flex items-center gap-2.5 text-xs shadow-lg">
           <div className="flex items-center gap-1">
             <Coins className="w-3.5 h-3.5 text-amber-400" />
             <span className="font-mono font-bold text-amber-300 tabular-nums">{gold}g</span>
@@ -613,15 +614,66 @@ export function FirstPersonShopView({
           <span className="text-stone-600">·</span>
           <div className="flex items-center gap-1">
             <Sparkles className="w-3.5 h-3.5 text-sky-400" />
-            <span className="hidden sm:inline text-stone-400">Fame</span>
             <span className="font-mono font-semibold text-[#F3EFE6] tabular-nums">{fame}</span>
           </div>
           <span className="text-stone-600">·</span>
-          <div>
-            <span className="text-stone-400">Day</span>{' '}
-            <span className="font-mono font-semibold text-[#F3EFE6] tabular-nums">{day}</span>
+          <div className="font-mono text-[#F3EFE6] tabular-nums">
+            Day {day} · <span className="text-amber-300">{formatShopClock(state.shopClockMinutes)}</span>
           </div>
         </div>
+
+        {/* Time Speed Controls (Pause / 1x / 2x) */}
+        <div
+          className="inline-flex items-center gap-0.5 rounded-lg border border-slate-400/20 bg-[#12151C] p-1 shadow-lg"
+          title="Control Workshop Time Speed (Pause, Normal 1×, Fast 2×)"
+        >
+          {[
+            { speed: 0 as const, label: 'Pause', icon: Pause },
+            { speed: 1 as const, label: '1×', icon: Play },
+            { speed: 2 as const, label: '2×', icon: FastForward },
+          ].map((ctrl) => {
+            const Icon = ctrl.icon;
+            const active = state.timeSpeed === ctrl.speed;
+            return (
+              <button
+                key={ctrl.speed}
+                onClick={() => setTimeSpeed(ctrl.speed)}
+                className={`inline-flex items-center gap-1 px-2 min-h-[30px] rounded text-[11px] font-mono font-semibold transition-colors cursor-pointer ${
+                  active
+                    ? ctrl.speed === 0
+                      ? 'bg-rose-500/25 text-rose-200 border border-rose-500/40'
+                      : 'bg-amber-500 text-[#0B0D11]'
+                    : 'text-stone-400 hover:text-stone-100'
+                }`}
+              >
+                <Icon className="w-3 h-3" />
+                <span>{ctrl.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Persistent Customer Stay Timer Pill */}
+        <button
+          onClick={() => setCounterOpen(true)}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-[#12151C] hover:border-emerald-400 px-2.5 min-h-[38px] text-xs shadow-lg cursor-pointer"
+          title="Active Shop Counter Customer & Commission Timer"
+        >
+          <Timer className="w-3.5 h-3.5 text-emerald-400" />
+          <span className="font-medium text-[#F3EFE6] hidden md:inline">
+            {activeCustomer.npc.name}
+          </span>
+          <span className="text-[11px] font-mono text-amber-300">
+            {activeCustomer.requiredQty}× {activeCustomer.blueprintName}
+          </span>
+          <span
+            className={`font-mono text-[11px] tabular-nums ${
+              activeCustomer.remainingMinutes <= 12 ? 'text-rose-300' : 'text-emerald-300'
+            }`}
+          >
+            ({Math.max(1, Math.ceil(activeCustomer.remainingMinutes))}m)
+          </span>
+        </button>
 
         <button
           onClick={() => setLedgerOpen(true)}
@@ -637,7 +689,7 @@ export function FirstPersonShopView({
           ) : (
             <CalendarClock className="w-3.5 h-3.5 text-amber-400" />
           )}
-          <span className="hidden sm:inline">{activeMarketEventSpec.name}</span>
+          <span className="hidden lg:inline">{activeMarketEventSpec.name}</span>
           <span className="font-mono text-[11px] text-stone-300">
             (-{dailyWageTotal + dailyHearthUpkeep.goldCost}g/d)
           </span>
@@ -649,7 +701,7 @@ export function FirstPersonShopView({
             setOutsideStoreOpen(true);
           }}
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-400/20 bg-[#12151C] hover:border-amber-500/45 px-2.5 min-h-[38px] text-xs font-medium text-stone-200 shadow-lg cursor-pointer"
-          title="Inspect Material Silo, Finished Gear Vault, Set Pedestal & Auctions"
+          title="Inspect Owned Material Storage, Finished Gear Vault, Set Pedestal & Auctions"
         >
           <Backpack className="w-3.5 h-3.5 text-amber-400" />
           <span className="font-mono tabular-nums">
@@ -657,7 +709,19 @@ export function FirstPersonShopView({
           </span>
         </button>
 
-        <div className="hidden xl:block rounded-lg border border-slate-400/15 bg-[#12151C] px-3 py-2 text-[11px] text-stone-300">
+        <button
+          onClick={() => {
+            setResearchFocusTypeId(activeCustomer.typeId);
+            setResearchModalOpen(true);
+          }}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-[#12151C] hover:border-sky-400 px-2.5 min-h-[38px] text-xs font-medium text-sky-200 shadow-lg cursor-pointer"
+          title="Open Research Workstation & 21-Branch Tech Tree"
+        >
+          <FlaskConical className="w-3.5 h-3.5 text-sky-400" />
+          <span className="hidden xl:inline">Tech Tree</span>
+        </button>
+
+        <div className="hidden 2xl:block rounded-lg border border-slate-400/15 bg-[#12151C] px-3 py-2 text-[11px] text-stone-300">
           <span className="font-mono text-amber-300">WASD</span> Move ·{' '}
           <span className="font-mono text-amber-300">Click / F</span> Interact
         </div>
@@ -927,7 +991,7 @@ export function FirstPersonShopView({
                 {[
                   { id: 'materials' as const, label: 'Buy Materials' },
                   { id: 'gear' as const, label: 'Buy Forged Gear' },
-                  { id: 'satchel' as const, label: `Vault & Auctions (${vaultGear.length})` },
+                  { id: 'satchel' as const, label: `Storage & Vault (${vaultGear.length})` },
                 ].map((tab) => (
                   <button
                     key={tab.id}
@@ -1316,46 +1380,72 @@ export function FirstPersonShopView({
                   </div>
 
                   <div>
-                    <h3 className="text-xs font-mono uppercase tracking-wider text-amber-400 mb-2">
-                      Material Silo ({totalOwnedMaterialCount} units · Sell Excess Stock at Market Rates)
-                    </h3>
-                    <div className="grid sm:grid-cols-3 gap-2.5">
-                      {MATERIALS.filter((m) => (ownedMaterials[m.id] ?? 0) > 0).map((m) => {
-                        const eventMult =
-                          (activeMarketEventSpec.materialMultipliers[m.id] ?? 1.0) *
-                          (activeMarketEventSpec.familyMultipliers[m.family] ?? 1.0);
-                        const sellUnitPrice = Math.max(2, Math.round(m.baseMarketCost * 1.15 * eventMult));
-                        return (
-                          <div
-                            key={m.id}
-                            className="rounded-lg border border-slate-400/15 bg-[#181C24] p-2.5 flex items-center justify-between gap-2"
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <MaterialIconSvg material={m} className="w-9 h-9 shrink-0" />
-                              <div className="min-w-0">
-                                <div className="text-xs font-semibold text-[#F3EFE6] truncate">
-                                  {m.name}
-                                </div>
-                                <div className="text-xs font-mono text-amber-300">
-                                  Qty: {ownedMaterials[m.id]}
-                                </div>
-                              </div>
-                            </div>
-                            <button
-                              onClick={() => {
-                                const ok = sellMaterial(m.id, 1, sellUnitPrice);
-                                if (ok) {
-                                  setStoreFeedback(`Sold 1× ${m.name} for ${sellUnitPrice}g.`);
-                                }
-                              }}
-                              className="px-2 py-1 rounded bg-[#12151C] border border-amber-500/35 hover:border-amber-400 text-[10px] font-mono text-amber-300 shrink-0 cursor-pointer"
-                            >
-                              Sell 1 ({sellUnitPrice}g)
-                            </button>
-                          </div>
-                        );
-                      })}
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                      <h3 className="text-xs font-mono uppercase tracking-wider text-amber-400">
+                        Owned Material Storage ({totalOwnedMaterialCount} units in Silo)
+                      </h3>
+                      <span className="text-[11px] text-stone-400">
+                        Showing only materials you currently own
+                      </span>
                     </div>
+                    {totalOwnedMaterialCount === 0 ? (
+                      <div className="rounded-lg border border-slate-400/15 bg-[#0D1017] p-4 text-xs text-stone-400">
+                        Your Material Silo is empty. Run Miner/Hunter expeditions, fight in Biomes, or buy fallback supplies from Alder&apos;s Guild Armory.
+                      </div>
+                    ) : (
+                      <div className="grid sm:grid-cols-3 gap-2.5">
+                        {MATERIALS.filter((m) => (ownedMaterials[m.id] ?? 0) > 0).map((m) => {
+                          const eventMult =
+                            (activeMarketEventSpec.materialMultipliers[m.id] ?? 1.0) *
+                            (activeMarketEventSpec.familyMultipliers[m.family] ?? 1.0);
+                          const sellUnitPrice = Math.max(2, Math.round(m.baseMarketCost * 1.15 * eventMult));
+                          const buckets = state.materialPurities[m.id];
+                          return (
+                            <div
+                              key={m.id}
+                              className="rounded-lg border border-slate-400/15 bg-[#181C24] p-2.5 flex flex-col justify-between gap-2"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <MaterialIconSvg material={m} className="w-9 h-9 shrink-0" />
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-semibold text-[#F3EFE6] truncate">
+                                      {m.name}
+                                    </div>
+                                    <div className="text-xs font-mono text-amber-300">
+                                      Owned: {ownedMaterials[m.id]}
+                                    </div>
+                                  </div>
+                                </div>
+                                <button
+                                  onClick={() => {
+                                    const ok = sellMaterial(m.id, 1, sellUnitPrice);
+                                    if (ok) {
+                                      setStoreFeedback(`Sold 1× ${m.name} for ${sellUnitPrice}g.`);
+                                    }
+                                  }}
+                                  className="px-2 py-1 rounded bg-[#12151C] border border-amber-500/35 hover:border-amber-400 text-[10px] font-mono text-amber-300 shrink-0 cursor-pointer"
+                                >
+                                  Sell 1 ({sellUnitPrice}g)
+                                </button>
+                              </div>
+                              {buckets && (
+                                <div className="flex flex-wrap gap-1 pt-1 border-t border-slate-400/10">
+                                  {PURITY_ORDER.filter((p) => (buckets[p] ?? 0) > 0).map((p) => (
+                                    <span
+                                      key={p}
+                                      className="px-1.5 py-0.5 rounded bg-[#0D1017] text-[10px] font-mono text-stone-300"
+                                    >
+                                      {buckets[p]}× {p}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -1394,8 +1484,7 @@ export function FirstPersonShopView({
                     {activeTownNpc.role} · {activeTownNpc.guildAffiliation}
                   </div>
                   <div className="text-xs font-mono text-amber-300 tabular-nums">
-                    Trust: {activeTownNpc.relationshipScore} (
-                    {getRelationshipTierLabel(activeTownNpc.relationshipScore)})
+                    Trust: {townNpcTrustScore} ({getRelationshipTierLabel(townNpcTrustScore)})
                   </div>
                 </div>
               </div>
@@ -1422,16 +1511,18 @@ export function FirstPersonShopView({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     onClick={handleTownChat}
-                    className="px-3.5 min-h-[40px] rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0B0D11] text-xs font-semibold cursor-pointer"
+                    disabled={townChatsUsed >= 2}
+                    className="px-3.5 min-h-[40px] rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-45 text-[#0B0D11] text-xs font-semibold cursor-pointer"
                   >
-                    Chat &amp; Greet (+3 Trust)
+                    Chat &amp; Greet (+3 Trust · {townChatsUsed}/2)
                   </button>
                   <button
                     onClick={handleTownGift}
-                    className="inline-flex items-center gap-1.5 px-3 min-h-[40px] rounded-lg border border-slate-400/20 bg-[#181C24] hover:border-amber-500/45 text-xs text-stone-200 cursor-pointer"
+                    disabled={townGiftsUsed >= 1 || gold < 30}
+                    className="inline-flex items-center gap-1.5 px-3 min-h-[40px] rounded-lg border border-slate-400/20 bg-[#181C24] hover:border-amber-500/45 disabled:opacity-45 text-xs text-stone-200 cursor-pointer"
                   >
                     <Gift className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Gift Ale (-30g)</span>
+                    <span>Gift Ale (-30g · {townGiftsUsed}/1)</span>
                   </button>
                   <button
                     onClick={() => {
@@ -1449,80 +1540,208 @@ export function FirstPersonShopView({
         </div>
       )}
 
-      {/* IN-SHOP MODAL: VISITING CUSTOMER NPC & NEGOTIATION */}
+      {/* IN-SHOP MODAL: PERSISTENT VISITING CUSTOMER & DETAILED COMMISSION */}
       {counterOpen && (
         <div className="absolute inset-0 z-30 bg-[#07090D]/88 flex items-center justify-center p-2 sm:p-4">
-          <div className="w-full max-w-2xl max-h-[92dvh] rounded-xl border border-amber-500/35 bg-[#12151C] flex flex-col overflow-hidden shadow-2xl">
-            <div className="px-4 py-3 border-b border-slate-400/15 flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-2.5">
-                <Handshake className="w-5 h-5 text-amber-400" />
-                <div>
-                  <h2 className="font-display text-base sm:text-lg font-semibold text-[#F3EFE6]">
-                    Shop Counter Encounter
+          <div className="w-full max-w-3xl max-h-[92dvh] rounded-xl border border-amber-500/35 bg-[#12151C] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-4 py-3 border-b border-slate-400/15 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Handshake className="w-5 h-5 text-amber-400 shrink-0" />
+                <div className="min-w-0">
+                  <h2 className="font-display text-base sm:text-lg font-semibold text-[#F3EFE6] truncate">
+                    Shop Counter · {activeCustomer.title}
                   </h2>
-                  <p className="text-[11px] text-stone-400 hidden sm:block">
-                    Negotiate prices, gift hospitality, or invite the next guild traveler.
+                  <p className="text-[11px] text-stone-400 truncate">
+                    Customer stays for 1 hour ({Math.max(1, Math.ceil(activeCustomer.remainingMinutes))}m remaining) across tab changes
                   </p>
                 </div>
               </div>
               <button
                 onClick={closeAllModalsAndRelock}
-                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg border border-slate-400/20 text-stone-400 hover:text-stone-100 cursor-pointer"
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg border border-slate-400/20 text-stone-400 hover:text-stone-100 cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="p-4 sm:p-5 grid sm:grid-cols-12 gap-4 items-start overflow-y-auto">
-              <div className="sm:col-span-5 flex sm:flex-col items-center gap-3 rounded-lg border border-slate-400/15 bg-[#0D1017] p-3 sm:p-4">
-                <NpcPortraitSvg traits={visitorNpc.traits} className="w-20 h-20 sm:w-32 sm:h-32 shrink-0" />
-                <div className="sm:text-center space-y-1 min-w-0">
+              {/* Left: Customer Identity & Stay Timer */}
+              <div className="sm:col-span-4 flex flex-col items-center gap-3 rounded-lg border border-slate-400/15 bg-[#0D1017] p-3 sm:p-4">
+                <NpcPortraitSvg traits={activeCustomer.npc.traits} className="w-24 h-24 sm:w-28 sm:h-28 shrink-0" />
+                <div className="text-center space-y-1 min-w-0 w-full">
                   <div className="font-semibold text-sm text-[#F3EFE6] truncate">
-                    {visitorNpc.name}
+                    {activeCustomer.npc.name}
                   </div>
-                  <div className="text-xs text-stone-400">
-                    {visitorNpc.guildAffiliation} · {visitorNpc.personalities.join(' / ')}
+                  <div className="inline-block px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-[11px] font-mono text-amber-300">
+                    Class: {activeCustomer.expectedClass}
                   </div>
-                  <div className="text-xs font-mono text-amber-300 tabular-nums">
-                    Trust: {visitorNpc.relationshipScore} (
-                    {getRelationshipTierLabel(visitorNpc.relationshipScore)})
+                  <div className="text-[11px] text-stone-400">
+                    {activeCustomer.npc.guildAffiliation} · {activeCustomer.npc.personalities.join(' / ')}
                   </div>
+                  <div className="text-xs font-mono text-amber-300 tabular-nums pt-0.5">
+                    Trust: {activeCustomer.npc.relationshipScore} (
+                    {getRelationshipTierLabel(activeCustomer.npc.relationshipScore)})
+                  </div>
+                </div>
+
+                {/* 1-Hour Stay Countdown Bar */}
+                <div className="w-full space-y-1 pt-2 border-t border-slate-400/10">
+                  <div className="flex items-center justify-between text-[11px] font-mono">
+                    <span className="text-stone-400">Stay Timer</span>
+                    <span
+                      className={
+                        activeCustomer.remainingMinutes <= 12 ? 'text-rose-300' : 'text-emerald-300'
+                      }
+                    >
+                      {Math.max(1, Math.ceil(activeCustomer.remainingMinutes))} / {activeCustomer.maxStayMinutes}m
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-[#181C24] overflow-hidden">
+                    <div
+                      className={`h-full transition-all ${
+                        activeCustomer.remainingMinutes <= 12 ? 'bg-rose-400' : 'bg-emerald-400'
+                      }`}
+                      style={{
+                        width: `${Math.max(
+                          4,
+                          Math.min(100, (activeCustomer.remainingMinutes / activeCustomer.maxStayMinutes) * 100)
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="w-full grid grid-cols-1 gap-1.5 pt-1">
+                  <button
+                    onClick={handleChatCustomer}
+                    disabled={activeCustomer.chatCount >= 2}
+                    className="w-full min-h-[36px] rounded-lg border border-slate-400/20 bg-[#181C24] hover:border-amber-500/45 disabled:opacity-45 text-xs text-stone-200 cursor-pointer"
+                  >
+                    Chat &amp; Greet ({activeCustomer.chatCount}/2)
+                  </button>
+                  <button
+                    onClick={handleGiveGift}
+                    disabled={activeCustomer.giftGiven || gold < 30}
+                    className="w-full inline-flex items-center justify-center gap-1.5 min-h-[36px] rounded-lg border border-slate-400/20 bg-[#181C24] hover:border-amber-500/45 disabled:opacity-45 text-xs text-stone-200 cursor-pointer"
+                  >
+                    <Gift className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>{activeCustomer.giftGiven ? 'Hospitality Given (1/1)' : 'Gift Ale (-30g · 0/1)'}</span>
+                  </button>
+                  <button
+                    onClick={handleNextVisitor}
+                    className={`w-full min-h-[36px] rounded-lg border text-xs cursor-pointer ${
+                      orderFulfilled
+                        ? 'border-amber-400 bg-amber-500 text-[#0B0D11] font-semibold'
+                        : 'border-slate-400/20 bg-[#12151C] hover:border-amber-500/45 text-stone-300'
+                    }`}
+                  >
+                    {orderFulfilled ? 'Invite Next Customer' : 'Dismiss & Next Visitor'}
+                  </button>
                 </div>
               </div>
 
-              <div className="sm:col-span-7 space-y-3">
-                <div className="rounded-lg border border-slate-400/15 bg-[#181C24] p-3.5 space-y-1">
-                  <div className="text-xs font-mono uppercase tracking-wider text-amber-400">
-                    Commission Request
-                  </div>
-                  <div className="text-sm sm:text-base font-semibold text-[#F3EFE6]">
-                    {currentRequest.item}
-                  </div>
-                  <p className="text-xs text-stone-300">{currentRequest.note}</p>
-                  <div className="text-xs text-stone-400 pt-1">
-                    Buyer Fair Valuation:{' '}
-                    <span className="font-mono font-semibold text-amber-300 tabular-nums">
-                      {currentRequest.baseOffer}g
+              {/* Right: Detailed Multi-Item Commission Specs + Forge Shortcut + Vault Delivery */}
+              <div className="sm:col-span-8 space-y-3">
+                <div className="rounded-lg border border-amber-500/25 bg-[#181C24] p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[11px] font-mono uppercase tracking-wider text-amber-400">
+                        Detailed Commission Order
+                      </div>
+                      <div className="text-base font-bold text-[#F3EFE6]">
+                        {activeCustomer.requiredQty}× {activeCustomer.blueprintName}
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2.5 py-1 rounded-md font-mono text-xs font-semibold ${
+                        orderFulfilled
+                          ? 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-300'
+                          : 'bg-[#0D1017] border border-amber-500/35 text-amber-300'
+                      }`}
+                    >
+                      Progress: {activeCustomer.deliveredGearIds.length} / {activeCustomer.requiredQty}
                     </span>
                   </div>
-                </div>
 
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-stone-300">Your Asking Price</span>
-                    <span className="font-mono font-bold text-amber-400 tabular-nums">
-                      {askPrice}g
-                    </span>
+                  <p className="text-xs text-stone-300 leading-relaxed">{activeCustomer.loreNote}</p>
+
+                  {/* Explicit Spec Grid */}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1 text-[11px]">
+                    <div className="rounded bg-[#0D1017] px-2.5 py-1.5 border border-slate-400/10">
+                      <span className="text-stone-400 block">Expected Class</span>
+                      <span className="font-semibold text-amber-300">{activeCustomer.expectedClass}</span>
+                    </div>
+                    <div className="rounded bg-[#0D1017] px-2.5 py-1.5 border border-slate-400/10">
+                      <span className="text-stone-400 block">Min Quality</span>
+                      <span className="font-semibold text-sky-300">{activeCustomer.minQualityLabel}+</span>
+                    </div>
+                    <div className="rounded bg-[#0D1017] px-2.5 py-1.5 border border-slate-400/10">
+                      <span className="text-stone-400 block">Min {activeCustomer.primaryStatName}</span>
+                      <span className="font-mono font-semibold text-[#F3EFE6]">
+                        ≥ {activeCustomer.minPrimaryStat}
+                      </span>
+                    </div>
+                    <div className="rounded bg-[#0D1017] px-2.5 py-1.5 border border-slate-400/10">
+                      <span className="text-stone-400 block">Min Durability</span>
+                      <span className="font-mono font-semibold text-[#F3EFE6]">
+                        ≥ {activeCustomer.minDurability}
+                      </span>
+                    </div>
+                    <div className="rounded bg-[#0D1017] px-2.5 py-1.5 border border-slate-400/10">
+                      <span className="text-stone-400 block">Max Weight</span>
+                      <span className="font-mono font-semibold text-[#F3EFE6]">
+                        {activeCustomer.maxWeightKg !== null ? `≤ ${activeCustomer.maxWeightKg} kg` : 'Any Weight'}
+                      </span>
+                    </div>
+                    <div className="rounded bg-[#0D1017] px-2.5 py-1.5 border border-slate-400/10">
+                      <span className="text-stone-400 block">Desired Element</span>
+                      <span className="font-semibold text-amber-200">
+                        {activeCustomer.desiredElement ?? 'Any / Physical'}
+                      </span>
+                    </div>
                   </div>
-                  <input
-                    type="range"
-                    min={Math.round(currentRequest.baseOffer * 0.75)}
-                    max={Math.round(currentRequest.baseOffer * 1.45)}
-                    value={askPrice}
-                    disabled={orderFulfilled}
-                    onChange={(e) => setAskPrice(Number(e.target.value))}
-                    className="w-full h-8 accent-amber-500 cursor-pointer disabled:opacity-45"
-                  />
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-400/10 text-xs">
+                    <div className="text-stone-300">
+                      Pay:{' '}
+                      <span className="font-mono font-semibold text-amber-300">
+                        {activeCustomer.rewardGoldPerItem}g+/ea
+                      </span>{' '}
+                      · Completion Bonus:{' '}
+                      <span className="font-mono font-semibold text-emerald-300">
+                        +{activeCustomer.bonusGoldOnCompletion}g &amp; +{activeCustomer.bonusFame} Fame
+                      </span>
+                    </div>
+
+                    {!orderFulfilled && (
+                      <button
+                        onClick={() => {
+                          const targetBp = ALL_BLUEPRINTS.find(
+                            (b) => b.id === activeCustomer.blueprintId
+                          );
+                          const isUnlocked = targetBp
+                            ? state.unlockedBlueprintIds.includes(targetBp.id)
+                            : false;
+                          if (targetBp && isUnlocked && onSendToForge) {
+                            closeAllModalsAndRelock();
+                            onSendToForge(targetBp);
+                          } else {
+                            setCounterOpen(false);
+                            setResearchFocusTypeId(activeCustomer.typeId);
+                            setResearchModalOpen(true);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 min-h-[32px] rounded-md bg-amber-500 hover:bg-amber-400 text-[#0B0D11] text-[11px] font-semibold cursor-pointer"
+                      >
+                        <Wrench className="w-3.5 h-3.5" />
+                        <span>
+                          {state.unlockedBlueprintIds.includes(activeCustomer.blueprintId)
+                            ? `Forge ${activeCustomer.blueprintName}`
+                            : `Research ${activeCustomer.blueprintName}`}
+                        </span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {counterFeedback && (
@@ -1531,100 +1750,130 @@ export function FirstPersonShopView({
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <button
-                    onClick={handleHaggleSell}
-                    disabled={orderFulfilled}
-                    className={`inline-flex items-center gap-1.5 px-4 min-h-[42px] rounded-lg text-xs font-semibold transition-colors ${
-                      orderFulfilled
-                        ? 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 cursor-not-allowed'
-                        : 'bg-amber-500 hover:bg-amber-400 text-[#0B0D11] cursor-pointer'
-                    }`}
-                  >
-                    {orderFulfilled && <CheckCircle2 className="w-3.5 h-3.5" />}
-                    <span>{orderFulfilled ? 'Order Fulfilled' : `Pitch ${askPrice}g Offer`}</span>
-                  </button>
-                  <button
-                    onClick={handleGiveGift}
-                    className="inline-flex items-center gap-1.5 px-3 min-h-[42px] rounded-lg border border-slate-400/20 bg-[#181C24] hover:border-amber-500/45 text-xs text-stone-200 cursor-pointer"
-                  >
-                    <Gift className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Gift Ale (-30g)</span>
-                  </button>
-                  <button
-                    onClick={handleNextVisitor}
-                    className={`px-3 min-h-[42px] rounded-lg border text-xs cursor-pointer ${
-                      orderFulfilled
-                        ? 'border-amber-400 bg-amber-500 text-[#0B0D11] font-semibold'
-                        : 'border-slate-400/20 bg-[#181C24] hover:border-amber-500/45 text-stone-300'
-                    }`}
-                  >
-                    {orderFulfilled ? 'Next Customer' : 'Next Visitor'}
-                  </button>
-                  <button
-                    onClick={() => {
-                      closeAllModalsAndRelock();
-                      onNavigateView('npcs');
-                    }}
-                    className="px-3 min-h-[42px] rounded-lg border border-slate-400/20 text-xs text-amber-300 hover:underline cursor-pointer"
-                  >
-                    Full NPC Studio
-                  </button>
-                </div>
-
-                {!orderFulfilled && vaultGear.length > 0 && (
+                {orderFulfilled ? (
+                  <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 p-3 flex items-center justify-between gap-2 text-xs text-emerald-200">
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>
+                        Order fulfilled ({activeCustomer.requiredQty}/{activeCustomer.requiredQty} delivered)! Invite the next patron whenever you are ready.
+                      </span>
+                    </div>
+                    <button
+                      onClick={handleNextVisitor}
+                      className="px-3 min-h-[32px] rounded-md bg-emerald-500 text-[#0B0D11] font-semibold cursor-pointer shrink-0"
+                    >
+                      Next Customer
+                    </button>
+                  </div>
+                ) : (
                   <div className="rounded-lg border border-slate-400/15 bg-[#0D1017] p-3 space-y-2">
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="font-mono uppercase tracking-wider text-amber-400">
-                        Deliver From Finished Gear Vault
+                        Deliver Crafted Gear From Vault ({vaultGear.length})
                       </span>
                       <span className="text-stone-400">
-                        +{synergies.shopTrafficPct}% Display Synergy
+                        Exact Blueprint grants +25% payout
                       </span>
                     </div>
-                    <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-                      {vaultGear.slice(0, 6).map((item) => {
-                        const isMatch = item.typeId === currentRequest.typeHint;
-                        const offerGold = Math.max(
-                          12,
-                          Math.round(
-                            item.estimatedValue *
-                              (1 + synergies.shopTrafficPct / 100) *
-                              (1 + Math.max(0, visitorNpc.relationshipScore) / 400) *
-                              (isMatch ? 1.25 : 1.0)
-                          )
-                        );
-                        return (
-                          <div
-                            key={item.id}
-                            className="flex items-center justify-between gap-2 rounded bg-[#181C24] px-2.5 py-1.5 text-xs"
-                          >
-                            <div className="min-w-0">
-                              <div className="font-medium text-[#F3EFE6] truncate">
-                                {item.name}{' '}
-                                {isMatch && (
-                                  <span className="text-[10px] font-mono text-emerald-300">
-                                    · Match +25%
-                                  </span>
+                    {vaultGear.length === 0 ? (
+                      <p className="text-xs text-stone-400 py-2">
+                        Your Gear Vault has no items yet. Click &ldquo;Forge {activeCustomer.blueprintName}&rdquo; above to craft the order!
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                        {vaultGear.map((item) => {
+                          const match = evaluateCommissionItemMatch(item, activeCustomer);
+                          const estPay = Math.max(
+                            activeCustomer.rewardGoldPerItem,
+                            Math.round(
+                              Math.max(item.estimatedValue, activeCustomer.rewardGoldPerItem) *
+                                (1 + synergies.shopTrafficPct / 100) *
+                                (1 + Math.max(0, activeCustomer.npc.relationshipScore) / 350) *
+                                (activeMarketEventSpec.sellTypeMultipliers[item.typeId] ?? 1.0) *
+                                (match.exactBlueprint ? 1.25 : 1.0)
+                            )
+                          );
+                          return (
+                            <div
+                              key={item.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded bg-[#181C24] px-2.5 py-2 text-xs"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="font-medium text-[#F3EFE6] truncate">
+                                  {item.name}{' '}
+                                  {match.exactBlueprint && (
+                                    <span className="text-[10px] font-mono text-emerald-300">
+                                      · Exact Pattern +25%
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-stone-400">
+                                  {item.qualityClass} · {item.primaryStatLabel} {item.power} · {item.weightKg}kg · Dur {item.durability}
+                                  {item.rpgStats.elementalDamage
+                                    ? ` · ${item.rpgStats.elementalDamage.type}`
+                                    : ''}
+                                </div>
+                                {!match.canDeliver && (
+                                  <div className="text-[10px] text-rose-300 mt-0.5">
+                                    Missing: {match.reasons.join(' · ')}
+                                  </div>
                                 )}
                               </div>
-                              <div className="text-[10px] text-stone-400">
-                                {item.qualityClass} · {item.primaryStatLabel} {item.power}
-                              </div>
+                              <button
+                                onClick={() => handleDeliverCommissionItem(item)}
+                                disabled={!match.canDeliver}
+                                className="px-2.5 min-h-[32px] rounded bg-amber-500 hover:bg-amber-400 disabled:opacity-35 text-[#0B0D11] text-[11px] font-semibold cursor-pointer shrink-0"
+                              >
+                                Deliver ({estPay}g)
+                              </button>
                             </div>
-                            <button
-                              onClick={() => handleSellVaultItemToVisitor(item)}
-                              className="px-2.5 min-h-[30px] rounded bg-amber-500 hover:bg-amber-400 text-[#0B0D11] text-[11px] font-semibold cursor-pointer shrink-0"
-                            >
-                              Deliver ({offerGold}g)
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* IN-SHOP MODAL: RESEARCH WORKSTATION & 21-BRANCH TECH TREE */}
+      {researchModalOpen && (
+        <div className="absolute inset-0 z-30 bg-[#07090D]/88 flex items-center justify-center p-2 sm:p-4">
+          <div className="w-full max-w-5xl max-h-[92dvh] rounded-xl border border-sky-500/35 bg-[#12151C] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-4 py-3 border-b border-slate-400/15 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <FlaskConical className="w-5 h-5 text-sky-400 shrink-0" />
+                <div className="min-w-0">
+                  <h2 className="font-display text-base sm:text-lg font-bold text-[#F3EFE6] truncate">
+                    Research Workstation · Blueprint Tech Tree
+                  </h2>
+                  <p className="text-[11px] text-stone-400 truncate">
+                    Trace prerequisites across all 6 tiers &amp; 21 equipment branches · +{dailyResearchEffortPerDay} Effort/Day
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={closeAllModalsAndRelock}
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg border border-slate-400/20 text-stone-400 hover:text-stone-100 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-3 sm:p-4">
+              <ResearchTechTree
+                initialTypeId={researchFocusTypeId}
+                onSendToForge={(bp) => {
+                  closeAllModalsAndRelock();
+                  if (onSendToForge) {
+                    onSendToForge(bp);
+                  } else {
+                    onNavigateView('sandbox');
+                  }
+                }}
+              />
             </div>
           </div>
         </div>

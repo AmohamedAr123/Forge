@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useReducer, type ReactNo
 import type { PlacedStation } from '../components/IsometricWorkshop3D';
 import { ALL_BLUEPRINTS, STARTER_BLUEPRINTS } from '../data/blueprints';
 import { ALLOY_RECIPES, MATERIALS } from '../data/materials';
-import { generateRandomNpc, type NpcTraits } from '../data/npcParts';
+import { generateRandomNpc, type GeneratedNpc, type NpcTraits } from '../data/npcParts';
 import {
   BIOMES,
   DYNAMIC_MARKET_EVENTS,
@@ -12,6 +12,7 @@ import {
 } from '../data/systemsAndLore';
 import type {
   BlueprintTier,
+  ElementType,
   EquipmentTypeId,
   ExpeditionZoneSpec,
   MarketEventSpec,
@@ -23,6 +24,42 @@ import type {
 import { computeRpgBaseValue, getRpgCategory } from '../utils/forgeSimulator';
 
 export type TextureQuality = 'high' | 'performance';
+export type TimeSpeed = 0 | 1 | 2;
+export type CustomerArchetypeClass =
+  | 'Warrior'
+  | 'Rogue'
+  | 'Mage'
+  | 'Paladin'
+  | 'Ranger'
+  | 'Miner Captain';
+
+export interface ActiveCustomerCommission {
+  id: string;
+  npc: GeneratedNpc;
+  remainingMinutes: number; // starts at 60 (1 in-game hour before leaving)
+  maxStayMinutes: number; // 60
+  chatCount: number; // capped at 2 per visit
+  giftGiven: boolean; // capped at 1 per visit
+  expectedClass: CustomerArchetypeClass;
+  title: string;
+  blueprintId: string;
+  blueprintName: string;
+  typeId: EquipmentTypeId;
+  requiredQty: number;
+  deliveredGearIds: string[];
+  minQualityTier: number;
+  minQualityLabel: QualityClassId;
+  minPrimaryStat: number;
+  primaryStatName: string;
+  maxWeightKg: number | null;
+  desiredElement: ElementType | null;
+  minDurability: number;
+  loreNote: string;
+  rewardGoldPerItem: number;
+  bonusGoldOnCompletion: number;
+  bonusFame: number;
+  completed: boolean;
+}
 
 export type PurityBuckets = Record<MaterialPurityId, number>;
 
@@ -196,6 +233,13 @@ export interface GameState {
   lastLedger: DailyLedgerEntry | null;
   ledgerHistory: DailyLedgerEntry[];
   textureQuality: TextureQuality;
+  timeSpeed: TimeSpeed;
+  shopClockMinutes: number; // 480 (08:00 AM) to 1320 (10:00 PM)
+  customerSeed: number;
+  activeCustomer: ActiveCustomerCommission;
+  dailyNpcChats: Record<string, number>;
+  dailyNpcGifts: Record<string, number>;
+  townNpcTrust: Record<string, number>;
 }
 
 export const PURITY_ORDER: MaterialPurityId[] = [
@@ -658,6 +702,216 @@ export function evaluateExpeditionForecast(
   };
 }
 
+const CLASS_COMMISSION_CONFIG: Record<
+  CustomerArchetypeClass,
+  {
+    typeIds: EquipmentTypeId[];
+    titles: string[];
+    elements: (ElementType | null)[];
+    weightCapBase: number | null;
+    notes: string[];
+  }
+> = {
+  Warrior: {
+    typeIds: ['longswords', 'greatswords', 'axes', 'warhammers', 'chestplates', 'shields'],
+    titles: ['Frontline Vanguard Contract', 'Siege Breakers Armament', 'Mercenary Company Requisition'],
+    elements: [null, 'Fire', 'Lightning'],
+    weightCapBase: null,
+    notes: ['Needs heavy stopping power to break armored raiders on the border road.'],
+  },
+  Rogue: {
+    typeIds: ['daggers', 'shortswords', 'bows', 'light_armor', 'cloaks'],
+    titles: ['Shadow Scout Silent Order', 'Nightwatch Outfitting', 'Swift Blade Commission'],
+    elements: [null, 'Poison', 'Ice'],
+    weightCapBase: 1.9,
+    notes: ['Demands nimble, low-weight gear that keeps dodge and critical strike speed high.'],
+  },
+  Mage: {
+    typeIds: ['orbs', 'staves', 'jewelry', 'cloaks'],
+    titles: ['Crimson Arcanum Conduit', 'Spellweaver Focus Order', 'Elemental Channeling Request'],
+    elements: ['Fire', 'Ice', 'Arcane', 'Lightning'],
+    weightCapBase: 1.6,
+    notes: ['Requires clean arcane resonance and light balance for uninterrupted spellcasting.'],
+  },
+  Paladin: {
+    typeIds: ['longswords', 'spears', 'shields', 'helmets', 'chestplates'],
+    titles: ['Crown Garrison Patrol Supply', 'Bastion Guard Requisition', 'Border Fort Arms Order'],
+    elements: [null, 'Fire', 'Arcane'],
+    weightCapBase: null,
+    notes: ['Inspects durability carefully before issuing arms to garrison squads.'],
+  },
+  Ranger: {
+    typeIds: ['bows', 'crossbows', 'spears', 'shortswords', 'light_armor'],
+    titles: ['Frontier Stalker Kit', 'Frostpeak Hunt Outfitting', 'Timberline Watch Order'],
+    elements: [null, 'Ice', 'Poison'],
+    weightCapBase: 2.5,
+    notes: ['Outfitting a hunting party—values reliable reach, crit precision, and mobility.'],
+  },
+  'Miner Captain': {
+    typeIds: ['pickaxes', 'helmets', 'warhammers', 'greaves'],
+    titles: ['Deep-Seam Quarry Outfitting', 'Excavation Crew Requisition', 'Hard-Rock Vein Order'],
+    elements: [null, 'Fire'],
+    weightCapBase: null,
+    notes: ['Seeks reinforced tools and headgear built to survive collapsing shafts.'],
+  },
+};
+
+export function formatShopClock(minutes: number): string {
+  const clamped = ((Math.floor(minutes) % 1440) + 1440) % 1440;
+  const h24 = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${ampm}`;
+}
+
+export function generateCustomerCommission(
+  day: number,
+  seed: number,
+  unlockedIds: string[]
+): ActiveCustomerCommission {
+  const npc = generateRandomNpc('Customer / Adventurer');
+  const classes: CustomerArchetypeClass[] = [
+    'Warrior',
+    'Rogue',
+    'Mage',
+    'Paladin',
+    'Ranger',
+    'Miner Captain',
+  ];
+  const expectedClass = classes[Math.abs(seed + day) % classes.length];
+  const cfg = CLASS_COMMISSION_CONFIG[expectedClass];
+
+  const unlockedSet = new Set(unlockedIds);
+  const poolUnlocked = ALL_BLUEPRINTS.filter(
+    (b) => cfg.typeIds.includes(b.typeId) && unlockedSet.has(b.id)
+  );
+  const poolStarterOrEarly = ALL_BLUEPRINTS.filter(
+    (b) =>
+      cfg.typeIds.includes(b.typeId) &&
+      (b.tier === 'Starter' || b.tier === 'Apprentice' || (day >= 4 && b.tier === 'Journeyman'))
+  );
+  const candidates =
+    poolUnlocked.length > 0 && Math.abs(seed) % 4 !== 0
+      ? poolUnlocked
+      : poolStarterOrEarly.length > 0
+      ? poolStarterOrEarly
+      : ALL_BLUEPRINTS.filter((b) => cfg.typeIds.includes(b.typeId));
+
+  const bp = candidates[Math.abs(seed * 7 + day * 3) % candidates.length] ?? ALL_BLUEPRINTS[0];
+
+  const multiEligible =
+    bp.typeId === 'daggers' ||
+    bp.typeId === 'shortswords' ||
+    bp.typeId === 'spears' ||
+    bp.typeId === 'axes' ||
+    bp.typeId === 'bows' ||
+    bp.typeId === 'pickaxes' ||
+    bp.typeId === 'shields';
+  const requiredQty = multiEligible
+    ? Math.abs(seed) % 5 === 0
+      ? 3
+      : Math.abs(seed) % 2 === 0
+      ? 2
+      : 1
+    : 1;
+
+  const minQualityTier = day >= 8 && Math.abs(seed) % 3 === 0 ? 3 : day >= 3 ? 2 : 1;
+  const qSpec = QUALITY_CLASSES.find((q) => q.tierOrder === minQualityTier) ?? QUALITY_CLASSES[1];
+
+  const midBasePower = Math.round((bp.basePowerMin + bp.basePowerMax) / 2);
+  const minPrimaryStat = Math.max(10, Math.round(midBasePower * (0.9 + minQualityTier * 0.1)));
+  const maxWeightKg = cfg.weightCapBase
+    ? Number(Math.max(cfg.weightCapBase, bp.baseVolume * 1.18).toFixed(2))
+    : null;
+  const desiredElement =
+    day >= 2 || expectedClass === 'Mage'
+      ? cfg.elements[Math.abs(seed + 2) % cfg.elements.length]
+      : null;
+  const minDurability = expectedClass === 'Paladin' || expectedClass === 'Miner Captain' ? 85 : 70;
+
+  const rewardGoldPerItem = Math.max(
+    75,
+    Math.round(70 + bp.difficulty * 9 + minQualityTier * 48 + (desiredElement ? 35 : 0))
+  );
+  const bonusGoldOnCompletion = Math.round(rewardGoldPerItem * requiredQty * (requiredQty > 1 ? 0.35 : 0.2));
+  const bonusFame = 10 + requiredQty * 5 + minQualityTier * 4;
+
+  return {
+    id: `comm_${day}_${seed}_${Date.now().toString(36).slice(-4)}`,
+    npc,
+    remainingMinutes: 60,
+    maxStayMinutes: 60,
+    chatCount: 0,
+    giftGiven: false,
+    expectedClass,
+    title: cfg.titles[Math.abs(seed) % cfg.titles.length],
+    blueprintId: bp.id,
+    blueprintName: bp.name,
+    typeId: bp.typeId,
+    requiredQty,
+    deliveredGearIds: [],
+    minQualityTier,
+    minQualityLabel: qSpec.id,
+    minPrimaryStat,
+    primaryStatName: bp.primaryStatLabel,
+    maxWeightKg,
+    desiredElement,
+    minDurability,
+    loreNote: cfg.notes[0],
+    rewardGoldPerItem,
+    bonusGoldOnCompletion,
+    bonusFame,
+    completed: false,
+  };
+}
+
+export function evaluateCommissionItemMatch(
+  item: VaultGearItem,
+  commission: ActiveCustomerCommission
+): {
+  canDeliver: boolean;
+  exactBlueprint: boolean;
+  reasons: string[];
+} {
+  const reasons: string[] = [];
+  if (item.assignedToWorkerId) {
+    reasons.push('Equipped on Crew');
+  }
+  const exactBlueprint =
+    item.blueprintId === commission.blueprintId ||
+    item.name.toLowerCase().includes(commission.blueprintName.toLowerCase());
+  if (!exactBlueprint && item.typeId !== commission.typeId) {
+    reasons.push(`Needs ${commission.blueprintName} (${commission.typeId})`);
+  }
+  const qSpec = QUALITY_CLASSES.find((q) => q.id === item.qualityClass);
+  const qTier = qSpec?.tierOrder ?? 0;
+  if (qTier < commission.minQualityTier) {
+    reasons.push(`Quality ${item.qualityClass} < ${commission.minQualityLabel}`);
+  }
+  if (item.power < commission.minPrimaryStat) {
+    reasons.push(`${commission.primaryStatName} ${item.power} < ${commission.minPrimaryStat}`);
+  }
+  if (commission.maxWeightKg !== null && item.weightKg > commission.maxWeightKg) {
+    reasons.push(`Weight ${item.weightKg}kg > ${commission.maxWeightKg}kg`);
+  }
+  if (item.durability < commission.minDurability) {
+    reasons.push(`Durability ${item.durability} < ${commission.minDurability}`);
+  }
+  if (
+    commission.desiredElement &&
+    item.rpgStats.elementalDamage?.type !== commission.desiredElement
+  ) {
+    reasons.push(`Needs ${commission.desiredElement} affix`);
+  }
+
+  return {
+    canDeliver: reasons.length === 0,
+    exactBlueprint,
+    reasons,
+  };
+}
+
 const UNIFIED_STORAGE_KEY = 'ember_anvil_gamestate_v1';
 const STARTER_IDS = STARTER_BLUEPRINTS.map((b) => b.id);
 
@@ -717,6 +971,13 @@ function loadInitialGameState(): GameState {
     lastLedger: null,
     ledgerHistory: [],
     textureQuality: 'high',
+    timeSpeed: 1,
+    shopClockMinutes: 480,
+    customerSeed: 101,
+    activeCustomer: generateCustomerCommission(1, 101, STARTER_IDS),
+    dailyNpcChats: {},
+    dailyNpcGifts: {},
+    townNpcTrust: {},
   };
 
   try {
@@ -794,6 +1055,35 @@ function loadInitialGameState(): GameState {
           lastLedger: parsed.lastLedger ?? null,
           ledgerHistory: Array.isArray(parsed.ledgerHistory) ? parsed.ledgerHistory : [],
           textureQuality: parsed.textureQuality === 'performance' ? 'performance' : 'high',
+          timeSpeed:
+            parsed.timeSpeed === 0 || parsed.timeSpeed === 1 || parsed.timeSpeed === 2
+              ? parsed.timeSpeed
+              : 1,
+          shopClockMinutes:
+            typeof parsed.shopClockMinutes === 'number' ? parsed.shopClockMinutes : 480,
+          customerSeed: typeof parsed.customerSeed === 'number' ? parsed.customerSeed : 101,
+          activeCustomer:
+            parsed.activeCustomer &&
+            parsed.activeCustomer.npc &&
+            typeof parsed.activeCustomer.remainingMinutes === 'number'
+              ? parsed.activeCustomer
+              : generateCustomerCommission(
+                  typeof parsed.day === 'number' ? parsed.day : 1,
+                  typeof parsed.customerSeed === 'number' ? parsed.customerSeed : 101,
+                  mergedUnlocked
+                ),
+          dailyNpcChats:
+            parsed.dailyNpcChats && typeof parsed.dailyNpcChats === 'object'
+              ? parsed.dailyNpcChats
+              : {},
+          dailyNpcGifts:
+            parsed.dailyNpcGifts && typeof parsed.dailyNpcGifts === 'object'
+              ? parsed.dailyNpcGifts
+              : {},
+          townNpcTrust:
+            parsed.townNpcTrust && typeof parsed.townNpcTrust === 'object'
+              ? parsed.townNpcTrust
+              : {},
         };
       }
     }
@@ -872,7 +1162,22 @@ export type GameAction =
       lootMaterials: { materialId: string; qty: number; purity: MaterialPurityId }[];
       durabilityLoss: number;
       advanceEndless?: boolean;
-    };
+    }
+  | { type: 'SET_TIME_SPEED'; speed: TimeSpeed }
+  | { type: 'TICK_TIME'; deltaMinutes: number }
+  | { type: 'NEXT_CUSTOMER' }
+  | { type: 'CHAT_CUSTOMER' }
+  | { type: 'GIFT_CUSTOMER' }
+  | { type: 'DELIVER_COMMISSION_ITEM'; gearId: string }
+  | {
+      type: 'COUNTER_HAGGLE_RESULT';
+      accepted: boolean;
+      goldEarned: number;
+      fameGain: number;
+      trustDelta: number;
+    }
+  | { type: 'TOWN_NPC_CHAT'; npcKey: string; currentScore: number }
+  | { type: 'TOWN_NPC_GIFT'; npcKey: string; currentScore: number };
 
 function computeResearchEffortPerDay(state: GameState, synergies: WorkshopSynergies): number {
   const baseEffort = 18;
@@ -1004,10 +1309,16 @@ function advanceSingleDay(state: GameState, extraSalesGold = 0): GameState {
     lowTreasuryWarning,
   };
 
+  const nextSeed = state.customerSeed + 41;
   return {
     ...state,
     gold: endingGold,
     day: nextDay,
+    shopClockMinutes: 480,
+    customerSeed: nextSeed,
+    activeCustomer: generateCustomerCommission(nextDay, nextSeed, nextUnlocked),
+    dailyNpcChats: {},
+    dailyNpcGifts: {},
     materials: nextMaterials,
     materialPurities: nextPurities,
     unlockedBlueprintIds: nextUnlocked,
@@ -1649,6 +1960,198 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       };
     }
 
+    case 'SET_TIME_SPEED':
+      return { ...state, timeSpeed: action.speed };
+
+    case 'TICK_TIME': {
+      if (state.timeSpeed === 0 || action.deltaMinutes <= 0) return state;
+      const nextClock = state.shopClockMinutes + action.deltaMinutes;
+      if (nextClock >= 22 * 60) {
+        return advanceSingleDay(state, 0);
+      }
+      const nextRemaining = state.activeCustomer.remainingMinutes - action.deltaMinutes;
+      if (nextRemaining <= 0) {
+        const nextSeed = state.customerSeed + 37;
+        return {
+          ...state,
+          shopClockMinutes: nextClock,
+          customerSeed: nextSeed,
+          activeCustomer: generateCustomerCommission(
+            state.day,
+            nextSeed,
+            state.unlockedBlueprintIds
+          ),
+        };
+      }
+      return {
+        ...state,
+        shopClockMinutes: nextClock,
+        activeCustomer: {
+          ...state.activeCustomer,
+          remainingMinutes: nextRemaining,
+        },
+      };
+    }
+
+    case 'NEXT_CUSTOMER': {
+      const nextSeed = state.customerSeed + 37;
+      return {
+        ...state,
+        customerSeed: nextSeed,
+        activeCustomer: generateCustomerCommission(
+          state.day,
+          nextSeed,
+          state.unlockedBlueprintIds
+        ),
+      };
+    }
+
+    case 'CHAT_CUSTOMER': {
+      if (state.activeCustomer.chatCount >= 2) return state;
+      const nextTrust = Math.min(100, state.activeCustomer.npc.relationshipScore + 4);
+      return {
+        ...state,
+        activeCustomer: {
+          ...state.activeCustomer,
+          chatCount: state.activeCustomer.chatCount + 1,
+          remainingMinutes: Math.min(60, state.activeCustomer.remainingMinutes + 5),
+          npc: {
+            ...state.activeCustomer.npc,
+            relationshipScore: nextTrust,
+          },
+        },
+      };
+    }
+
+    case 'GIFT_CUSTOMER': {
+      if (state.activeCustomer.giftGiven || state.gold < 30) return state;
+      const nextTrust = Math.min(100, state.activeCustomer.npc.relationshipScore + 18);
+      return {
+        ...state,
+        gold: state.gold - 30,
+        fame: state.fame + 5,
+        activeCustomer: {
+          ...state.activeCustomer,
+          giftGiven: true,
+          remainingMinutes: Math.min(60, state.activeCustomer.remainingMinutes + 10),
+          npc: {
+            ...state.activeCustomer.npc,
+            relationshipScore: nextTrust,
+          },
+        },
+      };
+    }
+
+    case 'DELIVER_COMMISSION_ITEM': {
+      const comm = state.activeCustomer;
+      if (comm.completed) return state;
+      const item = state.gearVault.find((g) => g.id === action.gearId);
+      if (!item) return state;
+
+      const check = evaluateCommissionItemMatch(item, comm);
+      if (!check.canDeliver) return state;
+
+      const synergies = computeWorkshopSynergies(state.workshopStations);
+      const marketSpec =
+        DYNAMIC_MARKET_EVENTS.find((e) => e.id === state.activeMarketEvent.eventId) ??
+        DYNAMIC_MARKET_EVENTS[0];
+      const marketMult = marketSpec.sellTypeMultipliers[item.typeId] ?? 1.0;
+      const trafficBonus = 1 + synergies.shopTrafficPct / 100;
+      const trustBonus = 1 + Math.max(0, comm.npc.relationshipScore) / 350;
+      const exactBonus = check.exactBlueprint ? 1.25 : 1.0;
+
+      const itemPayout = Math.max(
+        comm.rewardGoldPerItem,
+        Math.round(
+          Math.max(item.estimatedValue, comm.rewardGoldPerItem) *
+            trafficBonus *
+            trustBonus *
+            marketMult *
+            exactBonus
+        )
+      );
+
+      const nextDelivered = [...comm.deliveredGearIds, item.id];
+      const nowCompleted = nextDelivered.length >= comm.requiredQty;
+      const totalGoldEarned = itemPayout + (nowCompleted ? comm.bonusGoldOnCompletion : 0);
+      const totalFameGain = (item.auctionEligible ? 12 : 5) + (nowCompleted ? comm.bonusFame : 0);
+
+      return {
+        ...state,
+        gold: state.gold + totalGoldEarned,
+        dailySalesTrack: state.dailySalesTrack + totalGoldEarned,
+        fame: state.fame + totalFameGain,
+        gearVault: state.gearVault.filter((g) => g.id !== item.id),
+        activeCustomer: {
+          ...comm,
+          deliveredGearIds: nextDelivered,
+          completed: nowCompleted,
+          npc: {
+            ...comm.npc,
+            relationshipScore: Math.min(
+              100,
+              comm.npc.relationshipScore + (nowCompleted ? 16 : 6)
+            ),
+          },
+        },
+      };
+    }
+
+    case 'TOWN_NPC_CHAT': {
+      const used = state.dailyNpcChats[action.npcKey] ?? 0;
+      if (used >= 2) return state;
+      const baseTrust = state.townNpcTrust[action.npcKey] ?? action.currentScore;
+      return {
+        ...state,
+        dailyNpcChats: {
+          ...state.dailyNpcChats,
+          [action.npcKey]: used + 1,
+        },
+        townNpcTrust: {
+          ...state.townNpcTrust,
+          [action.npcKey]: Math.min(100, baseTrust + 3),
+        },
+      };
+    }
+
+    case 'TOWN_NPC_GIFT': {
+      const used = state.dailyNpcGifts[action.npcKey] ?? 0;
+      if (used >= 1 || state.gold < 30) return state;
+      const baseTrust = state.townNpcTrust[action.npcKey] ?? action.currentScore;
+      return {
+        ...state,
+        gold: state.gold - 30,
+        fame: state.fame + 5,
+        dailyNpcGifts: {
+          ...state.dailyNpcGifts,
+          [action.npcKey]: used + 1,
+        },
+        townNpcTrust: {
+          ...state.townNpcTrust,
+          [action.npcKey]: Math.min(100, baseTrust + 18),
+        },
+      };
+    }
+
+    case 'COUNTER_HAGGLE_RESULT': {
+      const comm = state.activeCustomer;
+      const nextTrust = Math.max(-100, Math.min(100, comm.npc.relationshipScore + action.trustDelta));
+      return {
+        ...state,
+        gold: state.gold + (action.accepted ? action.goldEarned : 0),
+        dailySalesTrack: state.dailySalesTrack + (action.accepted ? action.goldEarned : 0),
+        fame: state.fame + (action.accepted ? action.fameGain : 0),
+        activeCustomer: {
+          ...comm,
+          completed: action.accepted ? true : comm.completed,
+          npc: {
+            ...comm.npc,
+            relationshipScore: nextTrust,
+          },
+        },
+      };
+    }
+
     default:
       return state;
   }
@@ -1663,6 +2166,7 @@ interface GameStateContextValue {
   dailyHearthUpkeep: { goldCost: number; charcoalPotential: number };
   guildTaxDiscountPct: number;
   dispatch: React.Dispatch<GameAction>;
+  setTimeSpeed: (speed: TimeSpeed) => void;
   adjustStats: (deltaGold: number, deltaFame: number, advanceDay?: boolean) => void;
   advanceDay: () => void;
   buyMaterial: (materialId: string, qty: number, totalCost: number, isRareShop?: boolean) => boolean;
@@ -1694,6 +2198,15 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
       // ignore storage quota errors
     }
   }, [state]);
+
+  // Persistent real-time workshop clock (1x = 1 in-game min/sec, 2x = 2 min/sec, 0 = paused)
+  useEffect(() => {
+    if (state.timeSpeed === 0) return;
+    const timer = window.setInterval(() => {
+      dispatch({ type: 'TICK_TIME', deltaMinutes: state.timeSpeed });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [state.timeSpeed]);
 
   const synergies = useMemo(
     () => computeWorkshopSynergies(state.workshopStations),
@@ -1735,6 +2248,7 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
       dailyHearthUpkeep,
       guildTaxDiscountPct,
       dispatch,
+      setTimeSpeed: (speed) => dispatch({ type: 'SET_TIME_SPEED', speed }),
       adjustStats: (deltaGold, deltaFame, advanceDayFlag) =>
         dispatch({ type: 'ADJUST_STATS', deltaGold, deltaFame, advanceDay: advanceDayFlag }),
       advanceDay: () => dispatch({ type: 'ADVANCE_DAY' }),

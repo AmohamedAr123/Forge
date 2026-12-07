@@ -42,15 +42,15 @@ export const SHOP_INTERACTABLES: Record<string, ShopInteractableInfo> = {
   },
   drafting_desk: {
     id: 'drafting_desk',
-    title: 'Blueprint Drafting Desk',
-    subtitle: 'Inspect 1,040 blueprints across 20 equipment types & research trees.',
-    actionLabel: 'Browse Blueprints',
+    title: 'Research Workstation & Tech Tree',
+    subtitle: 'Explore the 6-tier Blueprint Tech Tree and queue time-based drafting research.',
+    actionLabel: 'Open Tech Tree',
   },
   material_chest: {
     id: 'material_chest',
-    title: 'Material Vault & Ore Chests',
-    subtitle: `Examine ${MATERIALS.length} metals, woods, hides, monster cores, gems & crucible alloys.`,
-    actionLabel: 'Inspect Materials',
+    title: 'Workshop Storage Chest (Silo & Vault)',
+    subtitle: 'Inspect only your owned materials by purity, gear durability, and auctions.',
+    actionLabel: 'Open Storage Chest',
   },
   shop_counter: {
     id: 'shop_counter',

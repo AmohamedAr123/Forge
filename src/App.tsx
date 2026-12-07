@@ -1,9 +1,15 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Search } from 'lucide-react';
+import { ArrowLeft, FastForward, Pause, Play, Search, Timer } from 'lucide-react';
 import { DictionaryIcon } from './components/DictionaryIcon';
 import { SearchModal } from './components/SearchModal';
 import { EQUIPMENT_TYPES } from './data/blueprints';
-import { GameStateProvider, synthesizeRpgStatsForItem, useGameState, type VaultGearItem } from './context/GameStateContext';
+import {
+  formatShopClock,
+  GameStateProvider,
+  synthesizeRpgStatsForItem,
+  useGameState,
+  type VaultGearItem,
+} from './context/GameStateContext';
 import type { Blueprint, BlueprintTier, EquipmentTypeId, QualityClassId } from './types/wiki';
 import { BlueprintsView } from './views/BlueprintsView';
 import { CoreSystemsView } from './views/CoreSystemsView';
@@ -47,7 +53,7 @@ const TOP_NAV_ITEMS: { id: AppTab; label: string; hasDictionaryIcon?: boolean }[
 ];
 
 function AppShell() {
-  const { state, adjustStats, buyMaterial, buyGear } = useGameState();
+  const { state, adjustStats, buyMaterial, buyGear, setTimeSpeed } = useGameState();
   const [activeTab, setActiveTab] = useState<AppTab>('shop');
   const [sandboxBlueprint, setSandboxBlueprint] = useState<Blueprint | null>(null);
   const [focusedBlueprintId, setFocusedBlueprintId] = useState<string | null>(null);
@@ -196,19 +202,63 @@ function AppShell() {
             onBuyGear={handleBuyGearFromStore}
             onAdjustStats={adjustStats}
             onNavigateView={handleShopRoute}
+            onSendToForge={handleSendToSimulator}
           />
         </main>
       ) : (
         <main className="flex-1 max-w-[1360px] w-full mx-auto px-3 sm:px-6 py-3 sm:py-6 space-y-5 sm:space-y-6">
-          {/* Return to First-Person 3D Shop + Secondary Bench Switcher */}
+          {/* Return to First-Person 3D Shop + Time Controls + Secondary Bench Switcher */}
           <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 rounded-xl border border-slate-400/15 bg-[#12151C] px-3 sm:px-4 py-2">
-            <button
-              onClick={() => handleNavigate('shop')}
-              className="inline-flex items-center gap-2 px-3 py-1.5 min-h-[40px] rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0B0D11] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Return to 3D Shop</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => handleNavigate('shop')}
+                className="inline-flex items-center gap-2 px-3 py-1.5 min-h-[40px] rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0B0D11] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Return to 3D Shop</span>
+              </button>
+
+              {/* Persistent Time Speed & Customer Countdown Across All Tabs */}
+              <div className="inline-flex items-center gap-2 rounded-lg border border-slate-400/20 bg-[#0D1017] px-2.5 py-1 text-xs">
+                <span className="font-mono text-stone-200 tabular-nums">
+                  Day {state.day} ·{' '}
+                  <span className="text-amber-300">{formatShopClock(state.shopClockMinutes)}</span>
+                </span>
+                <div className="flex items-center gap-0.5 border-l border-slate-400/15 pl-2">
+                  {[
+                    { speed: 0 as const, label: 'Pause', icon: Pause },
+                    { speed: 1 as const, label: '1×', icon: Play },
+                    { speed: 2 as const, label: '2×', icon: FastForward },
+                  ].map((ctrl) => {
+                    const Icon = ctrl.icon;
+                    const active = state.timeSpeed === ctrl.speed;
+                    return (
+                      <button
+                        key={ctrl.speed}
+                        onClick={() => setTimeSpeed(ctrl.speed)}
+                        className={`inline-flex items-center gap-1 px-2 min-h-[28px] rounded text-[11px] font-mono font-semibold cursor-pointer ${
+                          active
+                            ? ctrl.speed === 0
+                              ? 'bg-rose-500/25 text-rose-200 border border-rose-500/40'
+                              : 'bg-amber-500 text-[#0B0D11]'
+                            : 'text-stone-400 hover:text-stone-100'
+                        }`}
+                      >
+                        <Icon className="w-3 h-3" />
+                        <span>{ctrl.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <span className="hidden lg:inline-flex items-center gap-1 border-l border-slate-400/15 pl-2 font-mono text-[11px] text-emerald-300">
+                  <Timer className="w-3 h-3" />
+                  <span>
+                    {state.activeCustomer.requiredQty}× {state.activeCustomer.blueprintName} (
+                    {Math.max(1, Math.ceil(state.activeCustomer.remainingMinutes))}m)
+                  </span>
+                </span>
+              </div>
+            </div>
 
             <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto max-w-full">
               {[
