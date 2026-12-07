@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Search } from 'lucide-react';
 import { DictionaryIcon } from './components/DictionaryIcon';
 import { SearchModal } from './components/SearchModal';
-import { GameStateProvider, useGameState, type VaultGearItem } from './context/GameStateContext';
+import { EQUIPMENT_TYPES } from './data/blueprints';
+import { GameStateProvider, synthesizeRpgStatsForItem, useGameState, type VaultGearItem } from './context/GameStateContext';
 import type { Blueprint, BlueprintTier, EquipmentTypeId, QualityClassId } from './types/wiki';
 import { BlueprintsView } from './views/BlueprintsView';
 import { CoreSystemsView } from './views/CoreSystemsView';
@@ -64,6 +65,13 @@ function AppShell() {
   }, []);
 
   const handleBuyGearFromStore = (item: Omit<PurchasedGearItem, 'boughtDay'>): boolean => {
+    const typeMeta = EQUIPMENT_TYPES.find((t) => t.id === item.typeId);
+    const synth = synthesizeRpgStatsForItem(
+      item.typeId,
+      item.attackOrDef,
+      item.weightKg,
+      item.qualityClass
+    );
     return buyGear({
       id: item.id,
       name: item.name,
@@ -71,10 +79,12 @@ function AppShell() {
       silhouette: item.silhouette,
       tier: item.tier,
       qualityClass: item.qualityClass,
-      primaryStatLabel: 'Attack',
+      primaryStatLabel: typeMeta?.primaryStatLabel ?? 'Attack',
       weightKg: item.weightKg,
       power: item.attackOrDef,
-      durability: 92,
+      durability: synth.maxDurability,
+      maxDurability: synth.maxDurability,
+      rpgStats: synth.rpgStats,
       emergedTraits: ['Town Armory Temper'],
       materialCost: Math.round(item.price * 0.65),
       estimatedValue: item.price,

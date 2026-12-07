@@ -56,7 +56,7 @@ const PRESETS: Record<string, { label: string; stations: PlacedStation[] }> = {
 };
 
 export function WorkshopPlannerView() {
-  const { state, synergies, dispatch } = useGameState();
+  const { state, synergies, dailyResearchEffortPerDay, dailyHearthUpkeep, dispatch } = useGameState();
   const stations = state.workshopStations;
 
   const setStations = useCallback(
@@ -234,13 +234,20 @@ export function WorkshopPlannerView() {
             </div>
             <span className="text-stone-600">·</span>
             <div>
-              <span className="text-stone-400">Value:</span>{' '}
-              <span className="font-mono font-semibold text-amber-400 tabular-nums">
-                {totalGoldCost.toLocaleString()}g
+              <span className="text-stone-400">Research:</span>{' '}
+              <span className="font-mono font-semibold text-sky-300 tabular-nums">
+                +{dailyResearchEffortPerDay}/d
               </span>
             </div>
             <span className="hidden sm:inline text-stone-600">·</span>
             <div className="hidden sm:block">
+              <span className="text-stone-400">Hearth:</span>{' '}
+              <span className="font-mono font-semibold text-amber-400 tabular-nums">
+                ~{dailyHearthUpkeep.goldCost}g/d
+              </span>
+            </div>
+            <span className="hidden md:inline text-stone-600">·</span>
+            <div className="hidden md:block">
               <span className="text-stone-400">View:</span>{' '}
               <span className="font-mono text-stone-200">{CAMERA_LABELS[cameraAngleIndex]}</span>
             </div>

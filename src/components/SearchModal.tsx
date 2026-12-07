@@ -75,7 +75,7 @@ export function SearchModal({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search 1,040 blueprints, materials, dictionary terms, sets, guilds..."
+            placeholder={`Search ${ALL_BLUEPRINTS.length.toLocaleString()} blueprints, materials, dictionary terms, sets, guilds...`}
             className="flex-1 bg-transparent text-sm text-stone-100 placeholder:text-stone-500 focus:outline-none"
           />
           <button

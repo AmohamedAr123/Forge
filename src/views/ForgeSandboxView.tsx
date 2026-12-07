@@ -16,7 +16,7 @@ import { EquipmentSvg } from '../components/EquipmentSvg';
 import { MaterialIconSvg } from '../components/MaterialIconSvg';
 import { useGameState, type VaultGearItem } from '../context/GameStateContext';
 import { ALL_BLUEPRINTS, EQUIPMENT_TYPES } from '../data/blueprints';
-import { MATERIALS } from '../data/materials';
+import { ALLOY_RECIPES, MATERIALS } from '../data/materials';
 import { PURITY_TIERS, QUALITY_CLASSES, RISK_MODIFIERS } from '../data/systemsAndLore';
 import type { Blueprint, EquipmentTypeId, MaterialPurityId } from '../types/wiki';
 import {
@@ -57,7 +57,14 @@ function defaultSlotsForBlueprint(bp: Blueprint): SlotSelection[] {
 }
 
 export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
-  const { state, synergies, dispatch, unlockBlueprint } = useGameState();
+  const {
+    state,
+    synergies,
+    activeMarketEventSpec,
+    dispatch,
+    startResearch,
+    smeltAlloy,
+  } = useGameState();
 
   const defaultBp =
     initialBlueprint ??
@@ -191,6 +198,23 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
     );
   };
 
+  const blacksmithBonus = useMemo(() => {
+    const smiths = state.workers.filter((w) => w.role === 'blacksmith');
+    if (smiths.length === 0) return { craftingSpeedPct: 0, qualityBonusPct: 0 };
+    let craftingSpeedPct = 0;
+    let qualityBonusPct = 0;
+    smiths.forEach((s) => {
+      const hammer = s.equippedPrimaryId
+        ? state.gearVault.find((g) => g.id === s.equippedPrimaryId)
+        : null;
+      const hCraft = hammer && hammer.durability > 0 ? hammer.rpgStats.craftingSpeedPct ?? 0 : 0;
+      const hQual = hammer && hammer.durability > 0 ? hammer.rpgStats.qualityBonusPct ?? 0 : 0;
+      craftingSpeedPct += s.level * 3 + hCraft;
+      qualityBonusPct += s.level * 2 + hQual;
+    });
+    return { craftingSpeedPct, qualityBonusPct };
+  }, [state.workers, state.gearVault]);
+
   const projection = useMemo(
     () =>
       computeForgeProjection({
@@ -204,6 +228,8 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
           temperPrecisionPct: synergies.temperPrecisionPct,
           haulingSavingsPct: synergies.haulingSavingsPct,
         },
+        blacksmithBonus,
+        marketEvent: activeMarketEventSpec,
         mainXp: activeMainXp,
         typeXp: activeTypeXp,
         blueprintXp: activeBlueprintXp,
@@ -218,6 +244,8 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
       flux,
       quench,
       synergies,
+      blacksmithBonus,
+      activeMarketEventSpec,
       activeMainXp,
       activeTypeXp,
       activeBlueprintXp,
@@ -227,31 +255,16 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
     ]
   );
 
-  const handleQuickUnlock = () => {
-    const focusScale = Math.max(0.5, Math.min(1.4, 1 - synergies.researchBonusPct / 100));
-    const goldCost = Math.max(5, Math.round(blueprint.researchCost.gold * focusScale));
-    const daysCost = Math.max(1, Math.round(blueprint.researchCost.days * focusScale));
-    const prereq = blueprint.researchCost.prerequisiteName;
-    if (prereq) {
-      const prereqBp = ALL_BLUEPRINTS.find((b) => b.name === prereq);
-      if (prereqBp && !unlockedSet.has(prereqBp.id)) {
-        setForgeStatusMsg(`Prerequisite "${prereq}" is still locked. Unlock it in Blueprints first.`);
-        return;
-      }
-    }
-    const ok = unlockBlueprint(blueprint.id, goldCost, daysCost);
-    setForgeStatusMsg(
-      ok
-        ? `Researched & unlocked ${blueprint.name} for ${goldCost}g!`
-        : `Not enough Gold (need ${goldCost}g).`
-    );
+  const handleQuickResearch = () => {
+    const res = startResearch(blueprint.id);
+    setForgeStatusMsg(res.message);
   };
 
   const handleStrikeAnvil = () => {
     if (!freeTestMode) {
       if (!isBlueprintUnlocked) {
         setForgeStatusMsg(
-          `${blueprint.name} is still locked! Research it first or switch to Sandbox Free-Test Mode.`
+          `${blueprint.name} is still locked! Start research or switch to Sandbox Free-Test Mode.`
         );
         return;
       }
@@ -259,7 +272,7 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
         setForgeStatusMsg(
           `Insufficient stock in Material Silo (${missingMaterials
             .map((m) => `${m.name} ${m.have}/${m.need}`)
-            .join(', ')}). Buy supplies outside in Town or switch to Sandbox Free-Test Mode.`
+            .join(', ')}). Run Miner/Hunter expeditions, buy outside, or toggle Sandbox Free-Test.`
         );
         return;
       }
@@ -276,6 +289,8 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
         temperPrecisionPct: synergies.temperPrecisionPct,
         haulingSavingsPct: synergies.haulingSavingsPct,
       },
+      blacksmithBonus,
+      marketEvent: activeMarketEventSpec,
       mainXp: activeMainXp,
       typeXp: activeTypeXp,
       blueprintXp: activeBlueprintXp,
@@ -299,6 +314,8 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
         weightKg: result.rolledWeight,
         power: result.rolledPower,
         durability: result.rolledDurability,
+        maxDurability: result.maxDurability,
+        rpgStats: result.rpgStats,
         emergedTraits: result.emergedTraits,
         materialCost: result.materialCost,
         estimatedValue: topOffer,
@@ -313,11 +330,21 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
         ? Math.min(10, Math.max(state.xp.hammerTier, Math.ceil(blueprint.difficulty / 12) + (result.auctionEligible ? 1 : 0)))
         : undefined;
 
+      const consumedSlots = slots.map((s, idx) => ({
+        materialId: s.material.id,
+        qty: blueprint.slotQuantities[idx] ?? 1,
+        purity: s.purity,
+      }));
+      const consumedExtras: Record<string, number> = { [fuel.id]: consumableUnits };
+      if (flux) consumedExtras[flux.id] = 1;
+      if (quench) consumedExtras[quench.id] = 1;
+
       dispatch({
         type: 'RECORD_FORGE',
         blueprintId: blueprint.id,
         typeId: blueprint.typeId,
-        consumedMaterials: requiredInventory,
+        consumedSlots,
+        consumedExtras,
         vaultItem: newVaultItem,
         fameGain: result.fameGain,
         mainXpGain: result.qualityClass === 'Ruined' ? 1 : 3,
@@ -526,10 +553,12 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
 
               {!freeTestMode && !isBlueprintUnlocked && (
                 <button
-                  onClick={handleQuickUnlock}
+                  onClick={handleQuickResearch}
                   className="px-3 py-2 rounded-lg border border-amber-500/50 bg-[#181C24] hover:bg-amber-500/15 text-xs font-semibold text-amber-300 shrink-0 cursor-pointer"
                 >
-                  Unlock ({Math.max(5, Math.round(blueprint.researchCost.gold * Math.max(0.5, 1 - synergies.researchBonusPct / 100)))}g)
+                  {state.activeResearch?.blueprintId === blueprint.id
+                    ? 'Researching...'
+                    : `Queue Research (${Math.max(5, Math.round(blueprint.researchCost.gold * Math.max(0.65, 1 - synergies.researchBonusPct / 150)))}g)`}
                 </button>
               )}
             </div>
@@ -550,6 +579,7 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
               {slots.map((slot, idx) => {
                 const qty = blueprint.slotQuantities[idx] ?? 1;
                 const owned = state.materials[slot.material.id] ?? 0;
+                const purityOwned = state.materialPurities[slot.material.id]?.[slot.purity] ?? 0;
                 const enough = freeTestMode || owned >= qty;
                 return (
                   <div
@@ -594,12 +624,20 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                         }
                         className="w-full px-2.5 py-1.5 rounded-md bg-[#0B0D11] border border-slate-400/20 text-xs text-stone-100 focus:outline-none focus:border-amber-500/60"
                       >
-                        {PURITY_TIERS.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.id} ({p.statMod})
-                          </option>
-                        ))}
+                        {PURITY_TIERS.map((p) => {
+                          const pCnt = state.materialPurities[slot.material.id]?.[p.id] ?? 0;
+                          return (
+                            <option key={p.id} value={p.id}>
+                              {p.id} ({p.statMod}){!freeTestMode && pCnt > 0 ? ` · Own ${pCnt}` : ''}
+                            </option>
+                          );
+                        })}
                       </select>
+                      {!freeTestMode && enough && purityOwned < qty && (
+                        <div className="text-[10px] text-amber-300/90 mt-0.5">
+                          Uses available silo grades on strike
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
@@ -707,6 +745,34 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                       </option>
                     ))}
                   </select>
+                </div>
+              </div>
+              {/* Crucible Alloy Quick-Smelt */}
+              <div className="rounded-lg bg-[#151922] border border-amber-500/25 p-3 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-amber-300 flex items-center gap-1.5">
+                    <Flame className="w-3.5 h-3.5" />
+                    Crucible Alloy Smelting (Workshop Silo)
+                  </span>
+                  <span className="text-[11px] text-stone-400">Creates shop-locked alloys</span>
+                </div>
+                <div className="grid sm:grid-cols-2 gap-2">
+                  {ALLOY_RECIPES.map((rec) => (
+                    <button
+                      key={rec.id}
+                      onClick={() => {
+                        const res = smeltAlloy(rec.id);
+                        setForgeStatusMsg(res.message);
+                      }}
+                      className="text-left rounded-md bg-[#0B0D11] border border-slate-400/20 hover:border-amber-500/50 px-2.5 py-2 text-[11px] transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between font-semibold text-stone-100">
+                        <span>{rec.name}</span>
+                        <span className="font-mono text-amber-400">+{rec.outputQty}×</span>
+                      </div>
+                      <div className="text-stone-400 truncate mt-0.5">{rec.inputs.join(' + ')}</div>
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>
@@ -889,61 +955,75 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
               </div>
             </div>
 
-            <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-400/10">
-              <span className="text-stone-400">XP Readiness vs. Difficulty</span>
-              <span
-                className={`font-mono tabular-nums font-medium ${
-                  projection.readinessDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                }`}
+              <div className="text-xs text-sky-300 bg-[#181C24] rounded-lg px-3 py-2 border border-sky-500/20 flex items-center justify-between gap-2">
+                <span className="font-semibold capitalize">{projection.projectedCategory} Profile</span>
+                <span className="text-stone-300 truncate">{projection.projectedSecondarySummary}</span>
+              </div>
+
+              <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-400/10">
+                <span className="text-stone-400">XP Readiness vs. Difficulty</span>
+                <span
+                  className={`font-mono tabular-nums font-medium ${
+                    projection.readinessDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                  }`}
+                >
+                  {projection.readinessDelta >= 0
+                    ? `+${projection.readinessDelta} Ready`
+                    : `${projection.readinessDelta} Under-leveled`}
+                </span>
+              </div>
+
+              {blacksmithBonus.qualityBonusPct > 0 && (
+                <div className="flex items-center justify-between text-xs text-emerald-300">
+                  <span>Hired Blacksmith Hammer Assist</span>
+                  <span className="font-mono">
+                    +{blacksmithBonus.qualityBonusPct}% Quality · +{blacksmithBonus.craftingSpeedPct}% Speed
+                  </span>
+                </div>
+              )}
+
+              <div className="space-y-2 pt-2 border-t border-slate-400/10">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-stone-200">
+                    Possible Material Trait Manifestations
+                  </span>
+                  <span className="font-mono tabular-nums text-amber-400">
+                    Epic+ ~{projection.epicPlusOddsPercent}%
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  {projection.traitOdds.map((t) => (
+                    <div key={t.trait} className="flex items-center justify-between text-xs">
+                      <span className="text-stone-300 truncate pr-2">
+                        {t.trait} <span className="text-stone-500">({t.source})</span>
+                      </span>
+                      <span className="font-mono tabular-nums text-stone-200 shrink-0">
+                        ~{t.probability}%
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {forgeStatusMsg && (
+                <div className="rounded-lg border border-amber-500/35 bg-[#1B160D] px-3 py-2 text-xs text-amber-200">
+                  {forgeStatusMsg}
+                </div>
+              )}
+
+              <button
+                onClick={handleStrikeAnvil}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0B0D11] font-semibold text-sm transition-colors cursor-pointer"
               >
-                {projection.readinessDelta >= 0
-                  ? `+${projection.readinessDelta} Ready`
-                  : `${projection.readinessDelta} Under-leveled`}
-              </span>
-            </div>
-
-            <div className="space-y-2 pt-2 border-t border-slate-400/10">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-stone-200">
-                  Possible Material Trait Manifestations
+                <Hammer className="w-4 h-4" />
+                <span>
+                  {freeTestMode
+                    ? lastOutcome
+                      ? 'Re-Roll Sandbox Test'
+                      : 'Strike the Anvil (Free Sandbox Test)'
+                    : 'Forge Item & Store in Vault'}
                 </span>
-                <span className="font-mono tabular-nums text-amber-400">
-                  Epic+ ~{projection.epicPlusOddsPercent}%
-                </span>
-              </div>
-              <div className="space-y-1.5">
-                {projection.traitOdds.map((t) => (
-                  <div key={t.trait} className="flex items-center justify-between text-xs">
-                    <span className="text-stone-300 truncate pr-2">
-                      {t.trait} <span className="text-stone-500">({t.source})</span>
-                    </span>
-                    <span className="font-mono tabular-nums text-stone-200 shrink-0">
-                      ~{t.probability}%
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {forgeStatusMsg && (
-              <div className="rounded-lg border border-amber-500/35 bg-[#1B160D] px-3 py-2 text-xs text-amber-200">
-                {forgeStatusMsg}
-              </div>
-            )}
-
-            <button
-              onClick={handleStrikeAnvil}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0B0D11] font-semibold text-sm transition-colors cursor-pointer"
-            >
-              <Hammer className="w-4 h-4" />
-              <span>
-                {freeTestMode
-                  ? lastOutcome
-                    ? 'Re-Roll Sandbox Test'
-                    : 'Strike the Anvil (Free Sandbox Test)'
-                  : 'Forge Item & Store in Vault'}
-              </span>
-            </button>
+              </button>
           </section>
 
           {/* Simulated Outcome Card */}
@@ -971,13 +1051,8 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
 
               <p className="text-xs text-stone-300 leading-relaxed">{lastOutcome.summaryText}</p>
 
+              {/* Classic RPG Stats Sheet */}
               <div className="grid grid-cols-3 gap-2 text-xs">
-                <div className="rounded-lg bg-[#181C24] p-2.5">
-                  <div className="text-stone-400">{blueprint.primaryStatLabel}</div>
-                  <div className="font-mono tabular-nums font-semibold text-stone-100">
-                    {lastOutcome.rolledPower}
-                  </div>
-                </div>
                 <div className="rounded-lg bg-[#181C24] p-2.5">
                   <div className="text-stone-400">Weight</div>
                   <div className="font-mono tabular-nums font-semibold text-stone-100">
@@ -987,10 +1062,153 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                 <div className="rounded-lg bg-[#181C24] p-2.5">
                   <div className="text-stone-400">Durability</div>
                   <div className="font-mono tabular-nums font-semibold text-stone-100">
-                    {lastOutcome.rolledDurability}
+                    {lastOutcome.rolledDurability} / {lastOutcome.maxDurability}
                   </div>
                 </div>
+                <div className="rounded-lg bg-[#181C24] p-2.5">
+                  <div className="text-stone-400">{blueprint.primaryStatLabel}</div>
+                  <div className="font-mono tabular-nums font-semibold text-amber-300">
+                    {lastOutcome.rolledPower}
+                  </div>
+                </div>
+
+                {lastOutcome.rpgStats.category === 'weapon' && (
+                  <>
+                    <div className="rounded-lg bg-[#181C24] p-2.5">
+                      <div className="text-stone-400">Atk Speed</div>
+                      <div className="font-mono font-semibold text-stone-100">
+                        {lastOutcome.rpgStats.attackSpeed}/s
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-[#181C24] p-2.5">
+                      <div className="text-stone-400">Crit / Dmg</div>
+                      <div className="font-mono font-semibold text-stone-100">
+                        {lastOutcome.rpgStats.critChance}% ({lastOutcome.rpgStats.critDamage}%)
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-[#181C24] p-2.5">
+                      <div className="text-stone-400">Armor Pen / Rng</div>
+                      <div className="font-mono font-semibold text-stone-100">
+                        {lastOutcome.rpgStats.armorPen}% · {lastOutcome.rpgStats.range}m
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {lastOutcome.rpgStats.category === 'magic' && (
+                  <>
+                    <div className="rounded-lg bg-[#181C24] p-2.5">
+                      <div className="text-stone-400">Cast Speed</div>
+                      <div className="font-mono font-semibold text-stone-100">
+                        +{lastOutcome.rpgStats.castSpeed}%
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-[#181C24] p-2.5">
+                      <div className="text-stone-400">Mana Cap</div>
+                      <div className="font-mono font-semibold text-stone-100">
+                        +{lastOutcome.rpgStats.manaCapacity}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-[#181C24] p-2.5">
+                      <div className="text-stone-400">Mana Regen</div>
+                      <div className="font-mono font-semibold text-stone-100">
+                        +{lastOutcome.rpgStats.manaRegen}/s
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {(lastOutcome.rpgStats.category === 'armor' ||
+                  lastOutcome.rpgStats.category === 'shield') && (
+                  <>
+                    <div className="rounded-lg bg-[#181C24] p-2.5">
+                      <div className="text-stone-400">Magic Res</div>
+                      <div className="font-mono font-semibold text-stone-100">
+                        {lastOutcome.rpgStats.magicResist}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-[#181C24] p-2.5">
+                      <div className="text-stone-400">Max Health</div>
+                      <div className="font-mono font-semibold text-emerald-300">
+                        +{lastOutcome.rpgStats.maxHealth}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-[#181C24] p-2.5">
+                      <div className="text-stone-400">
+                        {lastOutcome.rpgStats.category === 'shield' ? 'Block % / Pwr' : 'Dodge / Move'}
+                      </div>
+                      <div className="font-mono font-semibold text-stone-100">
+                        {lastOutcome.rpgStats.category === 'shield'
+                          ? `${lastOutcome.rpgStats.blockChance}% (${lastOutcome.rpgStats.blockPower})`
+                          : `${(lastOutcome.rpgStats.dodgeMoveSpeed ?? 0) >= 0 ? '+' : ''}${lastOutcome.rpgStats.dodgeMoveSpeed}%`}
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {lastOutcome.rpgStats.category === 'pickaxe' && (
+                  <>
+                    <div className="rounded-lg bg-[#181C24] p-2.5">
+                      <div className="text-stone-400">Mining Power</div>
+                      <div className="font-mono font-semibold text-amber-300">
+                        {lastOutcome.rpgStats.miningPower}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-[#181C24] p-2.5">
+                      <div className="text-stone-400">Gather Yield</div>
+                      <div className="font-mono font-semibold text-emerald-300">
+                        +{lastOutcome.rpgStats.gatherYieldPct}%
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-[#181C24] p-2.5">
+                      <div className="text-stone-400">Rare Drop</div>
+                      <div className="font-mono font-semibold text-sky-300">
+                        +{lastOutcome.rpgStats.rareDropChancePct}%
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {lastOutcome.rpgStats.category === 'hammer' && (
+                  <>
+                    <div className="rounded-lg bg-[#181C24] p-2.5">
+                      <div className="text-stone-400">Craft Speed</div>
+                      <div className="font-mono font-semibold text-sky-300">
+                        +{lastOutcome.rpgStats.craftingSpeedPct}%
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-[#181C24] p-2.5 col-span-2">
+                      <div className="text-stone-400">Quality Bonus</div>
+                      <div className="font-mono font-semibold text-amber-300">
+                        +{lastOutcome.rpgStats.qualityBonusPct}% Quality / -Slag
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
+
+              {/* Elemental & Status Affixes */}
+              {(lastOutcome.rpgStats.elementalDamage ||
+                (lastOutcome.rpgStats.bleedDamage ?? 0) > 0 ||
+                (lastOutcome.rpgStats.stunChance ?? 0) > 0 ||
+                (lastOutcome.rpgStats.lifestealPct ?? 0) > 0) && (
+                <div className="rounded-lg bg-[#181C24] border border-amber-500/20 px-3 py-2 flex flex-wrap gap-2 text-[11px] font-mono">
+                  {lastOutcome.rpgStats.elementalDamage && (
+                    <span className="text-orange-300">
+                      +{lastOutcome.rpgStats.elementalDamage.amount} {lastOutcome.rpgStats.elementalDamage.type} Dmg
+                    </span>
+                  )}
+                  {(lastOutcome.rpgStats.bleedDamage ?? 0) > 0 && (
+                    <span className="text-rose-300">+{lastOutcome.rpgStats.bleedDamage} Bleed</span>
+                  )}
+                  {(lastOutcome.rpgStats.stunChance ?? 0) > 0 && (
+                    <span className="text-amber-300">{lastOutcome.rpgStats.stunChance}% Stun</span>
+                  )}
+                  {(lastOutcome.rpgStats.lifestealPct ?? 0) > 0 && (
+                    <span className="text-emerald-300">{lastOutcome.rpgStats.lifestealPct}% Lifesteal</span>
+                  )}
+                </div>
+              )}
 
               <div className="text-xs space-y-1">
                 <div className="text-stone-400">Emerged Traits:</div>
@@ -1004,7 +1222,7 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
               <div className="space-y-2 pt-3 border-t border-slate-400/15">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-stone-200">
-                    Characteristic &amp; Buyer Offers (Cost: {lastOutcome.materialCost}g)
+                    RPG Archetype Offers ({activeMarketEventSpec.name})
                   </span>
                   {lastOutcome.fameGain > 0 && (
                     <span className="font-mono tabular-nums text-amber-400">

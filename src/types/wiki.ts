@@ -29,7 +29,8 @@ export type EquipmentTypeId =
   | 'greaves'
   | 'cloaks'
   | 'jewelry'
-  | 'forge_hammers';
+  | 'forge_hammers'
+  | 'pickaxes';
 
 export type BlueprintTier =
   | 'Starter'
@@ -60,7 +61,7 @@ export interface Blueprint {
   recommendedMainXp: number;
   recommendedTypeXp: number;
   baseVolume: number;
-  primaryStatLabel: 'Attack' | 'Defense' | 'Arcane Power' | 'Forge Precision';
+  primaryStatLabel: 'Attack' | 'Defense' | 'Arcane Power' | 'Forge Precision' | 'Mining Power';
   basePowerMin: number;
   basePowerMax: number;
   isStarter: boolean;
@@ -81,7 +82,7 @@ export interface EquipmentTypeMeta {
   summary: string;
   weightBehavior: string;
   preferredBy: string[];
-  primaryStatLabel: 'Attack' | 'Defense' | 'Arcane Power' | 'Forge Precision';
+  primaryStatLabel: 'Attack' | 'Defense' | 'Arcane Power' | 'Forge Precision' | 'Mining Power';
 }
 
 export type MaterialFamily =
@@ -106,6 +107,9 @@ export interface Material {
   family: MaterialFamily;
   forgeRole?: 'fuel' | 'flux' | 'quench';
   tier: number;
+  shopTier: 1 | 2 | 3; // 1 = Basic (3x-4x markup), 2 = Rare/Limited, 3 = Expedition/Crucible Only
+  shopAvailable: boolean;
+  isAlloy?: boolean;
   density: number; // kg per unit volume
   baseMarketCost: number;
   optimalHeat: number; // 1-100
@@ -121,8 +125,13 @@ export interface Material {
 export interface AlloyRecipe {
   id: string;
   name: string;
+  outputMaterialId: string;
+  outputQty: number;
   inputs: string[];
+  inputRequirements: { materialId: string; qty: number }[];
   fluxRequired: string;
+  fluxMaterialId?: string;
+  fuelMaterialId: string;
   minFurnaceTier: number;
   heatBand: string;
   inheritedEffects: string[];
@@ -163,7 +172,7 @@ export interface RiskModifierSpec {
 }
 
 export interface EmployeeClassSpec {
-  id: string;
+  id: WorkerRole;
   title: string;
   roleSummary: string;
   tracksThreeTierXp: boolean;
@@ -192,4 +201,90 @@ export interface BiomeSpec {
   keyHazards: string[];
   harvestableMaterials: string[];
   bossCore: string;
+}
+
+export type ElementType = 'Fire' | 'Ice' | 'Lightning' | 'Poison' | 'Arcane';
+
+export interface ElementalDamageAffix {
+  type: ElementType;
+  amount: number;
+}
+
+export interface RpgItemStats {
+  category: 'weapon' | 'magic' | 'armor' | 'shield' | 'pickaxe' | 'hammer';
+  // Physical weapon
+  attackPower?: number;
+  attackSpeed?: number; // strikes per second
+  critChance?: number; // %
+  critDamage?: number; // %
+  armorPen?: number; // %
+  range?: number; // meters / reach
+  // Magic weapon / focus
+  magicPower?: number;
+  castSpeed?: number; // %
+  manaCapacity?: number;
+  manaRegen?: number;
+  // Armor & shield
+  defense?: number;
+  magicResist?: number;
+  blockChance?: number; // %
+  blockPower?: number;
+  dodgeMoveSpeed?: number; // % (negative for heavy armor)
+  maxHealth?: number;
+  // Pickaxes
+  miningPower?: number;
+  gatherYieldPct?: number;
+  rareDropChancePct?: number;
+  // Blacksmith Hammers
+  craftingSpeedPct?: number;
+  qualityBonusPct?: number;
+  // Elemental & Status Affixes
+  elementalDamage?: ElementalDamageAffix | null;
+  bleedDamage?: number;
+  stunChance?: number; // %
+  lifestealPct?: number; // %
+}
+
+export type WorkerRole = 'blacksmith' | 'merchant' | 'miner' | 'hunter';
+
+export interface MarketEventSpec {
+  id: string;
+  name: string;
+  durationDays: number;
+  effect: string;
+  strategy: string;
+  familyMultipliers: Partial<Record<MaterialFamily, number>>;
+  materialMultipliers: Record<string, number>;
+  sellTypeMultipliers: Partial<Record<EquipmentTypeId, number>>;
+  minerRiskDelta: number;
+  auctionFameMult: number;
+}
+
+export interface ExpeditionZoneSpec {
+  id: string;
+  name: string;
+  workerRole: 'miner' | 'hunter';
+  biomeId: string;
+  tierLabel: string;
+  difficulty: number;
+  hardnessOrDangerReq: number;
+  feeGold: number;
+  rareDropTargetId: string;
+  rareDropBaseRate: number; // percentage e.g. 12 = 12%
+  secondaryDropIds: string[];
+  summary: string;
+}
+
+export interface GuildContractSpec {
+  id: string;
+  guildId: string;
+  title: string;
+  requiredTypeIds: EquipmentTypeId[];
+  minQualityTier: number; // index from QUALITY_CLASSES
+  maxWeightKg?: number;
+  minDurability?: number;
+  rewardGold: number;
+  rewardReputation: number;
+  rewardFame: number;
+  unlockNote: string;
 }

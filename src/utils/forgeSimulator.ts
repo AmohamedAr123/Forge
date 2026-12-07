@@ -1,9 +1,13 @@
 import { PURITY_TIERS, QUALITY_CLASSES, RISK_MODIFIERS } from '../data/systemsAndLore';
 import type {
   Blueprint,
+  ElementType,
+  EquipmentTypeId,
+  MarketEventSpec,
   Material,
   MaterialPurityId,
   QualityClassId,
+  RpgItemStats,
 } from '../types/wiki';
 
 export interface SlotSelection {
@@ -24,6 +28,11 @@ export interface ForgeSimInputs {
   flux?: Material | null;
   quench?: Material | null;
   workshopSynergies?: ForgeSynergyModifiers;
+  blacksmithBonus?: {
+    craftingSpeedPct: number;
+    qualityBonusPct: number;
+  };
+  marketEvent?: MarketEventSpec | null;
   mainXp: number;
   typeXp: number;
   blueprintXp: number;
@@ -43,12 +52,16 @@ export interface ForgeProjection {
   readinessDelta: number;
   traitOdds: { trait: string; probability: number; source: string }[];
   heatMatchWarning: string | null;
+  projectedCategory: RpgItemStats['category'];
+  projectedSecondarySummary: string;
 }
 
 export interface BuyerValuation {
   buyerName: string;
   buyerRole: string;
+  buyerArchetype: 'Warrior' | 'Rogue' | 'Mage';
   offerGold: number;
+  bonusPct: number;
   reason: string;
 }
 
@@ -57,6 +70,8 @@ export interface SimulatedForgeOutcome {
   rolledPower: number;
   rolledWeight: number;
   rolledDurability: number;
+  maxDurability: number;
+  rpgStats: RpgItemStats;
   materialCost: number;
   emergedTraits: string[];
   flawNote: string | null;
@@ -94,18 +109,72 @@ const PURITY_RISK_DELTA: Record<MaterialPurityId, number> = {
   Primordial: 8,
 };
 
-// Documented multipliers matching QUALITY_CLASSES in systemsAndLore.ts
-const QUALITY_POWER_BANDS: Record<QualityClassId, [number, number]> = {
-  Ruined: [0.45, 0.65], // -35% to -55% below baseline
-  Common: [1.0, 1.08],
-  Uncommon: [1.1, 1.18],
-  Rare: [1.22, 1.38],
-  'Very Rare': [1.4, 1.6],
-  Epic: [1.65, 1.9],
-  Unique: [1.95, 2.3],
-  Legendary: [2.4, 2.95],
-  Mysterious: [3.0, 3.45],
+const QUALITY_EXEC_MULT: Record<QualityClassId, [number, number]> = {
+  Ruined: [0.48, 0.65],
+  Common: [0.85, 0.96],
+  Uncommon: [0.98, 1.08],
+  Rare: [1.08, 1.18],
+  'Very Rare': [1.16, 1.26],
+  Epic: [1.24, 1.34],
+  Unique: [1.3, 1.4],
+  Legendary: [1.36, 1.48],
+  Mysterious: [1.45, 1.62],
 };
+
+export const QUALITY_VALUE_MULT: Record<QualityClassId, number> = {
+  Ruined: 0.35,
+  Common: 1.0,
+  Uncommon: 1.25,
+  Rare: 1.55,
+  'Very Rare': 1.85,
+  Epic: 2.25,
+  Unique: 2.6,
+  Legendary: 3.0,
+  Mysterious: 3.6,
+};
+
+export function getRpgCategory(typeId: EquipmentTypeId): RpgItemStats['category'] {
+  if (typeId === 'pickaxes') return 'pickaxe';
+  if (typeId === 'forge_hammers') return 'hammer';
+  if (typeId === 'orbs' || typeId === 'staves' || typeId === 'jewelry') return 'magic';
+  if (typeId === 'shields') return 'shield';
+  if (
+    typeId === 'helmets' ||
+    typeId === 'chestplates' ||
+    typeId === 'light_armor' ||
+    typeId === 'gauntlets' ||
+    typeId === 'greaves' ||
+    typeId === 'cloaks'
+  ) {
+    return 'armor';
+  }
+  return 'weapon';
+}
+
+function getBaseWeaponSpeedAndRange(typeId: EquipmentTypeId): { speed: number; range: number; basePen: number } {
+  switch (typeId) {
+    case 'daggers':
+      return { speed: 1.85, range: 1.1, basePen: 8 };
+    case 'shortswords':
+      return { speed: 1.45, range: 1.4, basePen: 6 };
+    case 'longswords':
+      return { speed: 1.18, range: 1.8, basePen: 10 };
+    case 'greatswords':
+      return { speed: 0.78, range: 2.4, basePen: 18 };
+    case 'axes':
+      return { speed: 0.96, range: 1.6, basePen: 16 };
+    case 'warhammers':
+      return { speed: 0.72, range: 1.9, basePen: 26 };
+    case 'spears':
+      return { speed: 1.12, range: 3.1, basePen: 14 };
+    case 'bows':
+      return { speed: 1.32, range: 18, basePen: 10 };
+    case 'crossbows':
+      return { speed: 0.85, range: 22, basePen: 24 };
+    default:
+      return { speed: 1.15, range: 1.5, basePen: 8 };
+  }
+}
 
 function getFuelMaxHeat(fuel: Material): number {
   if (fuel.id === 'wood_charcoal') return 55;
@@ -145,6 +214,225 @@ function getQuenchModifiers(quench?: Material | null): {
   };
 }
 
+function deriveElementAndStatusFromSlots(
+  slots: SlotSelection[],
+  powerBasis: number,
+  execScale: number
+): {
+  elementalDamage: { type: ElementType; amount: number } | null;
+  bleedDamage: number;
+  stunChance: number;
+  lifestealPct: number;
+  critBonus: number;
+  critDmgBonus: number;
+  speedMod: number;
+  penBonus: number;
+  durabilityMod: number;
+  magicBonus: number;
+} {
+  let fireScore = 0;
+  let iceScore = 0;
+  let lightningScore = 0;
+  let poisonScore = 0;
+  let arcaneScore = 0;
+  let bleedScore = 0;
+  let stunScore = 0;
+  let lifestealScore = 0;
+  let critBonus = 0;
+  let critDmgBonus = 0;
+  let speedMod = 0;
+  let penBonus = 0;
+  let durabilityMod = 0;
+  let magicBonus = 0;
+
+  slots.forEach((s) => {
+    const pMult = PURITY_STAT_MULT[s.purity];
+    const id = s.material.id;
+
+    // Density trade-offs
+    if (s.material.density >= 1.1) {
+      durabilityMod += 16 * pMult;
+      speedMod -= 0.09;
+      penBonus += 5;
+    } else if (s.material.density > 0 && s.material.density <= 0.72) {
+      speedMod += 0.12 * pMult;
+      critBonus += 4 * pMult;
+    }
+
+    if (id === 'embersteel' || id === 'blazemithril' || id === 'cinder_heart' || id === 'drake_carapace' || id === 'sunstone') {
+      fireScore += (id === 'cinder_heart' ? 18 : 11) * pMult;
+      critDmgBonus += 14 * pMult;
+      magicBonus += 12 * pMult;
+    }
+    if (id === 'frostsilver' || id === 'glacial_obsidian' || id === 'frost_marrow') {
+      iceScore += (id === 'frost_marrow' ? 17 : 10) * pMult;
+      critBonus += 5 * pMult;
+      magicBonus += 10 * pMult;
+    }
+    if (id === 'storm_gland') {
+      lightningScore += 18 * pMult;
+      speedMod += 0.18 * pMult;
+      stunScore += 9 * pMult;
+      magicBonus += 14 * pMult;
+    }
+    if (id === 'venom_sac' || id === 'basilisk_hide') {
+      poisonScore += 14 * pMult;
+      bleedScore += 5 * pMult;
+      critBonus += 4 * pMult;
+    }
+    if (id === 'silver_alloy' || id === 'void_titanium' || id === 'star_iron' || id === 'astral_adamant' || id === 'sapphire' || id === 'astral_quartz' || id === 'heart_ebony') {
+      arcaneScore += (s.material.tier * 2.6) * pMult;
+      magicBonus += (s.material.tier * 4.5) * pMult;
+      if (id === 'star_iron' || id === 'astral_adamant') critDmgBonus += 24 * pMult;
+    }
+    if (id === 'carbon_steel' || id === 'bloodoak' || id === 'bloodstone') {
+      bleedScore += (id === 'bloodstone' ? 12 : 7) * pMult;
+    }
+    if (id === 'obsidian_iron' || id === 'glacial_obsidian') {
+      penBonus += 14 * pMult;
+      if (id === 'obsidian_iron') durabilityMod -= 14;
+    }
+    if (id === 'titan_spark' || id === 'adamant' || id === 'ironbark' || id === 'bronze') {
+      stunScore += (id === 'titan_spark' ? 12 : 5) * pMult;
+      durabilityMod += 14 * pMult;
+    }
+    if (id === 'bloodoak' || id === 'bloodstone' || id === 'abyssal_shard') {
+      lifestealScore += id === 'abyssal_shard' ? 9 * pMult : 4 * pMult;
+    }
+    if (id === 'garnet') {
+      critBonus += 8 * pMult;
+      critDmgBonus += 18 * pMult;
+    }
+    if (id === 'mithril' || id === 'blazemithril' || id === 'whisperwillow' || id === 'astral_silk') {
+      speedMod += 0.14 * pMult;
+      critBonus += 6 * pMult;
+    }
+  });
+
+  const elems: { type: ElementType; score: number }[] = [
+    { type: 'Fire', score: fireScore },
+    { type: 'Ice', score: iceScore },
+    { type: 'Lightning', score: lightningScore },
+    { type: 'Poison', score: poisonScore },
+    { type: 'Arcane', score: arcaneScore },
+  ];
+  elems.sort((a, b) => b.score - a.score);
+  const topElem = elems[0];
+  const elementalDamage =
+    topElem.score >= 5
+      ? {
+          type: topElem.type,
+          amount: Math.max(3, Math.round((topElem.score * 0.65 + powerBasis * 0.14) * execScale)),
+        }
+      : null;
+
+  return {
+    elementalDamage,
+    bleedDamage: bleedScore > 0 ? Math.max(2, Math.round(bleedScore * execScale)) : 0,
+    stunChance: Math.min(45, Math.round(stunScore)),
+    lifestealPct: Math.min(20, Math.round(lifestealScore)),
+    critBonus: Math.round(critBonus),
+    critDmgBonus: Math.round(critDmgBonus),
+    speedMod,
+    penBonus: Math.min(60, Math.round(penBonus)),
+    durabilityMod: Math.round(durabilityMod),
+    magicBonus: Math.round(magicBonus),
+  };
+}
+
+export function computeRpgBaseValue(
+  stats: RpgItemStats,
+  qualityClass: QualityClassId,
+  durability: number,
+  maxDurability: number,
+  typeId: EquipmentTypeId,
+  marketEvent?: MarketEventSpec | null
+): {
+  baseValue: number;
+  warriorOffer: number;
+  rogueOffer: number;
+  mageOffer: number;
+  warriorBonusPct: number;
+  rogueBonusPct: number;
+  mageBonusPct: number;
+} {
+  let combatOutput = 18;
+  const elemVal = stats.elementalDamage ? stats.elementalDamage.amount * 1.45 : 0;
+  const affixVal =
+    elemVal +
+    (stats.bleedDamage ?? 0) * 1.2 +
+    (stats.stunChance ?? 0) * 1.5 +
+    (stats.lifestealPct ?? 0) * 3.2;
+
+  if (stats.category === 'weapon') {
+    const dps = (stats.attackPower ?? 10) * (stats.attackSpeed ?? 1.0);
+    const critMult = 1 + ((stats.critChance ?? 5) / 100) * ((stats.critDamage ?? 150) / 100 - 1);
+    const penFactor = 1 + (stats.armorPen ?? 0) / 120;
+    combatOutput = dps * critMult * penFactor * 2.2 + affixVal;
+  } else if (stats.category === 'magic') {
+    const castFactor = 1 + (stats.castSpeed ?? 0) / 110;
+    combatOutput =
+      (stats.magicPower ?? 15) * castFactor * 2.0 +
+      (stats.manaCapacity ?? 20) * 0.45 +
+      (stats.manaRegen ?? 2) * 3.5 +
+      affixVal;
+  } else if (stats.category === 'armor' || stats.category === 'shield') {
+    const toughness =
+      (stats.defense ?? 10) * 1.8 +
+      (stats.magicResist ?? 8) * 1.4 +
+      (stats.maxHealth ?? 20) * 0.5 +
+      (stats.blockPower ?? 0) * 0.9 +
+      Math.max(0, stats.dodgeMoveSpeed ?? 0) * 1.6;
+    combatOutput = toughness + affixVal;
+  } else if (stats.category === 'pickaxe') {
+    combatOutput =
+      (stats.miningPower ?? 15) * 2.3 +
+      (stats.gatherYieldPct ?? 10) * 1.4 +
+      (stats.rareDropChancePct ?? 2) * 3.5;
+  } else if (stats.category === 'hammer') {
+    combatOutput =
+      (stats.craftingSpeedPct ?? 10) * 2.1 +
+      (stats.qualityBonusPct ?? 5) * 3.2;
+  }
+
+  const qualMult = QUALITY_VALUE_MULT[qualityClass] ?? 1.0;
+  const durRatio = maxDurability > 0 ? Math.max(0.25, Math.min(1, durability / maxDurability)) : 1;
+  const marketMult = marketEvent?.sellTypeMultipliers[typeId] ?? 1.0;
+
+  const baseValue = Math.max(8, Math.round(combatOutput * qualMult * (0.45 + 0.55 * durRatio) * marketMult));
+
+  // Buyer Class Bonuses (+15% to +40% when matching RPG archetypes)
+  const isWarriorFit =
+    (stats.attackPower ?? 0) >= 24 ||
+    (stats.defense ?? 0) >= 20 ||
+    (stats.blockPower ?? 0) >= 15 ||
+    (stats.stunChance ?? 0) >= 6;
+  const isRogueFit =
+    (stats.attackSpeed ?? 0) >= 1.25 ||
+    (stats.critChance ?? 0) >= 14 ||
+    (stats.dodgeMoveSpeed ?? 0) >= 8 ||
+    (stats.bleedDamage ?? 0) > 0;
+  const isMageFit =
+    (stats.magicPower ?? 0) >= 18 ||
+    (stats.castSpeed ?? 0) >= 12 ||
+    (stats.manaCapacity ?? 0) >= 25 ||
+    Boolean(stats.elementalDamage);
+
+  const warriorBonusPct = isWarriorFit ? 28 : (stats.defense ?? 0) > 10 ? 15 : -10;
+  const rogueBonusPct = isRogueFit ? 32 : (stats.critChance ?? 0) >= 8 ? 16 : -12;
+  const mageBonusPct = isMageFit ? 36 : stats.elementalDamage ? 18 : -15;
+
+  return {
+    baseValue,
+    warriorOffer: Math.max(6, Math.round(baseValue * (1 + warriorBonusPct / 100))),
+    rogueOffer: Math.max(6, Math.round(baseValue * (1 + rogueBonusPct / 100))),
+    mageOffer: Math.max(6, Math.round(baseValue * (1 + mageBonusPct / 100))),
+    warriorBonusPct,
+    rogueBonusPct,
+    mageBonusPct,
+  };
+}
+
 export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
   const {
     blueprint,
@@ -153,6 +441,7 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     flux = null,
     quench = null,
     workshopSynergies,
+    blacksmithBonus,
     mainXp,
     typeXp,
     blueprintXp,
@@ -176,6 +465,7 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
   const fluxMod = getFluxMitigation(flux);
   const heatSyn = workshopSynergies?.heatRetentionPct ?? 0;
   const temperSyn = workshopSynergies?.temperPrecisionPct ?? 0;
+  const staffQualityBonus = blacksmithBonus?.qualityBonusPct ?? 0;
 
   const traitMap = new Map<string, { score: number; source: string }>();
 
@@ -216,24 +506,22 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
   const normalizedStatFactor = avgStatFactor / denom;
   const meanInstability = avgInstability / denom;
 
-  // Risk modifiers
   const activeRisks = RISK_MODIFIERS.filter((r) => activeRiskIds.includes(r.id));
   const riskCeiling = activeRisks.reduce((acc, r) => acc + r.ceilingBonus, 0);
   const riskSlag = activeRisks.reduce((acc, r) => acc + r.slagRiskPenalty, 0);
   const riskTrait = activeRisks.reduce((acc, r) => acc + r.traitBonusChance, 0);
   const riskWeightShift = activeRisks.reduce((acc, r) => acc + r.weightShift, 0);
 
-  // Readiness vs Difficulty (spatial heat + temper improve effective workshop control)
   const effectiveReadiness =
     mainXp * 0.55 +
     typeXp * 0.75 +
     blueprintXp * 0.45 +
     hammerTier * 4.5 +
     heatSyn * 0.15 +
-    temperSyn * 0.15;
+    temperSyn * 0.15 +
+    staffQualityBonus * 0.35;
   const readinessDelta = Math.round(effectiveReadiness - blueprint.difficulty);
 
-  // Heat match check (spatial heat retention extends effective furnace reach slightly)
   const fuelMaxHeat = Math.min(100, getFuelMaxHeat(fuel) + Math.floor(heatSyn * 0.18));
 
   let heatMatchWarning: string | null = null;
@@ -243,7 +531,6 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     heatPenalty = 22;
   }
 
-  // Volatile core/obsidian brittle stress mitigated by quench choice + temper synergy
   const volatileStress = slots.some(
     (s) => s.material.id === 'obsidian_iron' || s.material.family === 'Monster Cores'
   )
@@ -262,26 +549,21 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     temperSyn * 0.35 -
     heatSyn * 0.25 -
     readinessDelta * 0.62 -
-    hammerTier * 1.4;
+    hammerTier * 1.4 -
+    staffQualityBonus * 0.28;
 
   const slagRiskPercent = Math.max(2, Math.min(92, Math.round(rawSlagRisk)));
 
-  // Power projection strictly aligned with QUALITY_POWER_BANDS (Common 1.00× up to Mysterious 3.00–3.45×)
   const spatialPowerBoost = heatSyn * 0.004 + temperSyn * 0.004;
   const projectedPowerMin = Math.max(
-    2,
-    Math.round(blueprint.basePowerMin * normalizedStatFactor * (1 + spatialPowerBoost * 0.5))
-  );
-  const maxCeilingMult = Math.min(
-    3.45,
-    2.45 + riskCeiling / 110 + hammerTier * 0.045 + spatialPowerBoost
+    4,
+    Math.round(blueprint.basePowerMin * normalizedStatFactor * 0.86 * (1 + spatialPowerBoost * 0.5))
   );
   const projectedPowerMax = Math.max(
-    projectedPowerMin + 4,
-    Math.round(blueprint.basePowerMax * normalizedStatFactor * maxCeilingMult)
+    projectedPowerMin + 6,
+    Math.round(blueprint.basePowerMax * normalizedStatFactor * (1.35 + hammerTier * 0.04 + riskCeiling / 160))
   );
 
-  // Weight projection
   const baseWeight = Math.max(
     0.1,
     totalWeightRaw * (0.24 + blueprint.baseVolume * 0.08) * (1 + riskWeightShift)
@@ -289,14 +571,14 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
   const projectedWeightMin = Number((baseWeight * 0.91).toFixed(2));
   const projectedWeightMax = Number((baseWeight * 1.11).toFixed(2));
 
-  // Epic+ odds
   const rawEpicOdds =
     8 +
     readinessDelta * 0.55 +
     hammerTier * 3.5 +
     riskCeiling * 0.8 +
     temperSyn * 0.25 +
-    quenchMod.traitAwakenBonus * 0.35 -
+    quenchMod.traitAwakenBonus * 0.35 +
+    staffQualityBonus * 0.45 -
     slagRiskPercent * 0.45;
   const epicPlusOddsPercent = Math.max(1, Math.min(82, Math.round(rawEpicOdds)));
 
@@ -309,6 +591,20 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     source: info.source,
   }));
 
+  const category = getRpgCategory(blueprint.typeId);
+  const projectedSecondarySummary =
+    category === 'weapon'
+      ? `Atk Speed ~${Math.max(0.55, getBaseWeaponSpeedAndRange(blueprint.typeId).speed - (baseWeight - 2.2) * 0.07).toFixed(2)}/s · Crit & Armor Pen`
+      : category === 'magic'
+      ? `Magic Power · Cast Speed · Mana Capacity & Regen`
+      : category === 'pickaxe'
+      ? `Mining Power · Gather Yield % · Rare Drop %`
+      : category === 'hammer'
+      ? `Crafting Speed % · Quality Bonus %`
+      : category === 'shield'
+      ? `Defense · Magic Res · Block Chance & Power`
+      : `Defense · Magic Res · Max Health · Dodge`;
+
   return {
     materialCost,
     projectedPowerMin,
@@ -320,6 +616,8 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     readinessDelta,
     traitOdds,
     heatMatchWarning,
+    projectedCategory: category,
+    projectedSecondarySummary,
   };
 }
 
@@ -334,14 +632,16 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
     hammerTier,
     blueprintXp,
     workshopSynergies,
+    blacksmithBonus,
+    marketEvent,
   } = input;
 
   const activeRisks = RISK_MODIFIERS.filter((r) => activeRiskIds.includes(r.id));
   const riskCeiling = activeRisks.reduce((acc, r) => acc + r.ceilingBonus, 0);
   const quenchMod = getQuenchModifiers(quench);
   const temperSyn = workshopSynergies?.temperPrecisionPct ?? 0;
+  const staffQualityBonus = blacksmithBonus?.qualityBonusPct ?? 0;
 
-  // Fate roll (non-deterministic!)
   const fateRoll = Math.random() * 100;
   const adjustedSlagThreshold = Math.max(
     1,
@@ -357,7 +657,7 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
     const readinessPart = Math.max(-15, Math.min(35, proj.readinessDelta * 0.45));
     const hammerPart = hammerTier * 3.2;
     const bpMasteryPart = Math.min(18, blueprintXp * 0.35);
-    const quenchPart = quenchMod.traitAwakenBonus * 0.25 + temperSyn * 0.15;
+    const quenchPart = quenchMod.traitAwakenBonus * 0.25 + temperSyn * 0.15 + staffQualityBonus * 0.35;
     const randomSwing = (Math.random() - 0.38) * 34;
 
     const qualityScore = Math.round(
@@ -391,25 +691,8 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
   }
 
   const classSpec = QUALITY_CLASSES.find((q) => q.id === qualityClass)!;
-  const [bandMin, bandMax] = QUALITY_POWER_BANDS[qualityClass];
-  const rollMult = bandMin + Math.random() * (bandMax - bandMin);
-
-  // Compute rolledPower strictly respecting [projectedPowerMin, projectedPowerMax] for all non-Ruined items,
-  // while Ruined yields -35% to -55% below baseline projectedPowerMin.
-  let rolledPower: number;
-  if (qualityClass === 'Ruined') {
-    rolledPower = Math.max(1, Math.round(proj.projectedPowerMin * rollMult));
-  } else {
-    const skillFactor = 0.2 + (executionSkill / 100) * 0.55 + Math.random() * 0.25;
-    const baselineMix =
-      proj.projectedPowerMin +
-      (blueprint.basePowerMax / Math.max(1, blueprint.basePowerMin) - 1) *
-        proj.projectedPowerMin *
-        0.55 *
-        skillFactor;
-    const scaled = Math.round(baselineMix * rollMult);
-    rolledPower = Math.max(proj.projectedPowerMin, Math.min(proj.projectedPowerMax, scaled));
-  }
+  const [execMin, execMax] = QUALITY_EXEC_MULT[qualityClass];
+  const execScale = execMin + Math.random() * (execMax - execMin);
 
   const rolledWeight = Number(
     (
@@ -418,10 +701,122 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
     ).toFixed(2)
   );
 
-  const rolledDurability =
-    qualityClass === 'Ruined'
-      ? Math.round(25 + Math.random() * 20)
-      : Math.round(70 + classSpec.tierOrder * 14 + Math.random() * 18);
+  const midPower = (proj.projectedPowerMin + proj.projectedPowerMax) / 2;
+  const rolledPower = Math.max(
+    3,
+    Math.round((midPower * (0.88 + Math.random() * 0.18)) * (qualityClass === 'Ruined' ? 0.55 : execScale * 0.88))
+  );
+
+  const derived = deriveElementAndStatusFromSlots(slots, rolledPower, execScale);
+
+  const baseMaxDurability = Math.max(
+    45,
+    Math.round(85 + blueprint.difficulty * 0.65 + derived.durabilityMod + classSpec.tierOrder * 10)
+  );
+  const maxDurability = qualityClass === 'Ruined' ? Math.round(baseMaxDurability * 0.45) : baseMaxDurability;
+  const rolledDurability = maxDurability;
+
+  const category = getRpgCategory(blueprint.typeId);
+  let rpgStats: RpgItemStats;
+
+  if (category === 'weapon') {
+    const baseSpec = getBaseWeaponSpeedAndRange(blueprint.typeId);
+    const weightPenalty = Math.max(-0.45, Math.min(0.45, (2.4 - rolledWeight) * 0.1));
+    const attackSpeed = Number(
+      Math.max(0.45, Math.min(2.6, baseSpec.speed + weightPenalty + derived.speedMod * 0.5)).toFixed(2)
+    );
+    const critChance = Math.max(
+      2,
+      Math.min(65, Math.round((blueprint.typeId === 'daggers' || blueprint.typeId === 'bows' ? 12 : 6) + derived.critBonus + classSpec.tierOrder * 2))
+    );
+    const critDamage = Math.round(145 + derived.critDmgBonus + classSpec.tierOrder * 8);
+    const armorPen = Math.min(75, Math.round(baseSpec.basePen + derived.penBonus + classSpec.tierOrder * 2));
+
+    rpgStats = {
+      category: 'weapon',
+      attackPower: rolledPower,
+      attackSpeed,
+      critChance,
+      critDamage,
+      armorPen,
+      range: baseSpec.range,
+      elementalDamage: derived.elementalDamage,
+      bleedDamage: derived.bleedDamage,
+      stunChance: derived.stunChance,
+      lifestealPct: derived.lifestealPct,
+    };
+  } else if (category === 'magic') {
+    const magicPower = Math.max(6, Math.round(rolledPower + derived.magicBonus * 0.45));
+    const castSpeed = Math.max(
+      4,
+      Math.round(10 + (1.6 - Math.min(2.0, rolledWeight)) * 12 + derived.speedMod * 22 + classSpec.tierOrder * 3)
+    );
+    const manaCapacity = Math.round(25 + blueprint.difficulty * 0.8 + derived.magicBonus * 0.7 + classSpec.tierOrder * 8);
+    const manaRegen = Number((2.2 + blueprint.difficulty * 0.05 + classSpec.tierOrder * 0.6).toFixed(1));
+
+    rpgStats = {
+      category: 'magic',
+      magicPower,
+      castSpeed,
+      manaCapacity,
+      manaRegen,
+      elementalDamage: derived.elementalDamage ?? { type: 'Arcane', amount: Math.max(4, Math.round(magicPower * 0.25)) },
+      lifestealPct: derived.lifestealPct,
+    };
+  } else if (category === 'shield') {
+    const blockChance = Math.min(65, Math.round(18 + blueprint.difficulty * 0.22 + classSpec.tierOrder * 3));
+    const blockPower = Math.round(rolledPower * 1.15);
+    const dodgeMoveSpeed = Math.round(-Math.max(0, rolledWeight - 2.5) * 2.5);
+    rpgStats = {
+      category: 'shield',
+      defense: Math.round(rolledPower * 0.9),
+      magicResist: Math.round(rolledPower * 0.45 + derived.magicBonus * 0.5),
+      blockChance,
+      blockPower,
+      dodgeMoveSpeed,
+      maxHealth: Math.round(18 + rolledPower * 0.85),
+      elementalDamage: derived.elementalDamage,
+      stunChance: derived.stunChance,
+    };
+  } else if (category === 'armor') {
+    const isLightArmor =
+      blueprint.typeId === 'light_armor' || blueprint.typeId === 'cloaks';
+    const dodgeMoveSpeed = isLightArmor
+      ? Math.max(4, Math.round(14 + Math.max(0, 3.0 - rolledWeight) * 5 + classSpec.tierOrder * 2))
+      : Math.round(Math.min(4, (4.2 - rolledWeight) * 2.2));
+    rpgStats = {
+      category: 'armor',
+      defense: rolledPower,
+      magicResist: Math.round(rolledPower * (isLightArmor ? 0.85 : 0.45) + derived.magicBonus * 0.55),
+      dodgeMoveSpeed,
+      maxHealth: Math.round(22 + rolledPower * 1.1 + classSpec.tierOrder * 6),
+      elementalDamage: derived.elementalDamage,
+    };
+  } else if (category === 'pickaxe') {
+    const miningPower = Math.max(10, Math.round(rolledPower * 1.15));
+    const gatherYieldPct = Math.round(10 + blueprint.difficulty * 0.45 + classSpec.tierOrder * 6);
+    const rareDropChancePct = Math.min(
+      45,
+      Math.round(3 + classSpec.tierOrder * 2.5 + derived.critBonus * 0.35 + (derived.elementalDamage ? 4 : 0))
+    );
+    rpgStats = {
+      category: 'pickaxe',
+      miningPower,
+      gatherYieldPct,
+      rareDropChancePct,
+      elementalDamage: derived.elementalDamage,
+    };
+  } else {
+    // forge_hammers
+    const craftingSpeedPct = Math.round(8 + blueprint.difficulty * 0.4 + classSpec.tierOrder * 5 + Math.max(0, derived.speedMod * 20));
+    const qualityBonusPct = Math.round(4 + blueprint.difficulty * 0.25 + classSpec.tierOrder * 4);
+    rpgStats = {
+      category: 'hammer',
+      craftingSpeedPct,
+      qualityBonusPct,
+      elementalDamage: derived.elementalDamage,
+    };
+  }
 
   // Emerged traits
   const emergedTraits: string[] = [];
@@ -454,88 +849,71 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
       ? 0
       : Math.round(Math.pow(classSpec.tierOrder, 1.7) * (auctionEligible ? 4.5 : 1.5));
 
-  // Characteristic & Buyer-driven valuation (NO fixed class gold multiplier!)
-  const isHeavy = rolledWeight > 3.6;
-  const isLight = rolledWeight < 2.2;
-  const hasArcane =
-    blueprint.primaryStatLabel === 'Arcane Power' ||
-    slots.some((s) => s.material.family === 'Monster Cores' || s.material.family === 'Gemstones & Runes');
-  const hasFireOrHeavy = slots.some(
-    (s) => s.material.id === 'embersteel' || s.material.id === 'adamant' || s.material.id === 'obsidian_iron'
+  const val = computeRpgBaseValue(
+    rpgStats,
+    qualityClass,
+    rolledDurability,
+    maxDurability,
+    blueprint.typeId,
+    marketEvent
   );
-
-  const intrinsicScore =
-    rolledPower * 2.1 +
-    emergedTraits.length * 42 +
-    slots.reduce((a, s) => a + s.material.tier * 18, 0) +
-    (qualityClass === 'Ruined' ? -proj.materialCost * 0.55 : proj.materialCost * 0.95);
-
-  const rogueFit =
-    (isLight ? 1.38 : isHeavy ? 0.62 : 1.0) *
-    (emergedTraits.some(
-      (t) =>
-        t.toLowerCase().includes('bleed') ||
-        t.toLowerCase().includes('toxic') ||
-        t.toLowerCase().includes('feather')
-    )
-      ? 1.25
-      : 0.95);
-  const vanguardFit =
-    (isHeavy ? 1.35 : isLight ? 0.78 : 1.1) *
-    (hasFireOrHeavy || blueprint.primaryStatLabel === 'Defense' ? 1.24 : 0.96);
-  const arcanistFit = (hasArcane ? 1.44 : 0.72) * (isLight ? 1.15 : 0.9);
-
-  const calcOffer = (fit: number) =>
-    qualityClass === 'Ruined'
-      ? Math.max(4, Math.round(proj.materialCost * (0.32 + Math.random() * 0.22)))
-      : Math.max(12, Math.round(intrinsicScore * fit));
 
   const buyerValuations: BuyerValuation[] = [
     {
-      buyerName: 'Vespera Vance',
-      buyerRole: 'Shadow Syndicate Rogue (Trusted)',
-      offerGold: calcOffer(rogueFit),
-      reason: isLight
-        ? 'Loves the low weight and lethal trait profile (+fit bonus).'
-        : 'Penalizes heavy weight; prefers nimble blades or light coats.',
+      buyerName: 'Commander Garrick',
+      buyerRole: `Iron Vanguard Warrior (${val.warriorBonusPct >= 0 ? `+${val.warriorBonusPct}%` : `${val.warriorBonusPct}%`})`,
+      buyerArchetype: 'Warrior',
+      offerGold: val.warriorOffer,
+      bonusPct: val.warriorBonusPct,
+      reason:
+        val.warriorBonusPct > 0
+          ? 'Pays premium for high Attack Power, Defense, Block & Stun endurance.'
+          : 'Prefers heavier frontline durability and raw physical stopping power.',
     },
     {
-      buyerName: 'Commander Garrick',
-      buyerRole: 'Iron Vanguard Knight (Friendly)',
-      offerGold: calcOffer(vanguardFit),
+      buyerName: 'Vespera Vance',
+      buyerRole: `Shadow Syndicate Rogue (${val.rogueBonusPct >= 0 ? `+${val.rogueBonusPct}%` : `${val.rogueBonusPct}%`})`,
+      buyerArchetype: 'Rogue',
+      offerGold: val.rogueOffer,
+      bonusPct: val.rogueBonusPct,
       reason:
-        isHeavy || hasFireOrHeavy
-          ? 'Values poise, armor-piercing/fire weight, and sturdy construction.'
-          : 'Finds this piece slightly too light for frontline siege combat.',
+        val.rogueBonusPct > 0
+          ? 'Pays high bonus for fast Attack Speed, Crit Chance, Bleed & low Weight.'
+          : 'Penalizes heavy bulk; looks for nimble speed and lethal criticals.',
     },
     {
       buyerName: 'Magister Lyra',
-      buyerRole: 'Crimson Arcanum Envoy (Acquainted)',
-      offerGold: calcOffer(arcanistFit),
-      reason: hasArcane
-        ? 'Pays high premium for monster cores, gemstones, and arcane channeling.'
-        : 'Little use for purely mundane iron without magical conduits.',
+      buyerRole: `Crimson Arcanum Mage (${val.mageBonusPct >= 0 ? `+${val.mageBonusPct}%` : `${val.mageBonusPct}%`})`,
+      buyerArchetype: 'Mage',
+      offerGold: val.mageOffer,
+      bonusPct: val.mageBonusPct,
+      reason:
+        val.mageBonusPct > 0
+          ? 'Seeks Magic Power, Cast Speed, Mana Flow & Elemental conduits.'
+          : 'Offers less for mundane steel lacking arcane or elemental affixes.',
     },
   ];
 
   const topBuyer = Math.max(...buyerValuations.map((b) => b.offerGold));
   const auctionRange = auctionEligible
     ? {
-        min: Math.round(topBuyer * 1.22),
-        max: Math.round(topBuyer * (1.58 + classSpec.tierOrder * 0.12)),
+        min: Math.round(topBuyer * 1.25),
+        max: Math.round(topBuyer * (1.6 + classSpec.tierOrder * 0.12)),
       }
     : null;
 
   const summaryText =
     qualityClass === 'Ruined'
       ? `The ingot fractured during quench! Sells for less than the ${proj.materialCost}g material cost.`
-      : `Forged a ${qualityClass} ${blueprint.name} (${rolledWeight} kg) with ${emergedTraits.length} active trait(s).`;
+      : `Forged a ${qualityClass} ${blueprint.name} (${rolledWeight} kg · ${rolledDurability}/${maxDurability} Dur) with ${emergedTraits.length} trait(s).`;
 
   return {
     qualityClass,
     rolledPower,
     rolledWeight,
     rolledDurability,
+    maxDurability,
+    rpgStats,
     materialCost: proj.materialCost,
     emergedTraits: emergedTraits.length > 0 ? emergedTraits : ['None (Pure Physical Construction)'],
     flawNote,

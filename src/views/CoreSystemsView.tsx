@@ -251,9 +251,9 @@ export function CoreSystemsView({ onNavigate }: CoreSystemsViewProps) {
                 intuition, heat window control, and tool efficiency across all crafts.
               </li>
               <li>
-                <strong className="text-stone-100">2. Type Experience (20 Tracks):</strong>{' '}
+                <strong className="text-stone-100">2. Type Experience ({EQUIPMENT_TYPES.length} Tracks):</strong>{' '}
                 Dedicated mastery per weapon/armor family (Spears XP, Orbs XP, Chestplates XP,
-                Forge Hammers XP, etc.).
+                Forge Hammers XP, Pickaxes XP, etc.).
               </li>
               <li>
                 <strong className="text-stone-100">3. Blueprint Experience:</strong> Muscle memory

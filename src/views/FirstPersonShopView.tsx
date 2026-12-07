@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowUp,
   Backpack,
+  CalendarClock,
   CheckCircle2,
   Coins,
   Crown,
@@ -16,6 +18,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Store,
+  Wrench,
   X,
   Zap,
 } from 'lucide-react';
@@ -88,7 +91,22 @@ export function FirstPersonShopView({
   onAdjustStats,
   onNavigateView,
 }: FirstPersonShopViewProps) {
-  const { state, synergies, dispatch, sellVaultGear, setTextureQuality } = useGameState();
+  const {
+    state,
+    synergies,
+    activeMarketEventSpec,
+    dailyResearchEffortPerDay,
+    dailyWageTotal,
+    dailyHearthUpkeep,
+    guildTaxDiscountPct,
+    dispatch,
+    advanceDay,
+    buyMaterial,
+    sellMaterial,
+    sellVaultGear,
+    repairVaultGear,
+    setTextureQuality,
+  } = useGameState();
   const vaultGear = state.gearVault;
   const textureQuality = state.textureQuality;
 
@@ -183,6 +201,7 @@ export function FirstPersonShopView({
   // Walking Town NPC Encounter
   const [activeTownNpc, setActiveTownNpc] = useState<GeneratedNpc | null>(null);
   const [townFeedback, setTownFeedback] = useState<string | null>(null);
+  const [ledgerOpen, setLedgerOpen] = useState(false);
 
   const anyModalOpen =
     dictionaryOpen ||
@@ -190,6 +209,7 @@ export function FirstPersonShopView({
     outsideStoreOpen ||
     activeTownNpc !== null ||
     settingsOpen ||
+    ledgerOpen ||
     externalModalOpen;
 
   const currentRequest = VISITOR_REQUESTS[visitorSeed % VISITOR_REQUESTS.length];
@@ -232,18 +252,36 @@ export function FirstPersonShopView({
 
   const storeMaterials = useMemo(() => {
     const q = storeSearch.trim().toLowerCase();
-    return MATERIALS.filter(
-      (m) =>
-        !q ||
-        m.name.toLowerCase().includes(q) ||
-        m.family.toLowerCase().includes(q)
-    ).map((m, idx) => {
-      // Dynamic daily price fluctuation around baseMarketCost
-      const wave = Math.sin(day * 1.3 + idx * 0.7) * 0.18;
-      const unitPrice = Math.max(4, Math.round(m.baseMarketCost * (1 + wave)));
-      return { material: m, unitPrice };
+    const rareSet = new Set(state.activeMarketEvent.rareShopMaterialIds);
+    const taxFactor = 1 - guildTaxDiscountPct / 100;
+
+    return MATERIALS.filter((m) => {
+      if (q && !m.name.toLowerCase().includes(q) && !m.family.toLowerCase().includes(q)) {
+        return false;
+      }
+      // Tier 2 only appears when selected in current rare rotation
+      if (m.shopTier === 2 && !rareSet.has(m.id)) return false;
+      return true;
+    }).map((m) => {
+      const eventMatMult = activeMarketEventSpec.materialMultipliers[m.id] ?? 1.0;
+      const eventFamMult = activeMarketEventSpec.familyMultipliers[m.family] ?? 1.0;
+      // Tier 1 has 3.4x markup; Tier 2 has 3.8x markup so expeditions remain primary
+      const tierMarkup = m.shopTier === 1 ? 3.4 : m.shopTier === 2 ? 3.8 : 4.5;
+      const unitPrice = Math.max(
+        6,
+        Math.round(m.baseMarketCost * tierMarkup * eventMatMult * eventFamMult * taxFactor)
+      );
+      const rareStock =
+        m.shopTier === 2 ? state.activeMarketEvent.rareShopStock[m.id] ?? 0 : null;
+      return { material: m, unitPrice, rareStock };
     });
-  }, [day, storeSearch]);
+  }, [
+    storeSearch,
+    state.activeMarketEvent.rareShopMaterialIds,
+    state.activeMarketEvent.rareShopStock,
+    activeMarketEventSpec,
+    guildTaxDiscountPct,
+  ]);
 
   const storeGearStock = useMemo<Omit<PurchasedGearItem, 'boughtDay'>[]>(() => {
     const seed = day * 13;
@@ -308,6 +346,7 @@ export function FirstPersonShopView({
     setOutsideStoreOpen(false);
     setActiveTownNpc(null);
     setSettingsOpen(false);
+    setLedgerOpen(false);
     relockRef.current?.();
   };
 
@@ -373,12 +412,17 @@ export function FirstPersonShopView({
   };
 
   const handleSellVaultItemToVisitor = (item: VaultGearItem) => {
-    if (orderFulfilled) return;
+    if (orderFulfilled || item.assignedToWorkerId) return;
     const matchesRequest = item.typeId === currentRequest.typeHint;
     const trafficBonus = 1 + synergies.shopTrafficPct / 100;
     const trustBonus = 1 + Math.max(0, visitorNpc.relationshipScore) / 400;
+    const marketMult = activeMarketEventSpec.sellTypeMultipliers[item.typeId] ?? 1.0;
+    const guildBonus = 1 + guildTaxDiscountPct / 200;
     const matchMult = matchesRequest ? 1.25 : 1.0;
-    const saleGold = Math.max(12, Math.round(item.estimatedValue * trafficBonus * trustBonus * matchMult));
+    const saleGold = Math.max(
+      12,
+      Math.round(item.estimatedValue * trafficBonus * trustBonus * matchMult * marketMult * guildBonus)
+    );
     const fameGain = item.auctionEligible ? 18 : matchesRequest ? 12 : 6;
 
     sellVaultGear(item.id, saleGold, fameGain, true);
@@ -388,7 +432,7 @@ export function FirstPersonShopView({
       relationshipScore: Math.min(100, prev.relationshipScore + (matchesRequest ? 15 : 8)),
     }));
     setCounterFeedback(
-      `Delivered ${item.name} from your Vault to ${visitorNpc.name} for ${saleGold}g (+${fameGain} Fame)!`
+      `Delivered ${item.name} to ${visitorNpc.name} for ${saleGold}g (+${fameGain} Fame · ${activeMarketEventSpec.name}) and settled Day ${day}!`
     );
   };
 
@@ -409,7 +453,7 @@ export function FirstPersonShopView({
   };
 
   const handleSendToGrandAuction = (item: VaultGearItem) => {
-    if (!item.auctionEligible) return;
+    if (!item.auctionEligible || item.assignedToWorkerId) return;
     const qualityMult =
       item.qualityClass === 'Mysterious'
         ? 1.95
@@ -419,8 +463,12 @@ export function FirstPersonShopView({
         ? 1.6
         : 1.45;
     const trafficMult = 1 + synergies.shopTrafficPct / 150;
-    const auctionGold = Math.round(item.estimatedValue * qualityMult * trafficMult);
-    const fameGain =
+    const marketMult = activeMarketEventSpec.sellTypeMultipliers[item.typeId] ?? 1.0;
+    const guildBonus = 1 + guildTaxDiscountPct / 150;
+    const auctionGold = Math.round(
+      item.estimatedValue * qualityMult * trafficMult * marketMult * guildBonus
+    );
+    const baseFame =
       item.qualityClass === 'Mysterious'
         ? 60
         : item.qualityClass === 'Legendary'
@@ -428,6 +476,7 @@ export function FirstPersonShopView({
         : item.qualityClass === 'Unique'
         ? 34
         : 24;
+    const fameGain = Math.round(baseFame * activeMarketEventSpec.auctionFameMult);
 
     sellVaultGear(item.id, auctionGold, fameGain, true);
     setStoreFeedback(
@@ -554,7 +603,7 @@ export function FirstPersonShopView({
         />
       </div>
 
-      {/* Top-Left Player Status HUD + Satchel Trigger */}
+      {/* Top-Left Player Status HUD + Ledger + Satchel Trigger */}
       <div className="absolute top-2.5 left-2.5 z-20 flex flex-wrap items-center gap-2 pointer-events-auto">
         <div className="rounded-lg border border-slate-400/20 bg-[#12151C] px-3 py-1.5 sm:px-3.5 sm:py-2 flex items-center gap-3 text-xs shadow-lg">
           <div className="flex items-center gap-1">
@@ -575,6 +624,26 @@ export function FirstPersonShopView({
         </div>
 
         <button
+          onClick={() => setLedgerOpen(true)}
+          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 min-h-[38px] text-xs font-medium shadow-lg cursor-pointer ${
+            gold < dailyWageTotal + dailyHearthUpkeep.goldCost
+              ? 'border-rose-500/60 bg-[#231215] text-rose-200'
+              : 'border-amber-500/35 bg-[#12151C] hover:border-amber-400 text-amber-200'
+          }`}
+          title="View Active Market Event, Daily Upkeep Ledger & End Day"
+        >
+          {gold < dailyWageTotal + dailyHearthUpkeep.goldCost ? (
+            <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
+          ) : (
+            <CalendarClock className="w-3.5 h-3.5 text-amber-400" />
+          )}
+          <span className="hidden sm:inline">{activeMarketEventSpec.name}</span>
+          <span className="font-mono text-[11px] text-stone-300">
+            (-{dailyWageTotal + dailyHearthUpkeep.goldCost}g/d)
+          </span>
+        </button>
+
+        <button
           onClick={() => {
             setStoreTab('satchel');
             setOutsideStoreOpen(true);
@@ -589,8 +658,7 @@ export function FirstPersonShopView({
         </button>
 
         <div className="hidden xl:block rounded-lg border border-slate-400/15 bg-[#12151C] px-3 py-2 text-[11px] text-stone-300">
-          Walk out doorway to Town Square · <span className="font-mono text-amber-300">WASD</span>{' '}
-          Move · <span className="font-mono text-amber-300">Shift</span> Sprint ·{' '}
+          <span className="font-mono text-amber-300">WASD</span> Move ·{' '}
           <span className="font-mono text-amber-300">Click / F</span> Interact
         </div>
       </div>
@@ -897,63 +965,100 @@ export function FirstPersonShopView({
 
             <div className="flex-1 overflow-y-auto p-3 sm:p-4">
               {storeTab === 'materials' && (
-                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {storeMaterials.map(({ material, unitPrice }) => {
-                    const owned = ownedMaterials[material.id] ?? 0;
-                    return (
-                      <div
-                        key={material.id}
-                        className="rounded-lg border border-slate-400/15 bg-[#181C24] p-3 flex flex-col justify-between gap-3"
-                      >
-                        <div className="flex items-start gap-3">
-                          <MaterialIconSvg material={material} className="w-12 h-12" />
-                          <div className="min-w-0 flex-1">
-                            <div className="text-xs font-semibold text-[#F3EFE6] truncate">
-                              {material.name}
-                            </div>
-                            <div className="text-[11px] text-stone-400">
-                              Tier {material.tier} · {material.family}
-                            </div>
-                            <div className="text-[11px] font-mono text-amber-300 mt-0.5">
-                              {unitPrice}g / unit · Owned: {owned}
+                <div className="space-y-3">
+                  <div className="rounded-lg border border-amber-500/25 bg-[#181C24] p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <span className="font-semibold text-amber-300">
+                        Market Event: {activeMarketEventSpec.name} ({state.activeMarketEvent.daysRemaining}d left)
+                      </span>
+                      <span className="text-stone-300 ml-2">{activeMarketEventSpec.effect}</span>
+                    </div>
+                    <span className="font-mono text-[11px] text-emerald-300">
+                      Guild Tax Discount: -{guildTaxDiscountPct}%
+                    </span>
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {storeMaterials.map(({ material, unitPrice, rareStock }) => {
+                      const owned = ownedMaterials[material.id] ?? 0;
+                      const isBlocked = !material.shopAvailable || material.shopTier === 3;
+                      const outOfRareStock = rareStock !== null && rareStock <= 0;
+                      return (
+                        <div
+                          key={material.id}
+                          className="rounded-lg border border-slate-400/15 bg-[#181C24] p-3 flex flex-col justify-between gap-3"
+                        >
+                          <div className="flex items-start gap-3">
+                            <MaterialIconSvg material={material} className="w-12 h-12" />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-semibold text-[#F3EFE6] truncate">
+                                {material.name}
+                              </div>
+                              <div className="text-[11px] text-stone-400">
+                                {material.shopTier === 1
+                                  ? 'Tier 1 · 3.4× Shop Markup'
+                                  : material.shopTier === 2
+                                  ? `Tier 2 · Rare Stock: ${rareStock ?? 0}`
+                                  : material.isAlloy
+                                  ? 'Crucible Smelt Only'
+                                  : 'Expedition / Boss Only'}
+                              </div>
+                              <div className="text-[11px] font-mono text-amber-300 mt-0.5">
+                                {isBlocked ? 'Not Sold Here' : `${unitPrice}g / unit`} · Owned: {owned}
+                              </div>
                             </div>
                           </div>
-                        </div>
 
-                        <div className="flex items-center gap-2">
-                          <button
-                            onClick={() => {
-                              const ok = onBuyMaterial(material.id, 1, unitPrice);
-                              setStoreFeedback(
-                                ok
-                                  ? `Bought 1× ${material.name} for ${unitPrice}g.`
-                                  : `Not enough gold (need ${unitPrice}g).`
-                              );
-                            }}
-                            disabled={gold < unitPrice}
-                            className="flex-1 min-h-[36px] rounded-md bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-[#0B0D11] text-xs font-semibold cursor-pointer"
-                          >
-                            Buy ×1 ({unitPrice}g)
-                          </button>
-                          <button
-                            onClick={() => {
-                              const bundle = unitPrice * 5;
-                              const ok = onBuyMaterial(material.id, 5, bundle);
-                              setStoreFeedback(
-                                ok
-                                  ? `Bought 5× ${material.name} for ${bundle}g.`
-                                  : `Not enough gold (need ${bundle}g).`
-                              );
-                            }}
-                            disabled={gold < unitPrice * 5}
-                            className="px-3 min-h-[36px] rounded-md border border-amber-500/40 bg-[#12151C] hover:border-amber-400 disabled:opacity-40 text-amber-300 text-xs font-semibold cursor-pointer"
-                          >
-                            ×5 ({unitPrice * 5}g)
-                          </button>
+                          {isBlocked ? (
+                            <div className="text-[11px] text-rose-300/90 bg-[#0B0D11] rounded px-2.5 py-1.5 text-center border border-rose-500/20">
+                              {material.isAlloy
+                                ? 'Smelt in Workshop Crucible'
+                                : 'Earn via Miner/Hunter Expeditions'}
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-2">
+                              <button
+                                onClick={() => {
+                                  const ok = buyMaterial(
+                                    material.id,
+                                    1,
+                                    unitPrice,
+                                    material.shopTier === 2
+                                  );
+                                  setStoreFeedback(
+                                    ok
+                                      ? `Bought 1× ${material.name} for ${unitPrice}g.`
+                                      : `Not enough gold (need ${unitPrice}g).`
+                                  );
+                                }}
+                                disabled={gold < unitPrice || outOfRareStock}
+                                className="flex-1 min-h-[36px] rounded-md bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-[#0B0D11] text-xs font-semibold cursor-pointer"
+                              >
+                                {outOfRareStock ? 'Sold Out' : `Buy ×1 (${unitPrice}g)`}
+                              </button>
+                              {material.shopTier === 1 && (
+                                <button
+                                  onClick={() => {
+                                    const bundle = unitPrice * 5;
+                                    const ok = onBuyMaterial(material.id, 5, bundle);
+                                    setStoreFeedback(
+                                      ok
+                                        ? `Bought 5× ${material.name} for ${bundle}g.`
+                                        : `Not enough gold (need ${bundle}g).`
+                                    );
+                                  }}
+                                  disabled={gold < unitPrice * 5}
+                                  className="px-3 min-h-[36px] rounded-md border border-amber-500/40 bg-[#12151C] hover:border-amber-400 disabled:opacity-40 text-amber-300 text-xs font-semibold cursor-pointer"
+                                >
+                                  ×5 ({unitPrice * 5}g)
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 
@@ -1076,7 +1181,12 @@ export function FirstPersonShopView({
                       <div className="grid sm:grid-cols-2 gap-3">
                         {vaultGear.map((g) => {
                           const shelfMult = 1 + synergies.shopTrafficPct / 100;
-                          const quickPrice = Math.max(10, Math.round(g.estimatedValue * shelfMult));
+                          const marketMult = activeMarketEventSpec.sellTypeMultipliers[g.typeId] ?? 1.0;
+                          const guildBonus = 1 + guildTaxDiscountPct / 200;
+                          const quickPrice = Math.max(
+                            10,
+                            Math.round(g.estimatedValue * shelfMult * marketMult * guildBonus)
+                          );
                           const auctionEst = Math.round(
                             g.estimatedValue *
                               (g.qualityClass === 'Mysterious'
@@ -1086,7 +1196,9 @@ export function FirstPersonShopView({
                                 : g.qualityClass === 'Unique'
                                 ? 1.6
                                 : 1.45) *
-                              (1 + synergies.shopTrafficPct / 150)
+                              (1 + synergies.shopTrafficPct / 150) *
+                              marketMult *
+                              guildBonus
                           );
 
                           return (
@@ -1112,12 +1224,32 @@ export function FirstPersonShopView({
                                     </span>
                                   </div>
                                   <div className="text-[11px] text-stone-400 mt-0.5">
-                                    {g.primaryStatLabel} {g.power} · {g.weightKg} kg ·{' '}
-                                    {g.source === 'forged' ? 'Forged' : 'Armory'} Day {g.createdDay}
+                                    {g.primaryStatLabel} {g.power} · {g.weightKg} kg · Dur{' '}
+                                    <span
+                                      className={
+                                        g.durability < g.maxDurability * 0.4
+                                          ? 'text-rose-300'
+                                          : 'text-stone-200'
+                                      }
+                                    >
+                                      {g.durability}/{g.maxDurability}
+                                    </span>
                                   </div>
-                                  {g.emergedTraits.length > 0 && (
-                                    <div className="text-[10px] text-emerald-300 truncate mt-0.5">
-                                      {g.emergedTraits.slice(0, 2).join(' · ')}
+                                  <div className="text-[10px] text-sky-300 truncate mt-0.5">
+                                    {g.rpgStats.elementalDamage
+                                      ? `+${g.rpgStats.elementalDamage.amount} ${g.rpgStats.elementalDamage.type} · `
+                                      : ''}
+                                    {g.rpgStats.attackSpeed
+                                      ? `Spd ${g.rpgStats.attackSpeed}/s · Crit ${g.rpgStats.critChance}%`
+                                      : g.rpgStats.miningPower
+                                      ? `Mine ${g.rpgStats.miningPower} · Yield +${g.rpgStats.gatherYieldPct}%`
+                                      : g.rpgStats.craftingSpeedPct
+                                      ? `Craft +${g.rpgStats.craftingSpeedPct}% · Qual +${g.rpgStats.qualityBonusPct}%`
+                                      : g.emergedTraits.slice(0, 2).join(' · ')}
+                                  </div>
+                                  {g.assignedToWorkerId && (
+                                    <div className="text-[10px] font-mono text-emerald-300 mt-0.5">
+                                      Equipped on Crew Member
                                     </div>
                                   )}
                                 </div>
@@ -1128,7 +1260,8 @@ export function FirstPersonShopView({
                                   onClick={() =>
                                     dispatch({ type: 'TOGGLE_SHELF_STOCK', gearId: g.id })
                                   }
-                                  className={`px-2.5 min-h-[32px] rounded text-[11px] font-medium cursor-pointer border ${
+                                  disabled={Boolean(g.assignedToWorkerId)}
+                                  className={`px-2.5 min-h-[32px] rounded text-[11px] font-medium cursor-pointer border disabled:opacity-40 ${
                                     g.stockedOnShelf
                                       ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
                                       : 'border-slate-400/20 bg-[#12151C] text-stone-300 hover:border-amber-500/40'
@@ -1137,20 +1270,38 @@ export function FirstPersonShopView({
                                   {g.stockedOnShelf ? 'On Display Shelf' : 'Stock Shelf'}
                                 </button>
 
+                                {g.durability < g.maxDurability && (
+                                  <button
+                                    onClick={() => {
+                                      const ok = repairVaultGear(g.id);
+                                      setStoreFeedback(
+                                        ok
+                                          ? `Repaired ${g.name} to full durability.`
+                                          : 'Not enough gold to repair.'
+                                      );
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2 min-h-[32px] rounded border border-sky-500/40 bg-sky-500/10 text-sky-200 text-[11px] cursor-pointer"
+                                  >
+                                    <Wrench className="w-3 h-3" /> Repair
+                                  </button>
+                                )}
+
                                 <button
+                                  disabled={Boolean(g.assignedToWorkerId)}
                                   onClick={() => {
                                     sellVaultGear(g.id, quickPrice, g.tier === 'Mythic' ? 16 : 6, false);
                                     setStoreFeedback(`Sold ${g.name} at Counter for ${quickPrice}g.`);
                                   }}
-                                  className="px-2.5 min-h-[32px] rounded bg-amber-500 hover:bg-amber-400 text-[#0B0D11] text-[11px] font-semibold cursor-pointer"
+                                  className="px-2.5 min-h-[32px] rounded bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-[#0B0D11] text-[11px] font-semibold cursor-pointer"
                                 >
                                   Sell ({quickPrice}g)
                                 </button>
 
                                 {g.auctionEligible && (
                                   <button
+                                    disabled={Boolean(g.assignedToWorkerId)}
                                     onClick={() => handleSendToGrandAuction(g)}
-                                    className="inline-flex items-center gap-1 px-2.5 min-h-[32px] rounded border border-purple-400/50 bg-purple-500/15 hover:bg-purple-500/25 text-purple-200 text-[11px] font-semibold cursor-pointer"
+                                    className="inline-flex items-center gap-1 px-2.5 min-h-[32px] rounded border border-purple-400/50 bg-purple-500/15 hover:bg-purple-500/25 disabled:opacity-40 text-purple-200 text-[11px] font-semibold cursor-pointer"
                                   >
                                     <Gavel className="w-3 h-3" />
                                     <span>Auction (~{auctionEst}g)</span>
@@ -1166,25 +1317,44 @@ export function FirstPersonShopView({
 
                   <div>
                     <h3 className="text-xs font-mono uppercase tracking-wider text-amber-400 mb-2">
-                      Material Silo ({totalOwnedMaterialCount} units)
+                      Material Silo ({totalOwnedMaterialCount} units · Sell Excess Stock at Market Rates)
                     </h3>
                     <div className="grid sm:grid-cols-3 gap-2.5">
-                      {MATERIALS.filter((m) => (ownedMaterials[m.id] ?? 0) > 0).map((m) => (
-                        <div
-                          key={m.id}
-                          className="rounded-lg border border-slate-400/15 bg-[#181C24] p-2.5 flex items-center gap-2.5"
-                        >
-                          <MaterialIconSvg material={m} className="w-10 h-10" />
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold text-[#F3EFE6] truncate">
-                              {m.name}
+                      {MATERIALS.filter((m) => (ownedMaterials[m.id] ?? 0) > 0).map((m) => {
+                        const eventMult =
+                          (activeMarketEventSpec.materialMultipliers[m.id] ?? 1.0) *
+                          (activeMarketEventSpec.familyMultipliers[m.family] ?? 1.0);
+                        const sellUnitPrice = Math.max(2, Math.round(m.baseMarketCost * 1.15 * eventMult));
+                        return (
+                          <div
+                            key={m.id}
+                            className="rounded-lg border border-slate-400/15 bg-[#181C24] p-2.5 flex items-center justify-between gap-2"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <MaterialIconSvg material={m} className="w-9 h-9 shrink-0" />
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-[#F3EFE6] truncate">
+                                  {m.name}
+                                </div>
+                                <div className="text-xs font-mono text-amber-300">
+                                  Qty: {ownedMaterials[m.id]}
+                                </div>
+                              </div>
                             </div>
-                            <div className="text-xs font-mono text-amber-300">
-                              Qty: {ownedMaterials[m.id]}
-                            </div>
+                            <button
+                              onClick={() => {
+                                const ok = sellMaterial(m.id, 1, sellUnitPrice);
+                                if (ok) {
+                                  setStoreFeedback(`Sold 1× ${m.name} for ${sellUnitPrice}g.`);
+                                }
+                              }}
+                              className="px-2 py-1 rounded bg-[#12151C] border border-amber-500/35 hover:border-amber-400 text-[10px] font-mono text-amber-300 shrink-0 cursor-pointer"
+                            >
+                              Sell 1 ({sellUnitPrice}g)
+                            </button>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 </div>
@@ -1547,6 +1717,123 @@ export function FirstPersonShopView({
                   </div>
                 ))}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* IN-WORLD MODAL: DAILY LEDGER, PAYROLL & MARKET EVENT */}
+      {ledgerOpen && (
+        <div className="absolute inset-0 z-30 bg-[#07090D]/88 flex items-center justify-center p-2 sm:p-4">
+          <div className="w-full max-w-2xl max-h-[92dvh] rounded-xl border border-amber-500/35 bg-[#12151C] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-4 py-3 border-b border-slate-400/15 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5">
+                <CalendarClock className="w-5 h-5 text-amber-400" />
+                <div>
+                  <h2 className="font-display text-base sm:text-lg font-semibold text-[#F3EFE6]">
+                    Day {day} Ledger, Upkeep &amp; Market Forecast
+                  </h2>
+                  <p className="text-[11px] text-stone-400">
+                    Payroll ({state.workers.length} staff), Hearth Fuel, Research &amp; Refining Progress
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={closeAllModalsAndRelock}
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg border border-slate-400/20 text-stone-400 hover:text-stone-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs">
+              {gold < dailyWageTotal + dailyHearthUpkeep.goldCost && (
+                <div className="rounded-lg border border-rose-500/45 bg-rose-500/10 p-3 flex items-start gap-2.5 text-rose-200">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                  <span>
+                    Low Treasury Warning! Your Gold ({gold}g) is below today&apos;s expected wages +
+                    hearth fuel ({dailyWageTotal + dailyHearthUpkeep.goldCost}g). Sell gear or ore
+                    before ending the day to prevent worker morale loss.
+                  </span>
+                </div>
+              )}
+
+              <div className="rounded-lg border border-amber-500/25 bg-[#181C24] p-3.5 space-y-1.5">
+                <div className="flex items-center justify-between font-semibold text-amber-300">
+                  <span>Active Market Event: {activeMarketEventSpec.name}</span>
+                  <span className="font-mono">{state.activeMarketEvent.daysRemaining}d remaining</span>
+                </div>
+                <p className="text-stone-200">{activeMarketEventSpec.effect}</p>
+                <p className="text-stone-400">Tip: {activeMarketEventSpec.strategy}</p>
+              </div>
+
+              <div className="grid sm:grid-cols-3 gap-2.5">
+                <div className="rounded-lg bg-[#181C24] p-3">
+                  <div className="text-stone-400">Crew Daily Wages</div>
+                  <div className="font-mono text-base font-semibold text-rose-300">
+                    -{dailyWageTotal}g
+                  </div>
+                </div>
+                <div className="rounded-lg bg-[#181C24] p-3">
+                  <div className="text-stone-400">Hearth Fuel Upkeep</div>
+                  <div className="font-mono text-base font-semibold text-orange-300">
+                    -{dailyHearthUpkeep.goldCost}g
+                  </div>
+                </div>
+                <div className="rounded-lg bg-[#181C24] p-3">
+                  <div className="text-stone-400">Active Research</div>
+                  <div className="font-mono text-sm font-semibold text-sky-300 truncate">
+                    {state.activeResearch
+                      ? `+${dailyResearchEffortPerDay} Effort (${state.activeResearch.accumulatedEffort}/${state.activeResearch.requiredEffort})`
+                      : 'None Active'}
+                  </div>
+                </div>
+              </div>
+
+              {state.lastLedger && (
+                <div className="rounded-lg border border-slate-400/15 bg-[#0D1017] p-3.5 space-y-1.5">
+                  <div className="font-mono uppercase tracking-wider text-amber-400 text-[11px]">
+                    Last Settled Day (Day {state.lastLedger.day})
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono">
+                    <div>
+                      <span className="text-stone-400 block text-[10px]">Sales</span>
+                      <span className="text-emerald-300">+{state.lastLedger.salesIncome}g</span>
+                    </div>
+                    <div>
+                      <span className="text-stone-400 block text-[10px]">Wages</span>
+                      <span className="text-rose-300">-{state.lastLedger.wagesPaid}g</span>
+                    </div>
+                    <div>
+                      <span className="text-stone-400 block text-[10px]">Hearth</span>
+                      <span className="text-orange-300">-{state.lastLedger.hearthFuelCost}g</span>
+                    </div>
+                    <div>
+                      <span className="text-stone-400 block text-[10px]">Net</span>
+                      <span
+                        className={
+                          state.lastLedger.netCashflow >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                        }
+                      >
+                        {state.lastLedger.netCashflow >= 0 ? '+' : ''}
+                        {state.lastLedger.netCashflow}g
+                      </span>
+                    </div>
+                  </div>
+                  {state.lastLedger.completedResearchName && (
+                    <div className="text-emerald-300 pt-1">
+                      Blueprint Unlocked: {state.lastLedger.completedResearchName}!
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <button
+                onClick={() => advanceDay()}
+                className="w-full py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0B0D11] font-semibold text-sm cursor-pointer"
+              >
+                End Day {day} &amp; Settle Ledger
+              </button>
             </div>
           </div>
         </div>

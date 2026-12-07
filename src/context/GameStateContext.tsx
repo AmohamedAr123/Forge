@@ -1,9 +1,30 @@
 import { createContext, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react';
 import type { PlacedStation } from '../components/IsometricWorkshop3D';
-import { STARTER_BLUEPRINTS } from '../data/blueprints';
-import type { BlueprintTier, EquipmentTypeId, QualityClassId } from '../types/wiki';
+import { ALL_BLUEPRINTS, STARTER_BLUEPRINTS } from '../data/blueprints';
+import { ALLOY_RECIPES, MATERIALS } from '../data/materials';
+import { generateRandomNpc, type NpcTraits } from '../data/npcParts';
+import {
+  BIOMES,
+  DYNAMIC_MARKET_EVENTS,
+  EXPEDITION_ZONES,
+  GUILD_CONTRACTS,
+  QUALITY_CLASSES,
+} from '../data/systemsAndLore';
+import type {
+  BlueprintTier,
+  EquipmentTypeId,
+  ExpeditionZoneSpec,
+  MarketEventSpec,
+  MaterialPurityId,
+  QualityClassId,
+  RpgItemStats,
+  WorkerRole,
+} from '../types/wiki';
+import { computeRpgBaseValue, getRpgCategory } from '../utils/forgeSimulator';
 
 export type TextureQuality = 'high' | 'performance';
+
+export type PurityBuckets = Record<MaterialPurityId, number>;
 
 export interface VaultGearItem {
   id: string;
@@ -13,10 +34,12 @@ export interface VaultGearItem {
   silhouette: string;
   tier: BlueprintTier;
   qualityClass: QualityClassId;
-  primaryStatLabel: 'Attack' | 'Defense' | 'Arcane Power' | 'Forge Precision';
+  primaryStatLabel: 'Attack' | 'Defense' | 'Arcane Power' | 'Forge Precision' | 'Mining Power';
   weightKg: number;
   power: number;
   durability: number;
+  maxDurability: number;
+  rpgStats: RpgItemStats;
   emergedTraits: string[];
   materialCost: number;
   estimatedValue: number;
@@ -25,6 +48,100 @@ export interface VaultGearItem {
   source: 'forged' | 'purchased';
   createdDay: number;
   stockedOnShelf?: boolean;
+  assignedToWorkerId?: string | null;
+}
+
+export interface HiredWorker {
+  id: string;
+  name: string;
+  role: WorkerRole;
+  level: number;
+  xp: number;
+  dailyWage: number;
+  morale: number; // 0-100
+  traits: NpcTraits;
+  equippedPrimaryId: string | null;
+  equippedArmorId: string | null;
+  specialty: string;
+}
+
+export interface HireCandidate {
+  id: string;
+  name: string;
+  role: WorkerRole;
+  level: number;
+  hireCost: number;
+  dailyWage: number;
+  traits: NpcTraits;
+  specialty: string;
+}
+
+export interface ActiveResearchProject {
+  blueprintId: string;
+  name: string;
+  requiredEffort: number;
+  accumulatedEffort: number;
+  goldPaid: number;
+  startedDay: number;
+}
+
+export interface RefiningJob {
+  id: string;
+  materialId: string;
+  fromPurity: MaterialPurityId;
+  toPurity: MaterialPurityId;
+  qty: number;
+  daysLeft: number;
+}
+
+export interface DailyLedgerEntry {
+  day: number;
+  salesIncome: number;
+  expeditionIncomeEstimate: number;
+  wagesPaid: number;
+  hearthFuelCost: number;
+  charcoalUsed: number;
+  researchEffortDone: number;
+  completedResearchName: string | null;
+  refinedCompletedCount: number;
+  netCashflow: number;
+  endingGold: number;
+  lowTreasuryWarning: boolean;
+}
+
+export interface ExpeditionForecast {
+  successChance: number;
+  rareDropChance: number;
+  levelVsDiffScore: number;
+  gearPowerScore: number;
+  gearRequirement: number;
+  gearRequirementMet: boolean;
+  pityBonus: number;
+  warningText: string | null;
+}
+
+export interface ExpeditionResultReport {
+  id: string;
+  day: number;
+  zoneName: string;
+  workerName: string;
+  stance: 'cautious' | 'deep';
+  success: boolean;
+  rareDropped: boolean;
+  rareItemName: string | null;
+  gainedMaterials: { materialId: string; name: string; qty: number; purity: MaterialPurityId }[];
+  durabilityLost: number;
+  xpGained: number;
+  leveledUp: boolean;
+  newPityBonus: number;
+  summary: string;
+}
+
+export interface PlayerLoadout {
+  weaponId: string | null;
+  armorId: string | null;
+  offhandId: string | null;
+  trinketId: string | null;
 }
 
 export interface PlayerXpState {
@@ -54,10 +171,51 @@ export interface GameState {
   day: number;
   xp: PlayerXpState;
   materials: Record<string, number>;
+  materialPurities: Record<string, PurityBuckets>;
   unlockedBlueprintIds: string[];
+  activeResearch: ActiveResearchProject | null;
+  researchQueue: ActiveResearchProject[];
+  refiningJobs: RefiningJob[];
   gearVault: VaultGearItem[];
   workshopStations: PlacedStation[];
+  workers: HiredWorker[];
+  hireCandidates: HireCandidate[];
+  expeditionPity: Record<string, number>;
+  lastExpeditionReport: ExpeditionResultReport | null;
+  activeMarketEvent: {
+    eventId: string;
+    daysRemaining: number;
+    rareShopMaterialIds: string[];
+    rareShopStock: Record<string, number>;
+  };
+  guildStandings: Record<string, number>;
+  completedContractIds: string[];
+  playerLoadout: PlayerLoadout;
+  endlessDepthUnlocked: number;
+  dailySalesTrack: number;
+  lastLedger: DailyLedgerEntry | null;
+  ledgerHistory: DailyLedgerEntry[];
   textureQuality: TextureQuality;
+}
+
+export const PURITY_ORDER: MaterialPurityId[] = [
+  'Cracked',
+  'Impure',
+  'Standard',
+  'Pure',
+  'Radiant',
+  'Primordial',
+];
+
+export function emptyPurityBuckets(): PurityBuckets {
+  return {
+    Cracked: 0,
+    Impure: 0,
+    Standard: 0,
+    Pure: 0,
+    Radiant: 0,
+    Primordial: 0,
+  };
 }
 
 export const DEFAULT_WORKSHOP_STATIONS: PlacedStation[] = [
@@ -72,18 +230,211 @@ export const DEFAULT_WORKSHOP_STATIONS: PlacedStation[] = [
   { id: 'bg-9', type: 'shelf', gx: 6, gz: 6, rotation: 0 },
 ];
 
-const DEFAULT_STARTER_MATERIALS: Record<string, number> = {
-  bog_iron: 14,
-  bronze: 10,
-  ashwood: 10,
-  boarhide: 8,
-  carbon_steel: 6,
-  ironbark: 4,
-  wood_charcoal: 12,
-  deep_coal: 5,
-  limestone_flux: 6,
-  cold_brine: 6,
+const DEFAULT_STARTER_PURITIES: Record<string, Partial<PurityBuckets>> = {
+  bog_iron: { Impure: 5, Standard: 9 },
+  bronze: { Impure: 3, Standard: 7 },
+  ashwood: { Standard: 8, Pure: 2 },
+  boarhide: { Standard: 8 },
+  carbon_steel: { Standard: 5, Pure: 1 },
+  ironbark: { Standard: 4 },
+  wood_charcoal: { Standard: 12 },
+  deep_coal: { Standard: 5 },
+  limestone_flux: { Standard: 6 },
+  cold_brine: { Standard: 6 },
 };
+
+function buildInitialMaterialMaps(): {
+  materials: Record<string, number>;
+  materialPurities: Record<string, PurityBuckets>;
+} {
+  const materials: Record<string, number> = {};
+  const materialPurities: Record<string, PurityBuckets> = {};
+  for (const [matId, partial] of Object.entries(DEFAULT_STARTER_PURITIES)) {
+    const buckets = { ...emptyPurityBuckets(), ...partial };
+    materialPurities[matId] = buckets;
+    materials[matId] = PURITY_ORDER.reduce((sum, p) => sum + buckets[p], 0);
+  }
+  return { materials, materialPurities };
+}
+
+function addMaterialUnits(
+  materials: Record<string, number>,
+  purities: Record<string, PurityBuckets>,
+  matId: string,
+  qty: number,
+  purity: MaterialPurityId = 'Standard'
+) {
+  if (qty <= 0) return;
+  const currentBuckets = purities[matId] ? { ...purities[matId] } : emptyPurityBuckets();
+  currentBuckets[purity] = (currentBuckets[purity] ?? 0) + qty;
+  purities[matId] = currentBuckets;
+  materials[matId] = PURITY_ORDER.reduce((sum, p) => sum + (currentBuckets[p] ?? 0), 0);
+}
+
+function consumeMaterialUnits(
+  materials: Record<string, number>,
+  purities: Record<string, PurityBuckets>,
+  matId: string,
+  qty: number,
+  preferredPurity?: MaterialPurityId
+): boolean {
+  if (qty <= 0) return true;
+  const totalOwned = materials[matId] ?? 0;
+  if (totalOwned < qty) return false;
+
+  const buckets = purities[matId]
+    ? { ...purities[matId] }
+    : { ...emptyPurityBuckets(), Standard: totalOwned };
+
+  let remaining = qty;
+  if (preferredPurity && buckets[preferredPurity] > 0) {
+    const take = Math.min(remaining, buckets[preferredPurity]);
+    buckets[preferredPurity] -= take;
+    remaining -= take;
+  }
+
+  // Fallback draw from Standard -> Impure -> Cracked -> Pure -> Radiant -> Primordial
+  const drawOrder: MaterialPurityId[] = [
+    'Standard',
+    'Impure',
+    'Cracked',
+    'Pure',
+    'Radiant',
+    'Primordial',
+  ];
+  for (const p of drawOrder) {
+    if (remaining <= 0) break;
+    const avail = buckets[p] ?? 0;
+    if (avail > 0) {
+      const take = Math.min(remaining, avail);
+      buckets[p] -= take;
+      remaining -= take;
+    }
+  }
+
+  if (remaining > 0) return false;
+  purities[matId] = buckets;
+  materials[matId] = PURITY_ORDER.reduce((sum, p) => sum + (buckets[p] ?? 0), 0);
+  return true;
+}
+
+export function synthesizeRpgStatsForItem(
+  typeId: EquipmentTypeId,
+  power: number,
+  weightKg: number,
+  qualityClass: QualityClassId
+): { rpgStats: RpgItemStats; maxDurability: number } {
+  const category = getRpgCategory(typeId);
+  const qSpec = QUALITY_CLASSES.find((q) => q.id === qualityClass) ?? QUALITY_CLASSES[1];
+  const maxDurability = Math.max(50, Math.round(80 + power * 0.5 + qSpec.tierOrder * 10));
+
+  if (category === 'pickaxe') {
+    return {
+      maxDurability,
+      rpgStats: {
+        category: 'pickaxe',
+        miningPower: Math.max(12, Math.round(power * 1.15)),
+        gatherYieldPct: 12 + qSpec.tierOrder * 6,
+        rareDropChancePct: 4 + qSpec.tierOrder * 2,
+      },
+    };
+  }
+  if (category === 'hammer') {
+    return {
+      maxDurability,
+      rpgStats: {
+        category: 'hammer',
+        craftingSpeedPct: 10 + qSpec.tierOrder * 5,
+        qualityBonusPct: 6 + qSpec.tierOrder * 4,
+      },
+    };
+  }
+  if (category === 'magic') {
+    return {
+      maxDurability,
+      rpgStats: {
+        category: 'magic',
+        magicPower: power,
+        castSpeed: Math.max(6, Math.round(14 - weightKg * 2 + qSpec.tierOrder * 3)),
+        manaCapacity: 28 + qSpec.tierOrder * 10,
+        manaRegen: Number((2.5 + qSpec.tierOrder * 0.6).toFixed(1)),
+        elementalDamage: { type: 'Arcane', amount: Math.max(4, Math.round(power * 0.28)) },
+      },
+    };
+  }
+  if (category === 'shield') {
+    return {
+      maxDurability,
+      rpgStats: {
+        category: 'shield',
+        defense: Math.round(power * 0.9),
+        magicResist: Math.round(power * 0.45),
+        blockChance: Math.min(60, 18 + qSpec.tierOrder * 4),
+        blockPower: Math.round(power * 1.1),
+        dodgeMoveSpeed: -Math.round(Math.max(0, weightKg - 2.2) * 2),
+        maxHealth: Math.round(20 + power * 0.8),
+      },
+    };
+  }
+  if (category === 'armor') {
+    const isLight = typeId === 'light_armor' || typeId === 'cloaks';
+    return {
+      maxDurability,
+      rpgStats: {
+        category: 'armor',
+        defense: power,
+        magicResist: Math.round(power * (isLight ? 0.85 : 0.45)),
+        dodgeMoveSpeed: isLight ? 14 + qSpec.tierOrder * 2 : Math.round((4.0 - weightKg) * 2),
+        maxHealth: Math.round(24 + power * 1.05),
+      },
+    };
+  }
+  return {
+    maxDurability,
+    rpgStats: {
+      category: 'weapon',
+      attackPower: power,
+      attackSpeed: Number(Math.max(0.65, Math.min(2.1, 1.45 - (weightKg - 1.5) * 0.14)).toFixed(2)),
+      critChance: Math.min(45, 7 + qSpec.tierOrder * 2),
+      critDamage: 150 + qSpec.tierOrder * 8,
+      armorPen: 8 + qSpec.tierOrder * 3,
+      range: typeId === 'spears' ? 3.1 : typeId === 'bows' || typeId === 'crossbows' ? 18 : 1.5,
+    },
+  };
+}
+
+function hydrateVaultItem(raw: Partial<VaultGearItem> & { id: string; name: string; typeId: EquipmentTypeId }): VaultGearItem {
+  const power = typeof raw.power === 'number' ? raw.power : 20;
+  const weightKg = typeof raw.weightKg === 'number' ? raw.weightKg : 1.8;
+  const qualityClass: QualityClassId = raw.qualityClass ?? 'Common';
+  const synth = synthesizeRpgStatsForItem(raw.typeId, power, weightKg, qualityClass);
+  const maxDur = typeof raw.maxDurability === 'number' ? raw.maxDurability : synth.maxDurability;
+  const dur = typeof raw.durability === 'number' ? Math.min(maxDur, raw.durability) : maxDur;
+  return {
+    id: raw.id,
+    blueprintId: raw.blueprintId,
+    name: raw.name,
+    typeId: raw.typeId,
+    silhouette: raw.silhouette ?? 'Standard',
+    tier: raw.tier ?? 'Apprentice',
+    qualityClass,
+    primaryStatLabel: raw.primaryStatLabel ?? 'Attack',
+    weightKg,
+    power,
+    durability: dur,
+    maxDurability: maxDur,
+    rpgStats: raw.rpgStats ?? synth.rpgStats,
+    emergedTraits: Array.isArray(raw.emergedTraits) ? raw.emergedTraits : ['Workshop Temper'],
+    materialCost: typeof raw.materialCost === 'number' ? raw.materialCost : 25,
+    estimatedValue: typeof raw.estimatedValue === 'number' ? raw.estimatedValue : 45,
+    auctionEligible: Boolean(raw.auctionEligible),
+    setId: raw.setId ?? null,
+    source: raw.source ?? 'forged',
+    createdDay: typeof raw.createdDay === 'number' ? raw.createdDay : 1,
+    stockedOnShelf: Boolean(raw.stockedOnShelf),
+    assignedToWorkerId: raw.assignedToWorkerId ?? null,
+  };
+}
 
 function stationDistance(a: PlacedStation, b: PlacedStation): number {
   return Math.hypot(a.gx - b.gx, a.gz - b.gz);
@@ -130,14 +481,190 @@ export function computeWorkshopSynergies(stations: PlacedStation[]): WorkshopSyn
   };
 }
 
-const UNIFIED_STORAGE_KEY = 'ember_anvil_gamestate_v1';
-const LEGACY_PLAYER_KEY = 'ember_anvil_player_v1';
-const LEGACY_INVENTORY_KEY = 'ember_anvil_inventory_v1';
-const LEGACY_LAYOUT_KEY = 'ember_anvil_workshop_layout_v1';
+function rollRareShopRotation(daySeed: number): {
+  rareShopMaterialIds: string[];
+  rareShopStock: Record<string, number>;
+} {
+  const tier2Mats = MATERIALS.filter((m) => m.shopTier === 2 && m.shopAvailable);
+  const picks: string[] = [];
+  const stock: Record<string, number> = {};
+  const count = Math.min(4, tier2Mats.length);
+  for (let i = 0; i < count; i++) {
+    const idx = (daySeed * 5 + i * 3) % tier2Mats.length;
+    const mat = tier2Mats[idx];
+    if (!picks.includes(mat.id)) {
+      picks.push(mat.id);
+      stock[mat.id] = 2 + ((daySeed + i) % 3); // 2 to 4 units max per rotation
+    }
+  }
+  return { rareShopMaterialIds: picks, rareShopStock: stock };
+}
 
+function generateHirePool(day: number): HireCandidate[] {
+  const specs: { role: WorkerRole; specialty: string; baseWage: number; hireCost: number }[] = [
+    { role: 'blacksmith', specialty: 'Heat Discipline & Hammerwork', baseWage: 24, hireCost: 110 },
+    { role: 'merchant', specialty: 'Noble Appraisals & Auction Haggling', baseWage: 22, hireCost: 105 },
+    { role: 'miner', specialty: 'Deep-Seam Spotting & Vein Bracing', baseWage: 20, hireCost: 90 },
+    { role: 'hunter', specialty: 'Beast Tracking & Core Extraction', baseWage: 25, hireCost: 120 },
+  ];
+  return specs.map((s, idx) => {
+    const npcRole =
+      s.role === 'miner'
+        ? 'Miner'
+        : s.role === 'hunter'
+        ? 'Hunter'
+        : s.role === 'merchant'
+        ? 'Independent Merchant'
+        : 'Hired Employee';
+    const npc = generateRandomNpc(npcRole);
+    const level = 1 + ((day + idx) % 3);
+    return {
+      id: `cand_${day}_${s.role}_${idx}`,
+      name: npc.name,
+      role: s.role,
+      level,
+      hireCost: s.hireCost + (level - 1) * 45,
+      dailyWage: s.baseWage + (level - 1) * 6,
+      traits: npc.traits,
+      specialty: s.specialty,
+    };
+  });
+}
+
+function createStarterWorkers(): HiredWorker[] {
+  const minerNpc = generateRandomNpc('Miner');
+  const hunterNpc = generateRandomNpc('Hunter');
+  return [
+    {
+      id: 'worker_starter_miner',
+      name: minerNpc.name,
+      role: 'miner',
+      level: 2,
+      xp: 0,
+      dailyWage: 18,
+      morale: 85,
+      traits: minerNpc.traits,
+      equippedPrimaryId: null,
+      equippedArmorId: null,
+      specialty: 'Quarry Veteran (+Ore Yield)',
+    },
+    {
+      id: 'worker_starter_hunter',
+      name: hunterNpc.name,
+      role: 'hunter',
+      level: 2,
+      xp: 0,
+      dailyWage: 20,
+      morale: 85,
+      traits: hunterNpc.traits,
+      equippedPrimaryId: null,
+      equippedArmorId: null,
+      specialty: 'Fringe Tracker (+Hide & Core Drops)',
+    },
+  ];
+}
+
+export function evaluateExpeditionForecast(
+  worker: HiredWorker,
+  zone: ExpeditionZoneSpec,
+  stance: 'cautious' | 'deep',
+  gearVault: VaultGearItem[],
+  marketEvent: MarketEventSpec | null,
+  pityBonus: number
+): ExpeditionForecast {
+  const primaryGear = worker.equippedPrimaryId
+    ? gearVault.find((g) => g.id === worker.equippedPrimaryId) ?? null
+    : null;
+  const armorGear = worker.equippedArmorId
+    ? gearVault.find((g) => g.id === worker.equippedArmorId) ?? null
+    : null;
+
+  const primaryBroken = primaryGear ? primaryGear.durability <= 0 : false;
+  const armorBroken = armorGear ? armorGear.durability <= 0 : false;
+
+  let gearPowerScore = 8; // bare hands baseline
+  let gearRareBonus = 0;
+  if (worker.role === 'miner') {
+    const pick = primaryGear && !primaryBroken ? primaryGear.rpgStats : null;
+    const arm = armorGear && !armorBroken ? armorGear.rpgStats : null;
+    gearPowerScore =
+      (pick?.miningPower ?? 8) +
+      (arm ? Math.round((arm.defense ?? 0) * 0.45) : 0);
+    gearRareBonus = pick?.rareDropChancePct ?? 0;
+  } else {
+    const weap = primaryGear && !primaryBroken ? primaryGear.rpgStats : null;
+    const arm = armorGear && !armorBroken ? armorGear.rpgStats : null;
+    const weapScore = weap
+      ? (weap.attackPower ?? weap.magicPower ?? 10) +
+        (weap.attackSpeed ?? 1) * 8 +
+        (weap.critChance ?? 5) * 0.4
+      : 8;
+    const armScore = arm
+      ? (arm.defense ?? 0) * 0.7 + (arm.maxHealth ?? 0) * 0.15
+      : 0;
+    gearPowerScore = Math.round(weapScore + armScore);
+    gearRareBonus = weap ? Math.round((weap.critChance ?? 5) * 0.35 + (weap.elementalDamage ? 4 : 0)) : 0;
+  }
+
+  const levelVsDiffScore = Math.round(worker.level * 11 - zone.difficulty);
+  const gearRequirement = zone.hardnessOrDangerReq;
+  const gearRequirementMet = gearPowerScore >= gearRequirement;
+
+  const gearDelta = gearPowerScore - gearRequirement;
+  const stanceSuccessShift = stance === 'cautious' ? 14 : -10;
+  const stanceRareShift = stance === 'deep' ? 7 : 0;
+  const marketRiskShift =
+    worker.role === 'miner' && marketEvent ? marketEvent.minerRiskDelta : 0;
+
+  let rawSuccess =
+    66 +
+    levelVsDiffScore * 0.65 +
+    (gearDelta >= 0 ? Math.min(24, gearDelta * 0.45) : gearDelta * 1.15) +
+    stanceSuccessShift -
+    marketRiskShift +
+    (worker.morale - 65) * 0.15;
+
+  if (!gearRequirementMet) {
+    rawSuccess = Math.min(rawSuccess, 38);
+  }
+
+  const successChance = Math.max(8, Math.min(97, Math.round(rawSuccess)));
+  const rareDropChance = Math.max(
+    4,
+    Math.min(88, Math.round(zone.rareDropBaseRate + pityBonus + gearRareBonus + stanceRareShift))
+  );
+
+  let warningText: string | null = null;
+  if (primaryBroken || armorBroken) {
+    warningText = 'Equipped gear has 0 Durability! Repair it in the Vault before dispatching.';
+  } else if (!gearRequirementMet) {
+    warningText =
+      worker.role === 'miner'
+        ? `Mining Power (${gearPowerScore}) is below vein hardness (${gearRequirement}). Forge/equip a stronger Pickaxe!`
+        : `Combat Readiness (${gearPowerScore}) is below beast threat (${gearRequirement}). Equip better Weapon & Armor!`;
+  } else if (levelVsDiffScore < -15) {
+    warningText = `${worker.name} (Lv ${worker.level}) is under-leveled for Diff ${zone.difficulty}. Consider Cautious stance.`;
+  }
+
+  return {
+    successChance,
+    rareDropChance,
+    levelVsDiffScore,
+    gearPowerScore,
+    gearRequirement,
+    gearRequirementMet,
+    pityBonus,
+    warningText,
+  };
+}
+
+const UNIFIED_STORAGE_KEY = 'ember_anvil_gamestate_v1';
 const STARTER_IDS = STARTER_BLUEPRINTS.map((b) => b.id);
 
 function loadInitialGameState(): GameState {
+  const { materials, materialPurities } = buildInitialMaterialMaps();
+  const initialRotation = rollRareShopRotation(1);
+
   const baseState: GameState = {
     gold: 480,
     fame: 120,
@@ -149,14 +676,46 @@ function loadInitialGameState(): GameState {
         shortswords: 10,
         shields: 8,
         forge_hammers: 10,
+        pickaxes: 10,
       },
       blueprintXp: {},
       hammerTier: 2,
     },
-    materials: { ...DEFAULT_STARTER_MATERIALS },
+    materials,
+    materialPurities,
     unlockedBlueprintIds: [...STARTER_IDS],
+    activeResearch: null,
+    researchQueue: [],
+    refiningJobs: [],
     gearVault: [],
     workshopStations: DEFAULT_WORKSHOP_STATIONS.map((s) => ({ ...s })),
+    workers: createStarterWorkers(),
+    hireCandidates: generateHirePool(1),
+    expeditionPity: {},
+    lastExpeditionReport: null,
+    activeMarketEvent: {
+      eventId: DYNAMIC_MARKET_EVENTS[0].id,
+      daysRemaining: DYNAMIC_MARKET_EVENTS[0].durationDays,
+      ...initialRotation,
+    },
+    guildStandings: {
+      iron_vanguard: 10,
+      crimson_arcanum: 10,
+      gilded_cartel: 10,
+      crown_garrison: 10,
+      shadow_syndicate: 10,
+    },
+    completedContractIds: [],
+    playerLoadout: {
+      weaponId: null,
+      armorId: null,
+      offhandId: null,
+      trinketId: null,
+    },
+    endlessDepthUnlocked: 1,
+    dailySalesTrack: 0,
+    lastLedger: null,
+    ledgerHistory: [],
     textureQuality: 'high',
   };
 
@@ -166,9 +725,33 @@ function loadInitialGameState(): GameState {
       const parsed = JSON.parse(unifiedRaw) as Partial<GameState>;
       if (parsed && typeof parsed.gold === 'number') {
         const mergedUnlocked = Array.from(
-          new Set([...STARTER_IDS, ...(Array.isArray(parsed.unlockedBlueprintIds) ? parsed.unlockedBlueprintIds : [])])
+          new Set([
+            ...STARTER_IDS,
+            ...(Array.isArray(parsed.unlockedBlueprintIds) ? parsed.unlockedBlueprintIds : []),
+          ])
         );
+        const loadedMaterials =
+          parsed.materials && typeof parsed.materials === 'object'
+            ? parsed.materials
+            : baseState.materials;
+
+        // Ensure materialPurities covers every material key
+        const loadedPurities: Record<string, PurityBuckets> =
+          parsed.materialPurities && typeof parsed.materialPurities === 'object'
+            ? { ...parsed.materialPurities }
+            : {};
+        for (const [mId, total] of Object.entries(loadedMaterials)) {
+          if (!loadedPurities[mId]) {
+            loadedPurities[mId] = { ...emptyPurityBuckets(), Standard: total };
+          }
+        }
+
+        const hydratedVault = Array.isArray(parsed.gearVault)
+          ? parsed.gearVault.map((g) => hydrateVaultItem(g))
+          : [];
+
         return {
+          ...baseState,
           gold: Math.max(0, parsed.gold),
           fame: Math.max(0, typeof parsed.fame === 'number' ? parsed.fame : baseState.fame),
           day: Math.max(1, typeof parsed.day === 'number' ? parsed.day : baseState.day),
@@ -178,72 +761,44 @@ function loadInitialGameState(): GameState {
             blueprintXp: parsed.xp?.blueprintXp ?? {},
             hammerTier: Math.max(1, Math.min(10, parsed.xp?.hammerTier ?? baseState.xp.hammerTier)),
           },
-          materials:
-            parsed.materials && typeof parsed.materials === 'object'
-              ? parsed.materials
-              : baseState.materials,
+          materials: loadedMaterials,
+          materialPurities: loadedPurities,
           unlockedBlueprintIds: mergedUnlocked,
-          gearVault: Array.isArray(parsed.gearVault) ? parsed.gearVault : [],
+          activeResearch: parsed.activeResearch ?? null,
+          researchQueue: Array.isArray(parsed.researchQueue) ? parsed.researchQueue : [],
+          refiningJobs: Array.isArray(parsed.refiningJobs) ? parsed.refiningJobs : [],
+          gearVault: hydratedVault,
           workshopStations:
             Array.isArray(parsed.workshopStations) && parsed.workshopStations.length > 0
               ? parsed.workshopStations
               : baseState.workshopStations,
+          workers:
+            Array.isArray(parsed.workers) && parsed.workers.length > 0
+              ? parsed.workers
+              : baseState.workers,
+          hireCandidates:
+            Array.isArray(parsed.hireCandidates) && parsed.hireCandidates.length > 0
+              ? parsed.hireCandidates
+              : baseState.hireCandidates,
+          expeditionPity: parsed.expeditionPity ?? {},
+          lastExpeditionReport: parsed.lastExpeditionReport ?? null,
+          activeMarketEvent: parsed.activeMarketEvent ?? baseState.activeMarketEvent,
+          guildStandings: parsed.guildStandings ?? baseState.guildStandings,
+          completedContractIds: Array.isArray(parsed.completedContractIds)
+            ? parsed.completedContractIds
+            : [],
+          playerLoadout: parsed.playerLoadout ?? baseState.playerLoadout,
+          endlessDepthUnlocked:
+            typeof parsed.endlessDepthUnlocked === 'number' ? parsed.endlessDepthUnlocked : 1,
+          dailySalesTrack: typeof parsed.dailySalesTrack === 'number' ? parsed.dailySalesTrack : 0,
+          lastLedger: parsed.lastLedger ?? null,
+          ledgerHistory: Array.isArray(parsed.ledgerHistory) ? parsed.ledgerHistory : [],
           textureQuality: parsed.textureQuality === 'performance' ? 'performance' : 'high',
         };
       }
     }
-
-    // Safe migration from pre-unified saves
-    const legacyPlayerRaw = localStorage.getItem(LEGACY_PLAYER_KEY);
-    if (legacyPlayerRaw) {
-      const lp = JSON.parse(legacyPlayerRaw);
-      if (typeof lp.gold === 'number') baseState.gold = Math.max(0, lp.gold);
-      if (typeof lp.fame === 'number') baseState.fame = Math.max(0, lp.fame);
-      if (typeof lp.day === 'number') baseState.day = Math.max(1, lp.day);
-    }
-
-    const legacyInvRaw = localStorage.getItem(LEGACY_INVENTORY_KEY);
-    if (legacyInvRaw) {
-      const li = JSON.parse(legacyInvRaw);
-      if (li && typeof li.materials === 'object') {
-        baseState.materials = { ...DEFAULT_STARTER_MATERIALS, ...li.materials };
-      }
-      if (li && Array.isArray(li.gear)) {
-        baseState.gearVault = li.gear.map((g: Record<string, unknown>, idx: number) => ({
-          id: typeof g.id === 'string' ? g.id : `mig_${idx}`,
-          name: typeof g.name === 'string' ? g.name : 'Forged Piece',
-          typeId: (g.typeId as EquipmentTypeId) ?? 'shortswords',
-          silhouette: typeof g.silhouette === 'string' ? g.silhouette : 'Gladius',
-          tier: (g.tier as BlueprintTier) ?? 'Apprentice',
-          qualityClass: (g.qualityClass as QualityClassId) ?? 'Common',
-          primaryStatLabel: 'Attack',
-          weightKg: typeof g.weightKg === 'number' ? g.weightKg : 1.8,
-          power: typeof g.attackOrDef === 'number' ? g.attackOrDef : 20,
-          durability: 85,
-          emergedTraits: ['Guild Armory Temper'],
-          materialCost: typeof g.price === 'number' ? Math.round(g.price * 0.65) : 30,
-          estimatedValue: typeof g.price === 'number' ? g.price : 45,
-          auctionEligible:
-            g.qualityClass === 'Epic' ||
-            g.qualityClass === 'Unique' ||
-            g.qualityClass === 'Legendary' ||
-            g.qualityClass === 'Mysterious',
-          setId: null,
-          source: 'purchased',
-          createdDay: typeof g.boughtDay === 'number' ? g.boughtDay : 1,
-        }));
-      }
-    }
-
-    const legacyLayoutRaw = localStorage.getItem(LEGACY_LAYOUT_KEY);
-    if (legacyLayoutRaw) {
-      const ll = JSON.parse(legacyLayoutRaw);
-      if (Array.isArray(ll) && ll.length > 0) {
-        baseState.workshopStations = ll;
-      }
-    }
   } catch {
-    // ignore storage errors and fall back safely
+    // ignore corrupted storage and fall back cleanly
   }
 
   return baseState;
@@ -251,14 +806,34 @@ function loadInitialGameState(): GameState {
 
 export type GameAction =
   | { type: 'ADJUST_STATS'; deltaGold: number; deltaFame: number; advanceDay?: boolean }
-  | { type: 'BUY_MATERIAL'; materialId: string; qty: number; totalCost: number }
+  | { type: 'ADVANCE_DAY' }
+  | { type: 'BUY_MATERIAL'; materialId: string; qty: number; totalCost: number; isRareShop?: boolean }
+  | { type: 'SELL_MATERIAL'; materialId: string; qty: number; goldEarned: number }
   | { type: 'BUY_GEAR'; item: Omit<VaultGearItem, 'createdDay' | 'source'> }
-  | { type: 'UNLOCK_BLUEPRINT'; blueprintId: string; goldCost: number; daysCost: number }
+  | {
+      type: 'START_RESEARCH';
+      blueprintId: string;
+      name: string;
+      requiredEffort: number;
+      goldCost: number;
+    }
+  | { type: 'CANCEL_RESEARCH'; blueprintId: string }
+  | {
+      type: 'START_REFINING_JOB';
+      materialId: string;
+      fromPurity: MaterialPurityId;
+      toPurity: MaterialPurityId;
+      qty: number;
+      fuelId: string;
+      fuelQty: number;
+    }
+  | { type: 'SMELT_ALLOY'; recipeId: string }
   | {
       type: 'RECORD_FORGE';
       blueprintId: string;
       typeId: EquipmentTypeId;
-      consumedMaterials: Record<string, number>;
+      consumedSlots: { materialId: string; qty: number; purity: MaterialPurityId }[];
+      consumedExtras: Record<string, number>;
       vaultItem: VaultGearItem;
       fameGain: number;
       mainXpGain: number;
@@ -268,39 +843,256 @@ export type GameAction =
       freeTestMode: boolean;
     }
   | { type: 'SELL_VAULT_GEAR'; gearId: string; saleGold: number; fameGain: number; advanceDay?: boolean }
+  | { type: 'REPAIR_VAULT_GEAR'; gearId: string; repairCost: number }
   | { type: 'TOGGLE_SHELF_STOCK'; gearId: string }
   | { type: 'SET_WORKSHOP_STATIONS'; stations: PlacedStation[] }
-  | { type: 'SET_TEXTURE_QUALITY'; quality: TextureQuality };
+  | { type: 'SET_TEXTURE_QUALITY'; quality: TextureQuality }
+  | { type: 'HIRE_WORKER'; candidateId: string }
+  | { type: 'FIRE_WORKER'; workerId: string }
+  | {
+      type: 'EQUIP_WORKER_GEAR';
+      workerId: string;
+      slot: 'primary' | 'armor';
+      gearId: string | null;
+    }
+  | {
+      type: 'RUN_WORKER_EXPEDITION';
+      workerId: string;
+      zoneId: string;
+      stance: 'cautious' | 'deep';
+    }
+  | { type: 'FULFILL_GUILD_CONTRACT'; contractId: string; gearId: string }
+  | { type: 'EQUIP_PLAYER_LOADOUT'; slot: keyof PlayerLoadout; gearId: string | null }
+  | {
+      type: 'COMPLETE_BIOME_RUN';
+      biomeId: string;
+      victory: boolean;
+      goldReward: number;
+      fameReward: number;
+      lootMaterials: { materialId: string; qty: number; purity: MaterialPurityId }[];
+      durabilityLoss: number;
+      advanceEndless?: boolean;
+    };
+
+function computeResearchEffortPerDay(state: GameState, synergies: WorkshopSynergies): number {
+  const baseEffort = 18;
+  const deskFactor = Math.max(0.55, 1 + synergies.researchBonusPct / 100);
+  const blacksmithEffort = state.workers
+    .filter((w) => w.role === 'blacksmith')
+    .reduce((acc, w) => {
+      const hammer = w.equippedPrimaryId
+        ? state.gearVault.find((g) => g.id === w.equippedPrimaryId)
+        : null;
+      const hammerPct = hammer && hammer.durability > 0 ? hammer.rpgStats.craftingSpeedPct ?? 0 : 0;
+      return acc + 8 + w.level * 2 + Math.round(hammerPct * 0.2);
+    }, 0);
+  const arcanumStanding = state.guildStandings['crimson_arcanum'] ?? 0;
+  const guildBoost = Math.floor(arcanumStanding * 0.2);
+  return Math.max(8, Math.round(baseEffort * deskFactor + blacksmithEffort + guildBoost));
+}
+
+function computeHearthFuelCost(state: GameState): { goldCost: number; charcoalPotential: number } {
+  const furnaceCount = state.workshopStations.filter(
+    (s) => s.type === 'furnace' || s.type === 'crucible'
+  ).length;
+  const base = 12 + Math.max(1, furnaceCount) * 6;
+  return { goldCost: base, charcoalPotential: Math.min(2, Math.max(1, furnaceCount)) };
+}
+
+function advanceSingleDay(state: GameState, extraSalesGold = 0): GameState {
+  const synergies = computeWorkshopSynergies(state.workshopStations);
+  const nextMaterials = { ...state.materials };
+  const nextPurities: Record<string, PurityBuckets> = { ...state.materialPurities };
+
+  // 1. Hearth fuel upkeep (consumes up to 1 wood_charcoal to halve gold upkeep)
+  const { goldCost: rawHearthGold } = computeHearthFuelCost(state);
+  let charcoalUsed = 0;
+  let hearthFuelCost = rawHearthGold;
+  if ((nextMaterials['wood_charcoal'] ?? 0) >= 1) {
+    consumeMaterialUnits(nextMaterials, nextPurities, 'wood_charcoal', 1, 'Standard');
+    charcoalUsed = 1;
+    hearthFuelCost = Math.round(rawHearthGold * 0.45);
+  }
+
+  // 2. Worker daily payroll + passive blacksmith/merchant income
+  const wagesPaid = state.workers.reduce((sum, w) => sum + w.dailyWage, 0);
+  const merchantPassiveSales = state.workers
+    .filter((w) => w.role === 'merchant')
+    .reduce((sum, w) => sum + 14 + w.level * 6, 0);
+
+  const totalSalesIncome = state.dailySalesTrack + extraSalesGold + merchantPassiveSales;
+  const totalExpenses = wagesPaid + hearthFuelCost;
+  const availableAfterIncome = state.gold + extraSalesGold + merchantPassiveSales;
+  const lowTreasuryWarning = availableAfterIncome < totalExpenses;
+  const endingGold = Math.max(0, availableAfterIncome - totalExpenses);
+
+  // Adjust worker morale if payroll fell short
+  const nextWorkers = state.workers.map((w) => ({
+    ...w,
+    morale: lowTreasuryWarning
+      ? Math.max(15, w.morale - 10)
+      : Math.min(100, w.morale + 2),
+  }));
+
+  // 3. Active Research Progress (no instant day-skip!)
+  const effortToday = computeResearchEffortPerDay(state, synergies);
+  let nextActiveResearch = state.activeResearch ? { ...state.activeResearch } : null;
+  let nextQueue = [...state.researchQueue];
+  let nextUnlocked = [...state.unlockedBlueprintIds];
+  let completedResearchName: string | null = null;
+
+  if (nextActiveResearch) {
+    nextActiveResearch.accumulatedEffort += effortToday;
+    if (nextActiveResearch.accumulatedEffort >= nextActiveResearch.requiredEffort) {
+      if (!nextUnlocked.includes(nextActiveResearch.blueprintId)) {
+        nextUnlocked.push(nextActiveResearch.blueprintId);
+      }
+      completedResearchName = nextActiveResearch.name;
+      nextActiveResearch = nextQueue.length > 0 ? nextQueue[0] : null;
+      nextQueue = nextQueue.slice(1);
+    }
+  } else if (nextQueue.length > 0) {
+    nextActiveResearch = { ...nextQueue[0] };
+    nextQueue = nextQueue.slice(1);
+  }
+
+  // 4. Ore Refining Jobs
+  let refinedCompletedCount = 0;
+  const nextRefiningJobs: RefiningJob[] = [];
+  for (const job of state.refiningJobs) {
+    const left = job.daysLeft - 1;
+    if (left <= 0) {
+      addMaterialUnits(nextMaterials, nextPurities, job.materialId, job.qty, job.toPurity);
+      refinedCompletedCount += job.qty;
+    } else {
+      nextRefiningJobs.push({ ...job, daysLeft: left });
+    }
+  }
+
+  // 5. Dynamic Market Event rotation
+  const nextDay = state.day + 1;
+  let nextMarketEvent = { ...state.activeMarketEvent };
+  if (nextMarketEvent.daysRemaining <= 1) {
+    const currIdx = DYNAMIC_MARKET_EVENTS.findIndex((e) => e.id === nextMarketEvent.eventId);
+    const nextSpec = DYNAMIC_MARKET_EVENTS[(currIdx + 1) % DYNAMIC_MARKET_EVENTS.length];
+    const rot = rollRareShopRotation(nextDay);
+    nextMarketEvent = {
+      eventId: nextSpec.id,
+      daysRemaining: nextSpec.durationDays,
+      ...rot,
+    };
+  } else {
+    nextMarketEvent = {
+      ...nextMarketEvent,
+      daysRemaining: nextMarketEvent.daysRemaining - 1,
+    };
+  }
+
+  const netCashflow = totalSalesIncome - totalExpenses;
+  const ledgerEntry: DailyLedgerEntry = {
+    day: state.day,
+    salesIncome: totalSalesIncome,
+    expeditionIncomeEstimate: 0,
+    wagesPaid,
+    hearthFuelCost,
+    charcoalUsed,
+    researchEffortDone: state.activeResearch ? effortToday : 0,
+    completedResearchName,
+    refinedCompletedCount,
+    netCashflow,
+    endingGold,
+    lowTreasuryWarning,
+  };
+
+  return {
+    ...state,
+    gold: endingGold,
+    day: nextDay,
+    materials: nextMaterials,
+    materialPurities: nextPurities,
+    unlockedBlueprintIds: nextUnlocked,
+    activeResearch: nextActiveResearch,
+    researchQueue: nextQueue,
+    refiningJobs: nextRefiningJobs,
+    workers: nextWorkers,
+    hireCandidates: nextDay % 3 === 1 ? generateHirePool(nextDay) : state.hireCandidates,
+    activeMarketEvent: nextMarketEvent,
+    dailySalesTrack: 0,
+    lastLedger: ledgerEntry,
+    ledgerHistory: [ledgerEntry, ...state.ledgerHistory].slice(0, 14),
+  };
+}
 
 function gameReducer(state: GameState, action: GameAction): GameState {
   switch (action.type) {
-    case 'ADJUST_STATS':
+    case 'ADJUST_STATS': {
+      if (action.advanceDay) {
+        const salesGain = action.deltaGold > 0 ? action.deltaGold : 0;
+        const goldBase = action.deltaGold < 0 ? Math.max(0, state.gold + action.deltaGold) : state.gold;
+        const prep: GameState = {
+          ...state,
+          gold: goldBase,
+          fame: Math.max(0, state.fame + action.deltaFame),
+        };
+        return advanceSingleDay(prep, salesGain);
+      }
       return {
         ...state,
         gold: Math.max(0, state.gold + action.deltaGold),
         fame: Math.max(0, state.fame + action.deltaFame),
-        day: action.advanceDay ? state.day + 1 : state.day,
+        dailySalesTrack:
+          action.deltaGold > 0 ? state.dailySalesTrack + action.deltaGold : state.dailySalesTrack,
       };
+    }
+
+    case 'ADVANCE_DAY':
+      return advanceSingleDay(state, 0);
 
     case 'BUY_MATERIAL': {
       if (state.gold < action.totalCost) return state;
+      const nextMaterials = { ...state.materials };
+      const nextPurities = { ...state.materialPurities };
+      addMaterialUnits(nextMaterials, nextPurities, action.materialId, action.qty, 'Standard');
+
+      const nextMarket = { ...state.activeMarketEvent };
+      if (action.isRareShop && nextMarket.rareShopStock[action.materialId] !== undefined) {
+        nextMarket.rareShopStock = {
+          ...nextMarket.rareShopStock,
+          [action.materialId]: Math.max(0, nextMarket.rareShopStock[action.materialId] - action.qty),
+        };
+      }
+
       return {
         ...state,
         gold: Math.max(0, state.gold - action.totalCost),
-        materials: {
-          ...state.materials,
-          [action.materialId]: (state.materials[action.materialId] ?? 0) + action.qty,
-        },
+        materials: nextMaterials,
+        materialPurities: nextPurities,
+        activeMarketEvent: nextMarket,
+      };
+    }
+
+    case 'SELL_MATERIAL': {
+      const nextMaterials = { ...state.materials };
+      const nextPurities = { ...state.materialPurities };
+      if (!consumeMaterialUnits(nextMaterials, nextPurities, action.materialId, action.qty)) {
+        return state;
+      }
+      return {
+        ...state,
+        gold: state.gold + action.goldEarned,
+        dailySalesTrack: state.dailySalesTrack + action.goldEarned,
+        materials: nextMaterials,
+        materialPurities: nextPurities,
       };
     }
 
     case 'BUY_GEAR': {
       if (state.gold < action.item.estimatedValue) return state;
-      const newGear: VaultGearItem = {
+      const newGear = hydrateVaultItem({
         ...action.item,
         source: 'purchased',
         createdDay: state.day,
-      };
+      });
       return {
         ...state,
         gold: Math.max(0, state.gold - action.item.estimatedValue),
@@ -308,27 +1100,161 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       };
     }
 
-    case 'UNLOCK_BLUEPRINT': {
+    case 'START_RESEARCH': {
       if (state.unlockedBlueprintIds.includes(action.blueprintId)) return state;
+      if (
+        state.activeResearch?.blueprintId === action.blueprintId ||
+        state.researchQueue.some((q) => q.blueprintId === action.blueprintId)
+      ) {
+        return state;
+      }
       if (state.gold < action.goldCost) return state;
+
+      const project: ActiveResearchProject = {
+        blueprintId: action.blueprintId,
+        name: action.name,
+        requiredEffort: Math.max(12, action.requiredEffort),
+        accumulatedEffort: 0,
+        goldPaid: action.goldCost,
+        startedDay: state.day,
+      };
+
       return {
         ...state,
         gold: Math.max(0, state.gold - action.goldCost),
-        day: state.day + Math.max(0, action.daysCost),
-        unlockedBlueprintIds: [...state.unlockedBlueprintIds, action.blueprintId],
+        activeResearch: state.activeResearch ? state.activeResearch : project,
+        researchQueue: state.activeResearch
+          ? [...state.researchQueue, project]
+          : state.researchQueue,
+      };
+    }
+
+    case 'CANCEL_RESEARCH': {
+      if (state.activeResearch?.blueprintId === action.blueprintId) {
+        const refund = Math.round(state.activeResearch.goldPaid * 0.5);
+        const [nextActive, ...restQueue] = state.researchQueue;
+        return {
+          ...state,
+          gold: state.gold + refund,
+          activeResearch: nextActive ?? null,
+          researchQueue: restQueue,
+        };
+      }
+      const queued = state.researchQueue.find((q) => q.blueprintId === action.blueprintId);
+      if (!queued) return state;
+      return {
+        ...state,
+        gold: state.gold + Math.round(queued.goldPaid * 0.8),
+        researchQueue: state.researchQueue.filter((q) => q.blueprintId !== action.blueprintId),
+      };
+    }
+
+    case 'START_REFINING_JOB': {
+      const nextMaterials = { ...state.materials };
+      const nextPurities = { ...state.materialPurities };
+      const ownedPurity = nextPurities[action.materialId]?.[action.fromPurity] ?? 0;
+      if (ownedPurity < action.qty) return state;
+      if ((nextMaterials[action.fuelId] ?? 0) < action.fuelQty) return state;
+
+      if (!consumeMaterialUnits(nextMaterials, nextPurities, action.materialId, action.qty, action.fromPurity)) {
+        return state;
+      }
+      if (!consumeMaterialUnits(nextMaterials, nextPurities, action.fuelId, action.fuelQty)) {
+        return state;
+      }
+
+      const job: RefiningJob = {
+        id: `ref_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        materialId: action.materialId,
+        fromPurity: action.fromPurity,
+        toPurity: action.toPurity,
+        qty: action.qty,
+        daysLeft: 1,
+      };
+
+      return {
+        ...state,
+        materials: nextMaterials,
+        materialPurities: nextPurities,
+        refiningJobs: [...state.refiningJobs, job],
+      };
+    }
+
+    case 'SMELT_ALLOY': {
+      const recipe = ALLOY_RECIPES.find((r) => r.id === action.recipeId);
+      if (!recipe) return state;
+
+      const cruciblePower = state.workshopStations.reduce((acc, s) => {
+        if (s.type === 'crucible') return acc + 2;
+        if (s.type === 'furnace') return acc + 1;
+        return acc;
+      }, 0);
+      if (cruciblePower < recipe.minFurnaceTier) return state;
+
+      const nextMaterials = { ...state.materials };
+      const nextPurities = { ...state.materialPurities };
+
+      for (const req of recipe.inputRequirements) {
+        if (!consumeMaterialUnits(nextMaterials, nextPurities, req.materialId, req.qty)) {
+          return state;
+        }
+      }
+      if (recipe.fluxMaterialId) {
+        if (!consumeMaterialUnits(nextMaterials, nextPurities, recipe.fluxMaterialId, 1)) {
+          return state;
+        }
+      }
+      if (!consumeMaterialUnits(nextMaterials, nextPurities, recipe.fuelMaterialId, 1)) {
+        return state;
+      }
+
+      addMaterialUnits(
+        nextMaterials,
+        nextPurities,
+        recipe.outputMaterialId,
+        recipe.outputQty,
+        'Standard'
+      );
+
+      return {
+        ...state,
+        materials: nextMaterials,
+        materialPurities: nextPurities,
       };
     }
 
     case 'RECORD_FORGE': {
       const nextMaterials = { ...state.materials };
+      const nextPurities = { ...state.materialPurities };
+
       if (!action.freeTestMode) {
-        for (const [matId, qty] of Object.entries(action.consumedMaterials)) {
-          if (qty <= 0) continue;
-          const owned = nextMaterials[matId] ?? 0;
-          if (owned < qty) return state; // insufficient materials
-          nextMaterials[matId] = Math.max(0, owned - qty);
+        for (const slot of action.consumedSlots) {
+          if (
+            !consumeMaterialUnits(
+              nextMaterials,
+              nextPurities,
+              slot.materialId,
+              slot.qty,
+              slot.purity
+            )
+          ) {
+            return state;
+          }
+        }
+        for (const [matId, qty] of Object.entries(action.consumedExtras)) {
+          if (!consumeMaterialUnits(nextMaterials, nextPurities, matId, qty)) {
+            return state;
+          }
         }
       }
+
+      // Apply light durability wear to hired Blacksmith hammers
+      const nextVaultBase = state.gearVault.map((g) => {
+        if (!action.freeTestMode && g.typeId === 'forge_hammers' && g.assignedToWorkerId) {
+          return { ...g, durability: Math.max(0, g.durability - 4) };
+        }
+        return g;
+      });
 
       const prevTypeXp = state.xp.typeXp[action.typeId] ?? 0;
       const prevBpXp = state.xp.blueprintXp[action.blueprintId] ?? 0;
@@ -337,7 +1263,8 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         ...state,
         fame: state.fame + action.fameGain,
         materials: nextMaterials,
-        gearVault: [action.vaultItem, ...state.gearVault],
+        materialPurities: nextPurities,
+        gearVault: [action.vaultItem, ...nextVaultBase],
         xp: {
           mainXp: Math.min(200, state.xp.mainXp + action.mainXpGain),
           typeXp: {
@@ -357,14 +1284,48 @@ function gameReducer(state: GameState, action: GameAction): GameState {
     }
 
     case 'SELL_VAULT_GEAR': {
-      const exists = state.gearVault.some((g) => g.id === action.gearId);
-      if (!exists) return state;
+      const target = state.gearVault.find((g) => g.id === action.gearId);
+      if (!target) return state;
+
+      // Clear any worker or player loadout references
+      const nextWorkers = state.workers.map((w) => ({
+        ...w,
+        equippedPrimaryId: w.equippedPrimaryId === action.gearId ? null : w.equippedPrimaryId,
+        equippedArmorId: w.equippedArmorId === action.gearId ? null : w.equippedArmorId,
+      }));
+      const nextLoadout: PlayerLoadout = {
+        weaponId: state.playerLoadout.weaponId === action.gearId ? null : state.playerLoadout.weaponId,
+        armorId: state.playerLoadout.armorId === action.gearId ? null : state.playerLoadout.armorId,
+        offhandId: state.playerLoadout.offhandId === action.gearId ? null : state.playerLoadout.offhandId,
+        trinketId: state.playerLoadout.trinketId === action.gearId ? null : state.playerLoadout.trinketId,
+      };
+
+      const updated: GameState = {
+        ...state,
+        fame: Math.max(0, state.fame + action.fameGain),
+        gearVault: state.gearVault.filter((g) => g.id !== action.gearId),
+        workers: nextWorkers,
+        playerLoadout: nextLoadout,
+      };
+
+      if (action.advanceDay) {
+        return advanceSingleDay(updated, action.saleGold);
+      }
+      return {
+        ...updated,
+        gold: Math.max(0, updated.gold + action.saleGold),
+        dailySalesTrack: updated.dailySalesTrack + action.saleGold,
+      };
+    }
+
+    case 'REPAIR_VAULT_GEAR': {
+      if (state.gold < action.repairCost) return state;
       return {
         ...state,
-        gold: Math.max(0, state.gold + action.saleGold),
-        fame: Math.max(0, state.fame + action.fameGain),
-        day: action.advanceDay ? state.day + 1 : state.day,
-        gearVault: state.gearVault.filter((g) => g.id !== action.gearId),
+        gold: Math.max(0, state.gold - action.repairCost),
+        gearVault: state.gearVault.map((g) =>
+          g.id === action.gearId ? { ...g, durability: g.maxDurability } : g
+        ),
       };
     }
 
@@ -377,16 +1338,316 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       };
 
     case 'SET_WORKSHOP_STATIONS':
-      return {
-        ...state,
-        workshopStations: action.stations,
-      };
+      return { ...state, workshopStations: action.stations };
 
     case 'SET_TEXTURE_QUALITY':
+      return { ...state, textureQuality: action.quality };
+
+    case 'HIRE_WORKER': {
+      const cand = state.hireCandidates.find((c) => c.id === action.candidateId);
+      if (!cand || state.gold < cand.hireCost) return state;
+      const hired: HiredWorker = {
+        id: `worker_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        name: cand.name,
+        role: cand.role,
+        level: cand.level,
+        xp: 0,
+        dailyWage: cand.dailyWage,
+        morale: 85,
+        traits: cand.traits,
+        equippedPrimaryId: null,
+        equippedArmorId: null,
+        specialty: cand.specialty,
+      };
       return {
         ...state,
-        textureQuality: action.quality,
+        gold: Math.max(0, state.gold - cand.hireCost),
+        workers: [...state.workers, hired],
+        hireCandidates: state.hireCandidates.filter((c) => c.id !== cand.id),
       };
+    }
+
+    case 'FIRE_WORKER': {
+      const target = state.workers.find((w) => w.id === action.workerId);
+      if (!target) return state;
+      return {
+        ...state,
+        workers: state.workers.filter((w) => w.id !== action.workerId),
+        gearVault: state.gearVault.map((g) =>
+          g.assignedToWorkerId === action.workerId ? { ...g, assignedToWorkerId: null } : g
+        ),
+      };
+    }
+
+    case 'EQUIP_WORKER_GEAR': {
+      const worker = state.workers.find((w) => w.id === action.workerId);
+      if (!worker) return state;
+
+      const prevGearId =
+        action.slot === 'primary' ? worker.equippedPrimaryId : worker.equippedArmorId;
+
+      const nextWorkers = state.workers.map((w) => {
+        // Detach the newly equipped gear from any other worker if needed
+        let primary = w.equippedPrimaryId === action.gearId ? null : w.equippedPrimaryId;
+        let armor = w.equippedArmorId === action.gearId ? null : w.equippedArmorId;
+        if (w.id === action.workerId) {
+          if (action.slot === 'primary') primary = action.gearId;
+          else armor = action.gearId;
+        }
+        return { ...w, equippedPrimaryId: primary, equippedArmorId: armor };
+      });
+
+      const nextVault = state.gearVault.map((g) => {
+        if (g.id === prevGearId) return { ...g, assignedToWorkerId: null };
+        if (action.gearId && g.id === action.gearId) {
+          return { ...g, assignedToWorkerId: action.workerId, stockedOnShelf: false };
+        }
+        return g;
+      });
+
+      return {
+        ...state,
+        workers: nextWorkers,
+        gearVault: nextVault,
+      };
+    }
+
+    case 'RUN_WORKER_EXPEDITION': {
+      const worker = state.workers.find((w) => w.id === action.workerId);
+      const zone = EXPEDITION_ZONES.find((z) => z.id === action.zoneId);
+      if (!worker || !zone || state.gold < zone.feeGold) return state;
+
+      const marketSpec =
+        DYNAMIC_MARKET_EVENTS.find((e) => e.id === state.activeMarketEvent.eventId) ?? null;
+      const pityBonus = state.expeditionPity[zone.id] ?? 0;
+
+      const forecast = evaluateExpeditionForecast(
+        worker,
+        zone,
+        action.stance,
+        state.gearVault,
+        marketSpec,
+        pityBonus
+      );
+
+      const rollSuccess = Math.random() * 100 <= forecast.successChance;
+      const rollRare = rollSuccess && Math.random() * 100 <= forecast.rareDropChance;
+
+      const primaryGear = worker.equippedPrimaryId
+        ? state.gearVault.find((g) => g.id === worker.equippedPrimaryId)
+        : null;
+      const yieldMult = 1 + ((primaryGear?.rpgStats.gatherYieldPct ?? 0) / 100);
+      const stanceYieldMult = action.stance === 'deep' ? 1.35 : 1.0;
+
+      const nextMaterials = { ...state.materials };
+      const nextPurities = { ...state.materialPurities };
+      const gainedMaterials: ExpeditionResultReport['gainedMaterials'] = [];
+
+      const durabilityLost = action.stance === 'deep' ? 14 : 8;
+      const nextVault = state.gearVault.map((g) => {
+        if (g.id === worker.equippedPrimaryId || g.id === worker.equippedArmorId) {
+          return { ...g, durability: Math.max(0, g.durability - durabilityLost) };
+        }
+        return g;
+      });
+
+      let rareItemName: string | null = null;
+      if (rollSuccess) {
+        const secondaryCount = Math.max(
+          2,
+          Math.round((2 + Math.random() * 2.5) * yieldMult * stanceYieldMult)
+        );
+        for (let i = 0; i < 2; i++) {
+          const matId =
+            zone.secondaryDropIds[(Math.floor(Math.random() * zone.secondaryDropIds.length))];
+          const mat = MATERIALS.find((m) => m.id === matId);
+          const qty = i === 0 ? secondaryCount : Math.max(1, Math.floor(secondaryCount / 2));
+          const purity: MaterialPurityId =
+            Math.random() < 0.22 ? 'Pure' : Math.random() < 0.7 ? 'Standard' : 'Impure';
+          addMaterialUnits(nextMaterials, nextPurities, matId, qty, purity);
+          gainedMaterials.push({
+            materialId: matId,
+            name: mat?.name ?? matId,
+            qty,
+            purity,
+          });
+        }
+
+        if (rollRare) {
+          const rareMat = MATERIALS.find((m) => m.id === zone.rareDropTargetId);
+          const rareQty = action.stance === 'deep' && Math.random() < 0.3 ? 2 : 1;
+          const rarePurity: MaterialPurityId = Math.random() < 0.35 ? 'Pure' : 'Standard';
+          addMaterialUnits(nextMaterials, nextPurities, zone.rareDropTargetId, rareQty, rarePurity);
+          rareItemName = rareMat?.name ?? zone.rareDropTargetId;
+          gainedMaterials.unshift({
+            materialId: zone.rareDropTargetId,
+            name: rareItemName,
+            qty: rareQty,
+            purity: rarePurity,
+          });
+        } else {
+          // Softening consolation drop on rare miss
+          const bonusMatId = zone.secondaryDropIds[0];
+          const bonusMat = MATERIALS.find((m) => m.id === bonusMatId);
+          addMaterialUnits(nextMaterials, nextPurities, bonusMatId, 2, 'Standard');
+          gainedMaterials.push({
+            materialId: bonusMatId,
+            name: bonusMat?.name ?? bonusMatId,
+            qty: 2,
+            purity: 'Standard',
+          });
+        }
+      } else {
+        // Failed / ambushed trip: minor salvage if cautious
+        if (action.stance === 'cautious') {
+          const salvageId = zone.secondaryDropIds[0];
+          const salvageMat = MATERIALS.find((m) => m.id === salvageId);
+          addMaterialUnits(nextMaterials, nextPurities, salvageId, 1, 'Cracked');
+          gainedMaterials.push({
+            materialId: salvageId,
+            name: salvageMat?.name ?? salvageId,
+            qty: 1,
+            purity: 'Cracked',
+          });
+        }
+      }
+
+      const newPityBonus = rollRare ? 0 : Math.min(60, pityBonus + 5);
+      const xpGained = rollSuccess ? (action.stance === 'deep' ? 35 : 24) : 12;
+      const totalXp = worker.xp + xpGained;
+      const leveledUp = totalXp >= 100;
+
+      const nextWorkers = state.workers.map((w) => {
+        if (w.id !== worker.id) return w;
+        return {
+          ...w,
+          level: leveledUp ? w.level + 1 : w.level,
+          xp: totalXp % 100,
+          dailyWage: leveledUp ? w.dailyWage + 4 : w.dailyWage,
+          morale: rollSuccess ? Math.min(100, w.morale + 3) : Math.max(20, w.morale - 8),
+        };
+      });
+
+      const summary = rollRare
+        ? `${worker.name} triumphed in ${zone.name} and secured ${rareItemName}! Tracking Pity reset to 0%.`
+        : rollSuccess
+        ? `${worker.name} returned from ${zone.name} with secondary haul (rare miss; Tracking Pity +5% -> +${newPityBonus}%).`
+        : `${worker.name} encountered heavy hazard in ${zone.name}! Gear took -${durabilityLost} Durability; Pity +5% -> +${newPityBonus}%.`;
+
+      return {
+        ...state,
+        gold: Math.max(0, state.gold - zone.feeGold),
+        fame: state.fame + (rollRare ? 12 : rollSuccess ? 4 : 0),
+        materials: nextMaterials,
+        materialPurities: nextPurities,
+        gearVault: nextVault,
+        workers: nextWorkers,
+        expeditionPity: { ...state.expeditionPity, [zone.id]: newPityBonus },
+        lastExpeditionReport: {
+          id: `exp_${Date.now().toString(36)}`,
+          day: state.day,
+          zoneName: zone.name,
+          workerName: worker.name,
+          stance: action.stance,
+          success: rollSuccess,
+          rareDropped: rollRare,
+          rareItemName,
+          gainedMaterials,
+          durabilityLost,
+          xpGained,
+          leveledUp,
+          newPityBonus,
+          summary,
+        },
+      };
+    }
+
+    case 'FULFILL_GUILD_CONTRACT': {
+      const contract = GUILD_CONTRACTS.find((c) => c.id === action.contractId);
+      const gear = state.gearVault.find((g) => g.id === action.gearId);
+      if (!contract || !gear) return state;
+
+      const qSpec = QUALITY_CLASSES.find((q) => q.id === gear.qualityClass);
+      const qOrder = qSpec?.tierOrder ?? 0;
+      if (!contract.requiredTypeIds.includes(gear.typeId)) return state;
+      if (qOrder < contract.minQualityTier) return state;
+      if (contract.maxWeightKg && gear.weightKg > contract.maxWeightKg) return state;
+      if (contract.minDurability && gear.durability < contract.minDurability) return state;
+
+      const standingBonusMult = 1 + (state.guildStandings[contract.guildId] ?? 0) / 150;
+      const rewardGold = Math.round((contract.rewardGold + gear.estimatedValue * 0.45) * standingBonusMult);
+
+      const nextStandings = { ...state.guildStandings };
+      nextStandings[contract.guildId] = Math.min(
+        100,
+        (nextStandings[contract.guildId] ?? 0) + contract.rewardReputation
+      );
+      if (contract.guildId === 'iron_vanguard' || contract.guildId === 'crown_garrison') {
+        nextStandings['shadow_syndicate'] = Math.max(0, (nextStandings['shadow_syndicate'] ?? 0) - 4);
+      } else if (contract.guildId === 'shadow_syndicate') {
+        nextStandings['crown_garrison'] = Math.max(0, (nextStandings['crown_garrison'] ?? 0) - 4);
+      }
+
+      const nextWorkers = state.workers.map((w) => ({
+        ...w,
+        equippedPrimaryId: w.equippedPrimaryId === gear.id ? null : w.equippedPrimaryId,
+        equippedArmorId: w.equippedArmorId === gear.id ? null : w.equippedArmorId,
+      }));
+
+      return {
+        ...state,
+        gold: state.gold + rewardGold,
+        dailySalesTrack: state.dailySalesTrack + rewardGold,
+        fame: state.fame + contract.rewardFame,
+        guildStandings: nextStandings,
+        completedContractIds: state.completedContractIds.includes(contract.id)
+          ? state.completedContractIds
+          : [...state.completedContractIds, contract.id],
+        gearVault: state.gearVault.filter((g) => g.id !== gear.id),
+        workers: nextWorkers,
+      };
+    }
+
+    case 'EQUIP_PLAYER_LOADOUT': {
+      return {
+        ...state,
+        playerLoadout: {
+          ...state.playerLoadout,
+          [action.slot]: action.gearId,
+        },
+      };
+    }
+
+    case 'COMPLETE_BIOME_RUN': {
+      const nextMaterials = { ...state.materials };
+      const nextPurities = { ...state.materialPurities };
+      if (action.victory) {
+        for (const drop of action.lootMaterials) {
+          addMaterialUnits(nextMaterials, nextPurities, drop.materialId, drop.qty, drop.purity);
+        }
+      }
+
+      const equippedIds = new Set(
+        Object.values(state.playerLoadout).filter((id): id is string => Boolean(id))
+      );
+      const nextVault = state.gearVault.map((g) =>
+        equippedIds.has(g.id)
+          ? { ...g, durability: Math.max(0, g.durability - action.durabilityLoss) }
+          : g
+      );
+
+      return {
+        ...state,
+        gold: state.gold + action.goldReward,
+        fame: state.fame + action.fameReward,
+        materials: nextMaterials,
+        materialPurities: nextPurities,
+        gearVault: nextVault,
+        endlessDepthUnlocked: action.advanceEndless
+          ? state.endlessDepthUnlocked + 1
+          : state.endlessDepthUnlocked,
+      };
+    }
 
     default:
       return state;
@@ -396,12 +1657,28 @@ function gameReducer(state: GameState, action: GameAction): GameState {
 interface GameStateContextValue {
   state: GameState;
   synergies: WorkshopSynergies;
+  activeMarketEventSpec: MarketEventSpec;
+  dailyResearchEffortPerDay: number;
+  dailyWageTotal: number;
+  dailyHearthUpkeep: { goldCost: number; charcoalPotential: number };
+  guildTaxDiscountPct: number;
   dispatch: React.Dispatch<GameAction>;
   adjustStats: (deltaGold: number, deltaFame: number, advanceDay?: boolean) => void;
-  buyMaterial: (materialId: string, qty: number, totalCost: number) => boolean;
+  advanceDay: () => void;
+  buyMaterial: (materialId: string, qty: number, totalCost: number, isRareShop?: boolean) => boolean;
+  sellMaterial: (materialId: string, qty: number, goldEarned: number) => boolean;
   buyGear: (item: Omit<VaultGearItem, 'createdDay' | 'source'>) => boolean;
-  unlockBlueprint: (blueprintId: string, goldCost: number, daysCost: number) => boolean;
+  startResearch: (blueprintId: string) => { ok: boolean; message: string };
+  cancelResearch: (blueprintId: string) => void;
+  smeltAlloy: (recipeId: string) => { ok: boolean; message: string };
+  startRefiningJob: (
+    materialId: string,
+    fromPurity: MaterialPurityId,
+    toPurity: MaterialPurityId,
+    qty: number
+  ) => { ok: boolean; message: string };
   sellVaultGear: (gearId: string, saleGold: number, fameGain: number, advanceDay?: boolean) => void;
+  repairVaultGear: (gearId: string) => boolean;
   setTextureQuality: (quality: TextureQuality) => void;
 }
 
@@ -423,16 +1700,52 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
     [state.workshopStations]
   );
 
+  const activeMarketEventSpec = useMemo(
+    () =>
+      DYNAMIC_MARKET_EVENTS.find((e) => e.id === state.activeMarketEvent.eventId) ??
+      DYNAMIC_MARKET_EVENTS[0],
+    [state.activeMarketEvent.eventId]
+  );
+
+  const dailyResearchEffortPerDay = useMemo(
+    () => computeResearchEffortPerDay(state, synergies),
+    [state, synergies]
+  );
+
+  const dailyWageTotal = useMemo(
+    () => state.workers.reduce((sum, w) => sum + w.dailyWage, 0),
+    [state.workers]
+  );
+
+  const dailyHearthUpkeep = useMemo(() => computeHearthFuelCost(state), [state]);
+
+  const guildTaxDiscountPct = useMemo(() => {
+    const cartel = state.guildStandings['gilded_cartel'] ?? 0;
+    const garrison = state.guildStandings['crown_garrison'] ?? 0;
+    return Math.min(25, Math.floor((cartel + garrison) / 10));
+  }, [state.guildStandings]);
+
   const value = useMemo<GameStateContextValue>(() => {
     return {
       state,
       synergies,
+      activeMarketEventSpec,
+      dailyResearchEffortPerDay,
+      dailyWageTotal,
+      dailyHearthUpkeep,
+      guildTaxDiscountPct,
       dispatch,
-      adjustStats: (deltaGold, deltaFame, advanceDay) =>
-        dispatch({ type: 'ADJUST_STATS', deltaGold, deltaFame, advanceDay }),
-      buyMaterial: (materialId, qty, totalCost) => {
+      adjustStats: (deltaGold, deltaFame, advanceDayFlag) =>
+        dispatch({ type: 'ADJUST_STATS', deltaGold, deltaFame, advanceDay: advanceDayFlag }),
+      advanceDay: () => dispatch({ type: 'ADVANCE_DAY' }),
+      buyMaterial: (materialId, qty, totalCost, isRareShop) => {
         if (state.gold < totalCost) return false;
-        dispatch({ type: 'BUY_MATERIAL', materialId, qty, totalCost });
+        dispatch({ type: 'BUY_MATERIAL', materialId, qty, totalCost, isRareShop });
+        return true;
+      },
+      sellMaterial: (materialId, qty, goldEarned) => {
+        if ((state.materials[materialId] ?? 0) < qty) return false;
+        dispatch({ type: 'SELL_MATERIAL', materialId, qty, goldEarned });
         return true;
       },
       buyGear: (item) => {
@@ -440,18 +1753,131 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
         dispatch({ type: 'BUY_GEAR', item });
         return true;
       },
-      unlockBlueprint: (blueprintId, goldCost, daysCost) => {
-        if (state.gold < goldCost || state.unlockedBlueprintIds.includes(blueprintId)) {
-          return false;
+      startResearch: (blueprintId) => {
+        const bp = ALL_BLUEPRINTS.find((b) => b.id === blueprintId);
+        if (!bp) return { ok: false, message: 'Blueprint not found.' };
+        if (state.unlockedBlueprintIds.includes(blueprintId)) {
+          return { ok: false, message: `${bp.name} is already unlocked.` };
         }
-        dispatch({ type: 'UNLOCK_BLUEPRINT', blueprintId, goldCost, daysCost });
+        if (
+          state.activeResearch?.blueprintId === blueprintId ||
+          state.researchQueue.some((q) => q.blueprintId === blueprintId)
+        ) {
+          return { ok: false, message: `${bp.name} is already in your Research Queue.` };
+        }
+        const prereq = bp.researchCost.prerequisiteName;
+        if (prereq) {
+          const prereqBp = ALL_BLUEPRINTS.find((b) => b.name === prereq);
+          if (prereqBp && !state.unlockedBlueprintIds.includes(prereqBp.id)) {
+            return { ok: false, message: `Prerequisite "${prereq}" must be unlocked first.` };
+          }
+        }
+        const focusScale = Math.max(0.65, Math.min(1.25, 1 - synergies.researchBonusPct / 150));
+        const goldCost = bp.isStarter ? 0 : Math.max(5, Math.round(bp.researchCost.gold * focusScale));
+        if (state.gold < goldCost) {
+          return { ok: false, message: `Need ${goldCost}g to fund research for ${bp.name}.` };
+        }
+        dispatch({
+          type: 'START_RESEARCH',
+          blueprintId: bp.id,
+          name: bp.name,
+          requiredEffort: bp.researchCost.effort,
+          goldCost,
+        });
+        const estDays = Math.max(1, Math.ceil(bp.researchCost.effort / dailyResearchEffortPerDay));
+        return {
+          ok: true,
+          message: state.activeResearch
+            ? `Queued ${bp.name} (${goldCost}g paid · ~${estDays}d at ${dailyResearchEffortPerDay} effort/day).`
+            : `Started researching ${bp.name} (${goldCost}g paid · ~${estDays}d at ${dailyResearchEffortPerDay} effort/day).`,
+        };
+      },
+      cancelResearch: (blueprintId) => dispatch({ type: 'CANCEL_RESEARCH', blueprintId }),
+      smeltAlloy: (recipeId) => {
+        const recipe = ALLOY_RECIPES.find((r) => r.id === recipeId);
+        if (!recipe) return { ok: false, message: 'Unknown alloy recipe.' };
+        const cruciblePower = state.workshopStations.reduce((acc, s) => {
+          if (s.type === 'crucible') return acc + 2;
+          if (s.type === 'furnace') return acc + 1;
+          return acc;
+        }, 0);
+        if (cruciblePower < recipe.minFurnaceTier) {
+          return {
+            ok: false,
+            message: `Requires Furnace/Crucible capacity ${recipe.minFurnaceTier}+ (current: ${cruciblePower}). Add stations in 3D Floor Layout.`,
+          };
+        }
+        for (const req of recipe.inputRequirements) {
+          if ((state.materials[req.materialId] ?? 0) < req.qty) {
+            const mat = MATERIALS.find((m) => m.id === req.materialId);
+            return {
+              ok: false,
+              message: `Missing ${req.qty}× ${mat?.name ?? req.materialId} in Material Silo.`,
+            };
+          }
+        }
+        if (recipe.fluxMaterialId && (state.materials[recipe.fluxMaterialId] ?? 0) < 1) {
+          const mat = MATERIALS.find((m) => m.id === recipe.fluxMaterialId);
+          return { ok: false, message: `Missing 1× ${mat?.name ?? recipe.fluxMaterialId}.` };
+        }
+        if ((state.materials[recipe.fuelMaterialId] ?? 0) < 1) {
+          const mat = MATERIALS.find((m) => m.id === recipe.fuelMaterialId);
+          return { ok: false, message: `Missing 1× ${mat?.name ?? recipe.fuelMaterialId}.` };
+        }
+        dispatch({ type: 'SMELT_ALLOY', recipeId });
+        return {
+          ok: true,
+          message: `Crucible Smelt complete! Produced ${recipe.outputQty}× ${recipe.name} into Material Silo.`,
+        };
+      },
+      startRefiningJob: (materialId, fromPurity, toPurity, qty) => {
+        const owned = state.materialPurities[materialId]?.[fromPurity] ?? 0;
+        if (owned < qty) {
+          return { ok: false, message: `Only ${owned}× ${fromPurity} units available to refine.` };
+        }
+        const fuelId =
+          fromPurity === 'Pure' || fromPurity === 'Radiant' ? 'deep_coal' : 'wood_charcoal';
+        const fuelQty = Math.max(1, Math.ceil(qty / 2));
+        if ((state.materials[fuelId] ?? 0) < fuelQty) {
+          const fuelName = fuelId === 'deep_coal' ? 'Deep-Seam Coal' : 'Hardwood Charcoal';
+          return { ok: false, message: `Need ${fuelQty}× ${fuelName} to refine this batch.` };
+        }
+        dispatch({
+          type: 'START_REFINING_JOB',
+          materialId,
+          fromPurity,
+          toPurity,
+          qty,
+          fuelId,
+          fuelQty,
+        });
+        return {
+          ok: true,
+          message: `Refining ${qty}× ${fromPurity} → ${toPurity} scheduled (completes at end of Day ${state.day}).`,
+        };
+      },
+      sellVaultGear: (gearId, saleGold, fameGain, advanceDayFlag) =>
+        dispatch({ type: 'SELL_VAULT_GEAR', gearId, saleGold, fameGain, advanceDay: advanceDayFlag }),
+      repairVaultGear: (gearId) => {
+        const gear = state.gearVault.find((g) => g.id === gearId);
+        if (!gear || gear.durability >= gear.maxDurability) return false;
+        const missing = gear.maxDurability - gear.durability;
+        const repairCost = Math.max(5, Math.round(missing * 0.45 + gear.materialCost * 0.12));
+        if (state.gold < repairCost) return false;
+        dispatch({ type: 'REPAIR_VAULT_GEAR', gearId, repairCost });
         return true;
       },
-      sellVaultGear: (gearId, saleGold, fameGain, advanceDay) =>
-        dispatch({ type: 'SELL_VAULT_GEAR', gearId, saleGold, fameGain, advanceDay }),
       setTextureQuality: (quality) => dispatch({ type: 'SET_TEXTURE_QUALITY', quality }),
     };
-  }, [state, synergies]);
+  }, [
+    state,
+    synergies,
+    activeMarketEventSpec,
+    dailyResearchEffortPerDay,
+    dailyWageTotal,
+    dailyHearthUpkeep,
+    guildTaxDiscountPct,
+  ]);
 
   return <GameStateContext.Provider value={value}>{children}</GameStateContext.Provider>;
 }

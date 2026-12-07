@@ -635,6 +635,7 @@ const DEFAULT_GEAR_SHOWCASE: Record<string, { name: string; silhouette: string }
   axes: { name: 'Molten Labrys', silhouette: 'Labrys' },
   warhammers: { name: 'Sovereign Maul', silhouette: 'War Maul' },
   forge_hammers: { name: 'Master Cross-Peen', silhouette: 'Cross-Peen' },
+  pickaxes: { name: 'Deep-Seam Pickaxe', silhouette: 'Miner Pick' },
   spears: { name: 'Valkyrie Halberd', silhouette: 'Halberd' },
   bows: { name: 'Emberwing Recurve', silhouette: 'Recurve Bow' },
   crossbows: { name: 'Siege Arbalest', silhouette: 'Heavy Arbalest' },

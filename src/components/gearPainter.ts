@@ -431,6 +431,40 @@ export function paintGearIcon(
       break;
     }
 
+    case 'pickaxes': {
+      ctx.translate(102, 102);
+      ctx.rotate(-0.55);
+      const sg = ctx.createLinearGradient(-6, -42, 6, 74);
+      sg.addColorStop(0, pal.woodLight);
+      sg.addColorStop(1, pal.woodDark);
+      ctx.fillStyle = sg;
+      roundRectPath(ctx, -5.5, -46, 11, 122, 4);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(5,7,12,0.92)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Curved Pickaxe Blade (tapered dual-point / chisel)
+      drawMetallicPoly(
+        ctx,
+        [[-56, -14], [-22, -34], [0, -38], [24, -34], [58, -12], [44, -22], [14, -24], [0, -22], [-16, -24], [-44, -20]],
+        pal,
+        -56,
+        -40,
+        58,
+        -12
+      );
+      // Collar Socket
+      drawMetallicPoly(ctx, [[-10, -40], [10, -40], [10, -18], [-10, -18]], pal, -10, -40, 10, -18, true);
+      // Center Vein-Gem
+      ctx.fillStyle = pal.gem;
+      ctx.beginPath();
+      ctx.arc(0, -29, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      drawMetallicPoly(ctx, [[-8, 68], [8, 68], [6, 77], [-6, 77]], pal, -8, 68, 8, 77, true);
+      break;
+    }
+
     case 'spears': {
       ctx.translate(100, 100);
       ctx.rotate(-Math.PI / 4);

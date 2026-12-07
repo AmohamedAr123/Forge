@@ -186,6 +186,15 @@ export const EQUIPMENT_TYPES: EquipmentTypeMeta[] = [
     preferredBy: ['Player Blacksmith', 'Blacksmith Employees'],
     primaryStatLabel: 'Forge Precision',
   },
+  {
+    id: 'pickaxes',
+    name: 'Mining Pickaxes',
+    group: 'Trinkets & Forge Tools',
+    summary: 'Reinforced excavation picks forged for hired Miners to crack deep ore veins, raise haul yield, and unearth rare crystals.',
+    weightBehavior: 'Forward-Weighted (1.8 – 4.8 kg)',
+    preferredBy: ['Hired Miners', 'Quarry Expeditions'],
+    primaryStatLabel: 'Mining Power',
+  },
 ];
 
 interface TypeBlueprintConfig {
@@ -363,6 +372,15 @@ const TYPE_CONFIGS: TypeBlueprintConfig[] = [
     basePower: 18,
     setIdPool: ['set_master_smith'],
   },
+  {
+    typeId: 'pickaxes',
+    starterName: 'Crude Iron Pickaxe',
+    silhouettes: ['Miner Pick', 'Quarry Mattock', 'Deep-Seam Pickaxe', 'Crystal Bore-Pick', 'Geologist Wedge', 'Obsidian Splitter', 'Titan Auger-Pick'],
+    prefixes: ['Crude', 'Ironbound', 'Copper-Pit', 'Deep-Seam', 'Hardened', 'Frost-Vein', 'Cinder-Bore', 'Mithril-Tipped', 'Adamant', 'Astral', 'Abyssal', 'Primordial'],
+    baseVolume: 2.4,
+    basePower: 20,
+    setIdPool: [],
+  },
 ];
 
 const TIER_BANDS: {
@@ -470,7 +488,7 @@ function buildArchetypeSlots(
 ): { maxSlots: number; slotQuantities: number[] } {
   if (isFirstStarter) {
     const starterQty =
-      typeId === 'shields' ? [3, 2] : typeId === 'forge_hammers' ? [3, 1] : [2, 1];
+      typeId === 'shields' ? [3, 2] : typeId === 'forge_hammers' || typeId === 'pickaxes' ? [3, 1] : [2, 1];
     return { maxSlots: 2, slotQuantities: starterQty };
   }
 

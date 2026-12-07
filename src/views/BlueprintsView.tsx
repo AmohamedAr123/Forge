@@ -3,11 +3,13 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Hammer,
   Lock,
   ScrollText,
   Search,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { EquipmentSvg } from '../components/EquipmentSvg';
 import { useGameState } from '../context/GameStateContext';
@@ -36,7 +38,16 @@ export function BlueprintsView({
   onSendToSimulator,
   initialBlueprintId,
 }: BlueprintsViewProps) {
-  const { state, synergies, unlockBlueprint } = useGameState();
+  const {
+    state,
+    synergies,
+    dailyResearchEffortPerDay,
+    dailyWageTotal,
+    dailyHearthUpkeep,
+    startResearch,
+    cancelResearch,
+    advanceDay,
+  } = useGameState();
   const [selectedType, setSelectedType] = useState<'all' | EquipmentTypeId>('all');
   const [tierFilter, setTierFilter] = useState<'All' | BlueprintTier>('All');
   const [onlySets, setOnlySets] = useState(false);
@@ -113,38 +124,32 @@ export function BlueprintsView({
     : null;
 
   // Spatial synergy modifier from quiet Drafting Desks in 3D Floor Planner
-  const focusScale = Math.max(0.5, Math.min(1.4, 1 - synergies.researchBonusPct / 100));
+  const focusScale = Math.max(0.65, Math.min(1.25, 1 - synergies.researchBonusPct / 150));
   const adjustedResearchGold = selectedBlueprint.isStarter
     ? 0
     : Math.max(5, Math.round(selectedBlueprint.researchCost.gold * focusScale));
-  const adjustedResearchDays = selectedBlueprint.isStarter
+  const estimatedResearchDays = selectedBlueprint.isStarter
     ? 0
-    : Math.max(1, Math.round(selectedBlueprint.researchCost.days * focusScale));
+    : Math.max(1, Math.ceil(selectedBlueprint.researchCost.effort / dailyResearchEffortPerDay));
 
   const isSelectedUnlocked = unlockedIdSet.has(selectedBlueprint.id);
+  const isActivelyResearching = state.activeResearch?.blueprintId === selectedBlueprint.id;
+  const isQueuedForResearch = state.researchQueue.some((q) => q.blueprintId === selectedBlueprint.id);
   const prereqName = selectedBlueprint.researchCost.prerequisiteName;
   const prereqMet = !prereqName || unlockedNameSet.has(prereqName);
 
-  const handleResearchUnlock = () => {
+  const handleResearchStart = () => {
     if (isSelectedUnlocked) return;
-    if (!prereqMet) {
-      setResearchFeedback(`Research prerequisite "${prereqName}" first.`);
-      return;
-    }
-    if (state.gold < adjustedResearchGold) {
-      setResearchFeedback(`Need ${adjustedResearchGold}g to fund this blueprint research.`);
-      return;
-    }
-    const ok = unlockBlueprint(selectedBlueprint.id, adjustedResearchGold, adjustedResearchDays);
-    if (ok) {
-      setResearchFeedback(
-        `Unlocked ${selectedBlueprint.name}! Spent ${adjustedResearchGold}g (+${adjustedResearchDays}d study).`
-      );
-    }
+    const res = startResearch(selectedBlueprint.id);
+    setResearchFeedback(res.message);
   };
 
+  const activePct = state.activeResearch
+    ? Math.min(100, Math.round((state.activeResearch.accumulatedEffort / state.activeResearch.requiredEffort) * 100))
+    : 0;
+
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       {/* Medieval Drafting Ledger Header (Zero photo assets) */}
       <section className="rounded-xl border border-amber-500/20 bg-[#12151C] p-6 lg:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
         <div className="space-y-2.5 max-w-2xl">
@@ -159,12 +164,10 @@ export function BlueprintsView({
             The Royal Blueprint Registry
           </h1>
           <p className="text-sm leading-relaxed text-stone-300">
-            Every blueprint displays a bespoke silhouette icon and defines an archetype-scaled
-            number of material slots (2–6) with{' '}
-            <strong className="text-stone-100">pre-set unit quantities per slot</strong>. Begin with{' '}
-            {STARTER_BLUEPRINTS.length} starter patterns and unlock branching trees using Gold,
-            Research Days, and quiet Drafting Desks ({synergies.researchBonusPct >= 0 ? `+${synergies.researchBonusPct}%` : `${synergies.researchBonusPct}%`}{' '}
-            Research Focus).
+            Every blueprint defines an archetype-scaled number of free-mix material slots (2–6).
+            Research progresses day-by-day using your{' '}
+            <strong className="text-amber-300 font-mono">{dailyResearchEffortPerDay} Effort/Day</strong>{' '}
+            (quiet Drafting Desks, hired Blacksmiths, and Crimson Arcanum standing) as days advance.
           </p>
         </div>
 
@@ -174,7 +177,7 @@ export function BlueprintsView({
               { typeId: 'daggers', name: 'Abyssal Shadowfang', silhouette: 'Shadowfang' },
               { typeId: 'shortswords', name: 'Sovereign Gladius', silhouette: 'Gladius' },
               { typeId: 'longswords', name: 'Celestial Flamberge', silhouette: 'Flamberge' },
-              { typeId: 'greatswords', name: 'Cataclysm Zweihander', silhouette: 'Zweihander' },
+              { typeId: 'pickaxes', name: 'Astral Vein-Breaker', silhouette: 'Mattock' },
               { typeId: 'greatswords', name: 'Abyss-Reaver Odachi', silhouette: 'Odachi' },
             ] as const
           ).map((item, idx) => (
@@ -187,6 +190,94 @@ export function BlueprintsView({
               className="w-12 h-12"
             />
           ))}
+        </div>
+      </section>
+
+      {/* Active Time-Based Research Queue Bar */}
+      <section className="rounded-xl border border-sky-500/25 bg-[#12151C] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="space-y-2 flex-1 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 font-mono uppercase tracking-wider text-sky-300 font-semibold">
+              <Clock className="w-3.5 h-3.5" />
+              Active Research Bench (Day {state.day})
+            </span>
+            <span className="text-stone-500">·</span>
+            <span className="font-mono text-amber-300">
+              +{dailyResearchEffortPerDay} Effort/Day
+            </span>
+            <span className="text-stone-400">
+              (Desk Focus {synergies.researchBonusPct >= 0 ? `+${synergies.researchBonusPct}%` : `${synergies.researchBonusPct}%`} · {state.workers.filter((w) => w.role === 'blacksmith').length} Blacksmiths)
+            </span>
+          </div>
+
+          {state.activeResearch ? (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-3 text-xs">
+                <span className="font-semibold text-[#F3EFE6] truncate">
+                  Researching: {state.activeResearch.name}
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="font-mono tabular-nums text-sky-300">
+                    {state.activeResearch.accumulatedEffort} / {state.activeResearch.requiredEffort} Effort ({activePct}%)
+                  </span>
+                  <button
+                    onClick={() => cancelResearch(state.activeResearch!.blueprintId)}
+                    className="p-1 rounded bg-[#181C24] text-stone-400 hover:text-rose-300 cursor-pointer"
+                    title="Cancel & refund 50%"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div className="h-2 rounded-full bg-[#0B0D11] overflow-hidden border border-slate-400/15">
+                <div
+                  className="h-full bg-sky-400 transition-all"
+                  style={{ width: `${activePct}%` }}
+                />
+              </div>
+              {state.researchQueue.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] text-stone-400">
+                  <span>Queued:</span>
+                  {state.researchQueue.map((q) => (
+                    <span
+                      key={q.blueprintId}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#181C24] border border-slate-400/15 text-stone-200"
+                    >
+                      <span>{q.name}</span>
+                      <button
+                        onClick={() => cancelResearch(q.blueprintId)}
+                        className="text-stone-400 hover:text-rose-300 cursor-pointer"
+                        title="Remove from queue"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="text-xs text-stone-400">
+              No blueprint currently in study. Select any locked blueprint on the right to start daily research instead of skipping time.
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-col sm:items-end gap-1.5 shrink-0">
+          <button
+            onClick={() => {
+              advanceDay();
+              setResearchFeedback(
+                `Advanced to Day ${state.day + 1}: settled ${dailyWageTotal}g wages + ${dailyHearthUpkeep.goldCost}g hearth upkeep and applied +${dailyResearchEffortPerDay} research effort.`
+              );
+            }}
+            className="px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-[#0B0D11] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+          >
+            Advance 1 Day (+{dailyResearchEffortPerDay} Effort &amp; Settle Ledger)
+          </button>
+          <span className="text-[11px] font-mono text-stone-400">
+            Daily Upkeep: {dailyWageTotal}g wages + ~{dailyHearthUpkeep.goldCost}g hearth
+          </span>
         </div>
       </section>
 
@@ -518,12 +609,7 @@ export function BlueprintsView({
                 <div className="flex justify-between">
                   <span className="text-stone-400">Study Duration</span>
                   <span className="font-mono tabular-nums">
-                    {adjustedResearchDays} Days
-                    {adjustedResearchDays !== selectedBlueprint.researchCost.days && (
-                      <span className="text-stone-500 line-through ml-1">
-                        {selectedBlueprint.researchCost.days}d
-                      </span>
-                    )}
+                    ~{estimatedResearchDays} Days ({dailyResearchEffortPerDay}/day)
                   </span>
                 </div>
                 <div className="flex justify-between">
@@ -575,15 +661,24 @@ export function BlueprintsView({
           <div className="space-y-2">
             {!isSelectedUnlocked && (
               <button
-                onClick={handleResearchUnlock}
-                disabled={!prereqMet || state.gold < adjustedResearchGold}
+                onClick={handleResearchStart}
+                disabled={
+                  !prereqMet ||
+                  isActivelyResearching ||
+                  isQueuedForResearch ||
+                  state.gold < adjustedResearchGold
+                }
                 className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-amber-500/50 bg-[#181C24] hover:bg-amber-500/15 disabled:opacity-45 text-amber-300 font-semibold text-sm transition-colors cursor-pointer"
               >
                 <Lock className="w-4 h-4" />
                 <span>
-                  {!prereqMet
+                  {isActivelyResearching
+                    ? 'Currently Researching...'
+                    : isQueuedForResearch
+                    ? 'In Research Queue'
+                    : !prereqMet
                     ? `Unlock ${prereqName} First`
-                    : `Research & Unlock (${adjustedResearchGold}g · ${adjustedResearchDays}d)`}
+                    : `${state.activeResearch ? 'Queue Research' : 'Start Research'} (${adjustedResearchGold}g · ~${estimatedResearchDays}d)`}
                 </span>
               </button>
             )}

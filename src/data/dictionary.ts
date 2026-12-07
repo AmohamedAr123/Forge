@@ -17,16 +17,19 @@ export interface DictionaryEntry {
 }
 
 export const GAME_DICTIONARY: DictionaryEntry[] = [
+  // =========================================================================
   // FORGING & RISK
+  // =========================================================================
   {
     id: 'dict_slag',
     term: 'Ruined / Slag',
     category: 'Forging & Risk',
     shortTag: 'Failure State',
     definition:
-      'A catastrophic forging failure caused by insufficient XP readiness, mismatched furnace fuel heat, missed hammer strikes, or failed Risk Modifiers. Ruined items have cracked geometry and sell for less than raw material cost.',
-    formulaOrRule: 'Slag Value = 32%–54% of Material Cost (Net Loss) · Can be salvaged for scrap.',
-    relatedTerms: ['Readiness Delta', 'Risk Modifiers', 'Borax Flux'],
+      'A catastrophic forging failure caused by negative Readiness, under-heated furnace fuel, unmitigated material instability, missed hammer timing, or stacked Risk Modifiers. Ruined gear spawns with fractured geometry, less than half durability, zero emerged traits, zero Fame gain, and sells for far below raw material cost.',
+    formulaOrRule:
+      'Quality Value Mult = 0.35× · Max Durability = 45% of normal · 0 Fame earned.',
+    relatedTerms: ['Readiness Delta', 'Risk Modifiers', 'Furnace Fuels'],
   },
   {
     id: 'dict_readiness',
@@ -34,19 +37,21 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'Forging & Risk',
     shortTag: 'Core Forging Check',
     definition:
-      'Compares your weighted Main XP, Type XP, Blueprint XP, and Forge Hammer tier against the blueprint’s Forging Difficulty. Negative readiness sharply increases Slag Risk.',
-    formulaOrRule: 'Readiness = (MainXP × 0.55) + (TypeXP × 0.75) + (BlueprintXP × 0.45) + (HammerTier × 4.5)',
-    relatedTerms: ['Three-Tier Experience', 'Forging Difficulty', 'Forge Hammers'],
+      'Before striking the anvil, the forge weighs your Three-Tier Experience, Forge Hammer Tier, Workshop Heat & Temper synergies, and hired Blacksmith quality bonuses against the blueprint’s Difficulty. Positive Readiness lowers Slag risk and raises Epic+ odds; negative Readiness sharply increases failure.',
+    formulaOrRule:
+      'Readiness = (MainXP×0.55) + (TypeXP×0.75) + (BlueprintXP×0.45) + (HammerTier×4.5) + Workshop & Staff Bonuses - Difficulty',
+    relatedTerms: ['Three-Tier Experience', 'Forge Hammers', 'Workshop Floor Layout'],
   },
   {
     id: 'dict_three_tier_xp',
     term: 'Three-Tier Experience',
     category: 'Forging & Risk',
-    shortTag: 'Player & Blacksmiths',
+    shortTag: 'Main · Type · Blueprint',
     definition:
-      'Both you and hired Blacksmith employees advance across three separate experience levels: Main Blacksmith XP (overall craft), Type XP (20 independent weapon/armor tracks), and Blueprint XP (familiarity with one exact pattern).',
-    formulaOrRule: 'All three pools reduce Slag risk and narrow stat variance even on failed crafts.',
-    relatedTerms: ['Readiness Delta', 'Blacksmith Employees', 'Blueprint Research'],
+      'Your smithing mastery grows across three independent pools: Main XP (global forge intuition, cap 200), Type XP (21 separate weapon, armor, pickaxe, and tool tracks, cap 200 each), and Blueprint XP (muscle memory on one exact pattern, cap 150). Advancing all three shrinks Slag risk and unlocks higher Quality tiers.',
+    formulaOrRule:
+      'Type XP weighs heaviest (0.75×) in Readiness, while Blueprint XP directly boosts Trait Awakening odds.',
+    relatedTerms: ['Readiness Delta', 'Blueprint Research', 'Ruined / Slag'],
   },
   {
     id: 'dict_uncertainty',
@@ -54,9 +59,10 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'Forging & Risk',
     shortTag: 'Uncertain Outcomes',
     definition:
-      'The anvil never shows 100% predictable final stats before crafting. Before lighting the hearth you see estimated Min–Max stat bands, projected Weight range, and trait emergence odds—not exact numbers.',
-    formulaOrRule: 'Final Output = Projected Band × Execution Timing × Quality Class Roll × Fate Variance',
-    relatedTerms: ['Quality Classes', 'Risk Modifiers', 'Material Purity'],
+      'The anvil never guarantees exact final numbers before you strike. Prior to forging, the simulator projects Min–Max Power bands, expected Weight range, Slag Risk %, Epic+ % odds, and Trait emergence probabilities—final stats depend on your execution skill, quality roll, and fate variance.',
+    formulaOrRule:
+      'Final Stats = Projected Band × Execution Timing × Quality Class Roll × Fate Variance',
+    relatedTerms: ['Quality Classes', 'Quench Baths', 'Material Purity'],
   },
   {
     id: 'dict_fixed_slots',
@@ -64,9 +70,10 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'Forging & Risk',
     shortTag: 'Blueprint Geometry',
     definition:
-      'Complex blueprints open more material slots (2 up to 6), and every slot locks a pre-set unit quantity (e.g. 5 Iron + 3 Bronze). You may freely combine any materials into any slot.',
-    formulaOrRule: 'Slot Count (2–6) scales with Tier · Quantities are fixed per Blueprint.',
-    relatedTerms: ['Item Weight', 'Crucible Alloys', 'Instability'],
+      'Higher-tier blueprints open between 2 and 6 material slots, each locking a fixed unit requirement (e.g., 4 + 3 + 2 units). You are never forced to use one preset metal—freely mix Metals, Hardwoods, Hides, Gemstones, Alloys, or Monster Cores in any slot to reshape weight, traits, and elemental stats.',
+    formulaOrRule:
+      'Slot Count (2–6) & Unit Quantities are fixed per Blueprint · Any non-fuel material fits any slot.',
+    relatedTerms: ['Physical Item Weight', 'Crucible Alloy Smelting', 'Blueprint Research'],
   },
   {
     id: 'dict_risk_mods',
@@ -74,91 +81,102 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'Forging & Risk',
     shortTag: 'Optional Gamble',
     definition:
-      'Pre-forge techniques (Over-Temper, Volatile Flux, Thin-Edge Grind, Abyssal Oil Quench) toggled before striking. They raise Epic–Mysterious quality ceilings and bonus trait odds at the cost of higher Slag failure.',
-    formulaOrRule: '+8 to +20 Quality Ceiling · +12% to +24% Slag Risk.',
-    relatedTerms: ['Mysterious Class', 'Ruined / Slag', 'Star-Tallow Quench'],
+      'Four pre-forge techniques you can toggle before striking: Over-Temper (+14 Ceiling / +15% Slag), Volatile Flux (+10 Ceiling / +28% Traits / +18% Slag), Thin-Edge Hollow Core (-15% Weight / +12% Slag), and Abyssal Oil Quench (+20 Ceiling / +35% Traits / +24% Slag). Stack them when hunting Epic–Mysterious breakthroughs.',
+    formulaOrRule:
+      'Risk Modifiers stack additively on Quality Ceiling, Trait Odds, and Slag Risk.',
+    relatedTerms: ['Mysterious Quality Class', 'Ruined / Slag', 'Quench Baths'],
+  },
+  {
+    id: 'dict_fuel_flux',
+    term: 'Furnace Fuels, Heat Window & Fluxes',
+    category: 'Forging & Risk',
+    shortTag: 'Thermal Control',
+    definition:
+      'Every slotted material has an Optimal Heat rating. Wood Charcoal caps at 55°, Deep-Seam Coal reaches 82°, and Dragon-Coke hits 100° (boosted further by Workshop Heat Retention). If your slotted material heat exceeds fuel capacity by more than 8°, you suffer a +22% Slag penalty. Limestone (-5% Slag) and Borax (-12% Slag, 0.72× instability) Fluxes tame volatile blends.',
+    formulaOrRule:
+      'Fuel Units Needed = ceil(Difficulty / 28) · Over-Heat Gap > 8° adds +22% Slag Risk.',
+    relatedTerms: ['Quench Baths', 'Workshop Floor Layout', 'Crucible Alloy Smelting'],
+  },
+  {
+    id: 'dict_quench_timing',
+    term: 'Quench Baths & Execution Timing',
+    category: 'Forging & Risk',
+    shortTag: 'Heat & Hammer Skill',
+    definition:
+      'After shaping the metal, your Quench medium cools the piece and locks in traits: Cold Brine (+4% crack guard, +5% traits), Tempering Oil (+9% crack guard, +9% traits), and Star-Tallow (+15% crack guard, +16% traits). Both Tempering Oil and Star-Tallow cut Obsidian micro-chip risk from 35% down to 8%. Your Execution Skill (0–100) also shifts Slag threshold and Quality Score.',
+    formulaOrRule:
+      'Adjusted Slag Threshold = Base Slag + (55 - ExecutionSkill) × 0.42 · Skill adds up to +55 Quality Score.',
+    relatedTerms: ['Furnace Fuels', 'Armor Shred', 'Quality Classes'],
+  },
+  {
+    id: 'dict_quality_classes',
+    term: 'Quality Classes (9 Tiers)',
+    category: 'Forging & Risk',
+    shortTag: 'Ruined → Mysterious',
+    definition:
+      'Every forge attempt rolls a Quality Score (from Execution, Readiness, Hammer Tier, Blueprint XP, Quench, and Risk Modifiers) into 9 classes: Ruined (0.35×), Common (1.0×), Uncommon (1.25×), Rare (1.55×), Very Rare (1.85×), Epic (2.25×), Unique (2.6×), Legendary (3.0×), and Mysterious (3.6×). Epic and above qualify for Grand Forge Auctions.',
+    formulaOrRule:
+      'Thresholds: Common <36 · Uncommon 36+ · Rare 52+ · Very Rare 68+ · Epic 84+ · Unique 98+ · Legendary 112+ · Mysterious 122+ (35% roll).',
+    relatedTerms: ['Grand Forge Auction', 'Mysterious Quality Class', 'Risk Modifiers'],
   },
   {
     id: 'dict_research',
-    term: 'Blueprint Research',
+    term: 'Blueprint Research & Queue',
     category: 'Forging & Risk',
-    shortTag: 'Unlocking 1,036 Designs',
+    shortTag: 'Time-Based Unlocking',
     definition:
-      'You start with only 4 starter blueprints. Unlocking higher-tier blueprints requires Research at the Drafting Desk—investing Effort points, Days of study, Gold, and completing prerequisite simpler designs.',
-    formulaOrRule: 'Harder Blueprints cost steeply more Effort, Days, and Gold.',
-    relatedTerms: ['Starter Blueprints', 'Crimson Arcanum'],
+      'You begin with 5 Starter Blueprints and can unlock all 1,092 designs across 21 equipment types via the Drafting Desk. Starting research pays Gold up front (scaled by Quiet Desk layout) and places the pattern on your Active Research Bench or Queue—never instant day-skips. Each End-of-Day applies daily Research Effort until Effort is filled.',
+    formulaOrRule:
+      'Effort/Day = (18 × DeskFocus) + Blacksmith Staff Effort + (Crimson Arcanum Standing × 0.2) · Cancel refunds 50% (Active) / 80% (Queued).',
+    relatedTerms: ['Workshop Floor Layout', 'Daily Upkeep', 'Five Guilds'],
   },
   {
-    id: 'dict_forge_hammer',
-    term: 'Forge Hammers & Tools',
+    id: 'dict_workshop_synergies',
+    term: 'Workshop Floor Layout & Spatial Synergies',
     category: 'Forging & Risk',
-    shortTag: 'Equippable Craft Tools',
+    shortTag: '8×8 Grid Adjacency',
     definition:
-      'One of the 20 craftable equipment types. Forging higher-tier Blacksmith Hammers lets you equip them yourself AND issue them to your hired Blacksmith employees to raise craft quality.',
-    formulaOrRule: 'Each Hammer Tier adds +4.5 Readiness and +3.2 Quality Roll Weight.',
-    relatedTerms: ['Blacksmith Employees', 'Readiness Delta'],
+      'Where you place stations in the 3D Workshop Planner directly modifies forging and business math. Furnaces near Anvils (≤1.5 tiles) grant +12% Heat Retention; Quenches near Anvils grant +10% Temper Precision; Silos near Hearths (≤2.1 tiles) grant +15% Hauling Savings (up to 45%); Quiet Desks (≥2.5 tiles from Anvils) give +15% Research Speed (-10% if noisy); South Shelves/Pedestals (z ≥ 5) add +18% Shop Traffic.',
+    formulaOrRule:
+      'Heat Retention & Temper Precision raise Quality & cut Slag; Quiet Desks lower Research Gold & raise Effort/Day.',
+    relatedTerms: ['Readiness Delta', 'Blueprint Research', 'Equipment Sets'],
   },
 
+  // =========================================================================
   // MATERIALS & EFFECTS
+  // =========================================================================
+  {
+    id: 'dict_scarcity_tiers',
+    term: 'Tiered Material Scarcity (3 Shop Tiers)',
+    category: 'Materials & Effects',
+    shortTag: 'Shop vs Expeditions',
+    definition:
+      'Raw resources follow three strict economic tiers so Expeditions remain the smartest supply line. Tier 1 Basic materials (Copper, Bog Iron, Ashwood, Boarhide, Charcoal) are always sold in town at a steep 3.4× markup fallback. Tier 2 Mid-Tier materials rotate only 4 items at 3.8× markup with 2–4 unit stock caps. Tier 3 Boss, Abyssal, and Crucible materials are completely unavailable in shops.',
+    formulaOrRule:
+      'Tier 1 = 3.4× Fallback · Tier 2 = 4 Rotated Items (2–4 cap, 3.8×) · Tier 3 = Expedition / Biome / Crucible Only.',
+    relatedTerms: ['Paid Worker Expeditions', 'Dynamic Market Events', 'Crucible Alloy Smelting'],
+  },
   {
     id: 'dict_purity',
     term: 'Material Purity (6 Grades)',
     category: 'Materials & Effects',
     shortTag: 'Cracked → Primordial',
     definition:
-      'Every harvested or bought material carries a Purity grade: Cracked (-20%), Impure (-10%), Standard (base), Pure (+15%), Radiant (+35%), or Primordial (+60%). Blacksmith staff can refine Impure ore upward.',
-    formulaOrRule: 'Higher Purity boosts Stat Ceiling and Trait Awakening while reducing Slag risk (except volatile Primordial).',
-    relatedTerms: ['Ore Refining', 'Material Families'],
+      'Every unit in your Material Silo is tracked by Purity grade: Cracked (0.8× stats, +22% Slag), Impure (0.9× stats, +10% Slag), Standard (1.0×), Pure (1.15× stats, -6% Slag, +12% Traits), Radiant (1.35× stats, -10% Slag, +24% Traits), and Primordial (1.60× stats, +8% volatility, +35% Traits).',
+    formulaOrRule:
+      'Purity scales both Material Power Multiplier and Trait Emergence without increasing physical Weight.',
+    relatedTerms: ['Ore & Material Purity Refining', 'Material Silo', 'Mysterious Quality Class'],
   },
   {
-    id: 'dict_ignite',
-    term: 'Ignite & Blazing Nova',
+    id: 'dict_ore_refining',
+    term: 'Ore & Material Purity Refining',
     category: 'Materials & Effects',
-    shortTag: 'Fire Trait',
+    shortTag: '1-Day Silo Upgrade',
     definition:
-      'Triggered primarily by Embersteel and Cinder Hearts. Applies burning damage over turns in dungeon combat and draws high demand from Pyromancers and the Iron Vanguard.',
-    formulaOrRule: 'Base Emergence ~45%–85% depending on Material Purity and Volatile Flux.',
-    relatedTerms: ['Embersteel', 'Cinder Heart'],
-  },
-  {
-    id: 'dict_armor_shred',
-    term: 'Armor Shred & Brittle Edge',
-    category: 'Materials & Effects',
-    shortTag: 'Obsidian Signature',
-    definition:
-      'Obsidian-Iron grants fierce Armor Penetration that bypasses enemy plating, at the risk of rolling a Brittle Edge flaw that wears down durability faster during parries.',
-    formulaOrRule: 'Stabilized by quenching with Star-Tallow instead of cold water.',
-    relatedTerms: ['Star-Tallow Quench', 'Obsidian-Iron'],
-  },
-  {
-    id: 'dict_chill',
-    term: 'Chill Slow & Flash Freeze',
-    category: 'Materials & Effects',
-    shortTag: 'Frost Trait',
-    definition:
-      'Imparted by Frostsilver and Frost Marrow cores. Reduces enemy combat initiative and sets up critical Shatter combos when paired with Frostbite Vanguard set bonuses.',
-    formulaOrRule: 'High Thermal Shock risk if paired carelessly with Dragon-Coke.',
-    relatedTerms: ['Frostbite Vanguard', 'Frostsilver'],
-  },
-  {
-    id: 'dict_siphon',
-    term: 'Soul Siphon & Sanguine Grip',
-    category: 'Materials & Effects',
-    shortTag: 'Lifesteal Trait',
-    definition:
-      'Derived from Bloodoak, Vein Bloodstone, and Abyssal Heart Shards. Restores Blacksmith HP on weapon strikes during dangerous Biome and Endless Abyss runs.',
-    formulaOrRule: 'Core survival trait for solo Abyss exploration beyond Depth 10.',
-    relatedTerms: ['Endless Abyss', 'Abyssal Shard'],
-  },
-  {
-    id: 'dict_featherweight',
-    term: 'Featherweight Balance',
-    category: 'Materials & Effects',
-    shortTag: 'Density Reduction',
-    definition:
-      'Signature effect of Mithril, Whisperwillow, and Astral Silk. Slashes finished item Weight dramatically without sacrificing Defense or Edge sharpness.',
-    formulaOrRule: 'Mithril Density = 0.56 vs. Bog Iron 1.00 and Adamant 1.45.',
-    relatedTerms: ['Item Weight', 'Mithril'],
+      'Use the Workshop Refining bench in the Materials view to upgrade any non-fuel Silo stock one Purity step higher (Cracked → Impure → Standard → Pure → Radiant → Primordial). Lower purities burn Hardwood Charcoal; upgrading Pure or Radiant batches requires Deep-Seam Coal. Refining finishes automatically when you End the Day.',
+    formulaOrRule:
+      'Fuel Cost = ceil(BatchQty / 2) Charcoal or Deep-Seam Coal · Completes in 1 Day.',
+    relatedTerms: ['Material Purity', 'Daily Upkeep', 'Material Silo'],
   },
   {
     id: 'dict_alloy',
@@ -166,21 +184,135 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'Materials & Effects',
     shortTag: 'Composite Metals',
     definition:
-      'Smelting two base metals with a flux inside the Crucible creates composite alloys (e.g. Blazemithril = Embersteel + Mithril) that inherit both parents’ special effects in a single slot.',
-    formulaOrRule: 'Requires upgraded Furnace Tiers and Borax/Star-Tallow flux.',
-    relatedTerms: ['Borax Flux', 'Dragon-Coke'],
+      'Combine refined base metals, flux, and fuel inside the Crucible to create 4 composite alloys: High-Carbon Steel (2× Bog Iron + Charcoal), Blazemithril (Embersteel + Mithril + Borax + Coal), Glacial Obsidian-Iron (Frostsilver + Obsidian + Star-Tallow + Coal), and Astral Adamant (Adamant + Star-Iron + Star-Tallow + Dragon-Coke).',
+    formulaOrRule:
+      'Crucible Power = (Furnaces×1) + (Crucibles×2) · Astral Adamant requires Crucible Power ≥ 2.',
+    relatedTerms: ['Tiered Material Scarcity', 'Workshop Floor Layout', 'Featherweight Balance'],
+  },
+  {
+    id: 'dict_ignite',
+    term: 'Ignite & Fire Resonance',
+    category: 'Materials & Effects',
+    shortTag: 'Fire Element',
+    definition:
+      'Slotting Embersteel, Blazemithril, Cinder Heart, Drake Carapace, or Sunstone builds Fire elemental affinity. High Fire affinity awakens flat Fire Elemental Damage, raises Critical Damage %, boosts Magic Power, and draws eager bids from Crimson Arcanum Mages and Iron Vanguard captains.',
+    formulaOrRule:
+      'Cinder Heart gives highest Fire weighting (18×Purity) · Fuels +14%×Purity Crit Damage.',
+    relatedTerms: ['Lightning, Venom & Stun', 'Buyer-Fit Pricing', 'Equipping Boss Cores'],
+  },
+  {
+    id: 'dict_chill',
+    term: 'Chill Slow & Frost Resonance',
+    category: 'Materials & Effects',
+    shortTag: 'Ice Element',
+    definition:
+      'Imparted by Frostsilver, Glacial Obsidian-Iron, and Frost Marrow cores. Builds Ice elemental damage, +5%×Purity Crit Chance, and Magic Power while unlocking shatter combos when paired with Frostbite Vanguard set bonuses.',
+    formulaOrRule:
+      'Frost Marrow grants 17×Purity Ice weight · Glacial Obsidian merges Frost with +32% Armor Pen.',
+    relatedTerms: ['Crucible Alloy Smelting', 'Equipment Sets', 'Armor Shred'],
+  },
+  {
+    id: 'dict_lightning_venom_stun',
+    term: 'Lightning, Venom, Bleed & Stun Affixes',
+    category: 'Materials & Effects',
+    shortTag: 'Status & Elemental Affixes',
+    definition:
+      'Beyond Fire and Ice, monster parts and dense alloys add specialized RPG affixes: Storm Gland drives Lightning damage, Attack Speed, and Stun %; Venom Sac and Basilisk Hide add Poison damage, Bleed, and Crit; Titan Spark, Adamant, Ironbark, and Bronze build Stun Chance (up to 45%); High-Carbon Steel and Bloodstone add Bleed Damage; Garnet spikes Crit Chance and Crit Damage.',
+    formulaOrRule:
+      'Highest elemental score among Fire/Ice/Lightning/Poison/Arcane determines the item’s Elemental Damage type.',
+    relatedTerms: ['Classic RPG Item Stats', 'Ignite', 'Soul Siphon'],
+  },
+  {
+    id: 'dict_armor_shred',
+    term: 'Armor Shred & Obsidian Micro-Chip',
+    category: 'Materials & Effects',
+    shortTag: 'Penetration Trade-Off',
+    definition:
+      'Obsidian-Iron and Glacial Obsidian add +14%×Purity Armor Penetration to pierce heavy enemy plating. Raw Obsidian-Iron lowers base Durability (-14) and carries a 35% chance to roll a Minor Obsidian Micro-Chip flaw unless stabilized with Tempering Oil or Star-Tallow Quench (cutting chip odds to 8%).',
+    formulaOrRule:
+      'Armor Pen caps at 75% · Star-Tallow or Tempering Oil reduces Obsidian flaw chance by 77%.',
+    relatedTerms: ['Quench Baths', 'Crucible Alloy Smelting', 'Gear Durability'],
+  },
+  {
+    id: 'dict_siphon',
+    term: 'Soul Siphon & Lifesteal',
+    category: 'Materials & Effects',
+    shortTag: 'HP Recovery Affix',
+    definition:
+      'Forged from Bloodoak, Vein Bloodstone, and Abyssal Heart Shards. Grants Lifesteal % (up to 20% capped) on weapon and arcane focus strikes, restoring your health during tough Biome battles and solo Endless Abyss runs.',
+    formulaOrRule:
+      'Bloodoak/Bloodstone = +4%×Purity Lifesteal · Abyssal Heart Shard = +9%×Purity Lifesteal.',
+    relatedTerms: ['Player Loadout & Biome Combat', 'Endless Abyss', 'Classic RPG Item Stats'],
+  },
+  {
+    id: 'dict_featherweight',
+    term: 'Featherweight Balance & Material Density',
+    category: 'Materials & Effects',
+    shortTag: 'Density Trade-Off',
+    definition:
+      'Every material has a physical Density rating. Ultra-light materials like Mithril (0.56), Whisperwillow, and Astral Silk slash finished Weight, boost Attack/Cast Speed (+0.12 to +0.14), and raise Crit %. Dense metals (≥1.10 like Adamant at 1.45) boost Durability (+16×Purity) and Armor Pen (+5) while slowing swing speed slightly.',
+    formulaOrRule:
+      'Density ≤ 0.72 = Speed & Crit bonus · Density ≥ 1.10 = Durability & Armor Pen bonus.',
+    relatedTerms: ['Physical Item Weight', 'Crucible Alloy Smelting', 'Buyer-Fit Pricing'],
   },
 
+  // =========================================================================
   // COMBAT & WEIGHT
+  // =========================================================================
+  {
+    id: 'dict_rpg_stats',
+    term: 'Classic RPG Item Stats (6 Categories)',
+    category: 'Combat & Weight',
+    shortTag: 'Intuitive Itemization',
+    definition:
+      'Every forged piece rolls clear RPG stats matching its category: Weapons (Attack Power, Attack Speed, Crit %, Crit Dmg %, Armor Pen, Range); Magic Focuses (Magic Power, Cast Speed, Mana Cap & Regen); Armor (Defense, Magic Resist, Max HP, Dodge/Move %); Shields (Defense, Block % & Block Power); Pickaxes (Mining Power, Gather Yield %, Rare Drop %); Forge Hammers (Crafting Speed %, Quality Bonus %).',
+    formulaOrRule:
+      'Weapon DPS = AttackPower × AttackSpeed × CritFactor · Pickaxes & Hammers power crew productivity.',
+    relatedTerms: ['Physical Item Weight', 'Mining Pickaxes', 'Forge Hammers'],
+  },
   {
     id: 'dict_weight',
     term: 'Physical Item Weight (kg)',
     category: 'Combat & Weight',
     shortTag: 'Density × Geometry',
     definition:
-      'Every crafted item computes physical Weight from your slotted materials’ densities multiplied by the blueprint’s fixed unit counts and volume. No two material mixes weigh the same.',
-    formulaOrRule: 'Weight directly governs Combat Stamina Cost, Turn Initiative, Stagger Force, and NPC Buyer Fit.',
-    relatedTerms: ['Featherweight Balance', 'Buyer-Fit Pricing'],
+      'Every item’s Weight equals its slotted material densities × blueprint unit quantities × blueprint volume (shifted further by Thin-Edge). Light builds swing faster, cast quicker, boost Light Armor Dodge %, and win Shadow Syndicate / Rogue contracts; heavy builds pack poise and durability.',
+    formulaOrRule:
+      'Weight alters Weapon Speed (±0.45/s), Cast Speed, Armor Dodge %, and Rogue vs Warrior buyer bonuses.',
+    relatedTerms: ['Featherweight Balance', 'Buyer-Fit Pricing', 'Guild Contracts'],
+  },
+  {
+    id: 'dict_durability_repair',
+    term: 'Gear Durability & Workshop Repair',
+    category: 'Combat & Weight',
+    shortTag: 'Maintenance Loop',
+    definition:
+      'Equipment spawns at full Durability (scaled by Difficulty, dense materials, and Quality tier). Paid Worker Expeditions (-8 Cautious / -14 Deep), Biome runs, and Blacksmith Hammer crafting (-4 per forge) wear gear down. Any item at 0 Durability loses all worker and combat stats until repaired in the Vault or Crew Roster.',
+    formulaOrRule:
+      'Repair Cost = max(5g, round(MissingDurability × 0.45 + MaterialCost × 0.12)).',
+    relatedTerms: ['Paid Worker Expeditions', 'Gear Feedback Loop', 'Finished Gear Vault'],
+  },
+  {
+    id: 'dict_forge_hammer',
+    term: 'Forge Hammers & Blacksmith Tools',
+    category: 'Combat & Weight',
+    shortTag: 'Equippable Craft Tools',
+    definition:
+      'One of the 21 craftable equipment types. Forging higher-tier Hammers raises your personal Hammer Tier (+4.5 Readiness and +3.2 Quality Score per tier) AND lets you equip crafted Hammers onto hired Blacksmiths to grant Crafting Speed %, Quality Bonus %, and bonus daily Research Effort.',
+    formulaOrRule:
+      'Each Blacksmith Hammer adds +20% of its Crafting Speed % directly to daily Blueprint Research Effort.',
+    relatedTerms: ['Readiness Delta', 'Four Employee Classes', 'Gear Feedback Loop'],
+  },
+  {
+    id: 'dict_pickaxes',
+    term: 'Mining Pickaxes & Miner Gear',
+    category: 'Combat & Weight',
+    shortTag: '21st Equipment Track',
+    definition:
+      'A dedicated craftable tool category built specifically to equip your hired Miners. Pickaxes roll Mining Power (required to beat Vein Hardness thresholds), Gather Yield % (multiplies ore/coal/gem haul quantities), and Rare Drop Chance % (stacks directly with zone base odds and Tracking Pity).',
+    formulaOrRule:
+      'Miner Gear Score = Pickaxe Mining Power + (Equipped Armor Defense × 0.45).',
+    relatedTerms: ['Paid Worker Expeditions', '3-Factor Expedition Odds', 'Gear Durability'],
   },
   {
     id: 'dict_sets',
@@ -188,31 +320,36 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'Combat & Weight',
     shortTag: 'Combat + Collector Synergy',
     definition:
-      'Selected blueprints belong to named Sets (3–5 pieces). Equipping matching pieces grants 2/3/4/5-piece combat powers; placing a complete Set on a Shop Set Pedestal attracts elite Guild buyers for huge profit.',
-    formulaOrRule: '+60% to +150% Collector bundle appeal when sold together on a Set Pedestal.',
-    relatedTerms: ['Ashwarden Panoply', 'Astral Sovereign Focus'],
+      'Veteran, Master, and Mythic blueprints can belong to 6 named Sets (Ashwarden’s Panoply, Frostbite Vanguard, Shadowstalker’s Regalia, Astral Sovereign Focus, Grand Artificer’s Harness, Abyssal Sovereign Arsenal). Wearing 2–5 pieces triggers combat bonuses; placing sets on Shop Set Pedestals attracts wealthy Guild collectors for +75% to +150% premiums.',
+    formulaOrRule:
+      'Set pieces belong to specific equipment types (e.g. Spears, Shields, Chestplates & Helmets for Ashwarden).',
+    relatedTerms: ['Workshop Floor Layout', 'Grand Forge Auction', 'Player Loadout & Biome Combat'],
   },
   {
     id: 'dict_personal_combat',
-    term: 'Personal Exploration & Combat',
+    term: 'Player Loadout, Biomes & Turn Combat',
     category: 'Combat & Weight',
     shortTag: 'Gathering Path 1',
     definition:
-      'Equip your own forged weapons, armor, orbs, shields, and sets to venture into Biomes yourself. Combat uses tactical turns (Strike, Heavy Skill, Guard/Parry, Potion) where material traits fire dynamically.',
-    formulaOrRule: 'Harder biomes impose Gear Power and Elemental Ward thresholds.',
-    relatedTerms: ['Biomes & Endless Abyss', 'Item Weight'],
+      'Equip up to 4 items from your Gear Vault (Weapon/Focus, Armor, Offhand/Shield, Trinket) to fight personally across 5 Biomes (Sootwood, Frostpeak, Cinder Rift, Sunken Vault, Endless Abyss). Your combined Attack/Magic DPS, Defense, Magic Resist, Elemental damage, Dodge %, and Lifesteal decide survival, gold, Fame, and loot drops.',
+    formulaOrRule:
+      'Broken gear (0 Durability) contributes 0 combat stats · Victory wears equipped Durability.',
+    relatedTerms: ['Classic RPG Item Stats', 'Endless Abyss', 'Soul Siphon'],
   },
 
+  // =========================================================================
   // ECONOMY & AUCTIONS
+  // =========================================================================
   {
     id: 'dict_buyer_pricing',
     term: 'Characteristic & Buyer-Fit Pricing',
     category: 'Economy & Auctions',
-    shortTag: 'No Fixed Class Multipliers',
+    shortTag: '3 RPG Buyer Archetypes',
     definition:
-      'Rarity classes never apply flat gold multipliers. A nimble Rogue pays far more for a light Rare dagger with Venom than for a heavy Epic maul—while an Iron Vanguard Knight bids the opposite.',
-    formulaOrRule: 'Offer = Intrinsic Craft Value × Buyer Weight Fit × Trait Match × Relationship Bonus',
-    relatedTerms: ['Grand Forge Auction', 'Negotiation'],
+      'Items have no flat arbitrary price—value derives from RPG combat output (DPS/Toughness/Tool Power) × Quality Multiplier × remaining Durability × Active Market Event. Three guild buyers bid differently: Warriors pay +28% for high Attack/Defense/Block/Stun; Rogues pay +32% for speed/Crit/Dodge/Bleed; Mages pay +36% for Magic Power/Cast Speed/Mana/Elemental gear (penalizing mismatches -10% to -15%).',
+    formulaOrRule:
+      'Offer = BaseRPGValue × QualityMult × DurabilityRatio × MarketEventMult × ArchetypeFit.',
+    relatedTerms: ['Classic RPG Item Stats', 'Grand Forge Auction', 'Dynamic Market Events'],
   },
   {
     id: 'dict_auction',
@@ -220,82 +357,182 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'Economy & Auctions',
     shortTag: 'Epic · Unique · Legendary · Mysterious',
     definition:
-      'Any creation forged at Epic quality or higher can enter the Grand Auction instead of a regular shelf. Wealthy Collectors and Guild Envoys bid competitively, multiplying both gold yield and Total Fame.',
-    formulaOrRule: 'Requires Quality Class ≥ Epic (Tier 5+).',
-    relatedTerms: ['Total Fame', 'Gilded Cartel'],
+      'Any creation forged at Epic, Unique, Legendary, or Mysterious quality qualifies for the Grand Forge Auction instead of standard shelf sales. Guild Envoys and elite collectors compete aggressively, yielding 1.25× to 2.56× the highest buyer offer plus huge Total Fame surges.',
+    formulaOrRule:
+      'Requires Quality ≥ Epic (Tier 5+) · Arcanum Convergence multiplies Auction payouts & Fame +35%.',
+    relatedTerms: ['Quality Classes', 'Dynamic Market Events', 'Universal NPC Relationships'],
+  },
+  {
+    id: 'dict_market_events',
+    term: 'Dynamic Market Events',
+    category: 'Economy & Auctions',
+    shortTag: 'Multi-Day Supply & Demand',
+    definition:
+      'Instead of predictable price waves, 5 multi-day Market Events reshape the economy: Border Mobilization (5d: swords/armor +60% sell, iron/steel/coal +55% cost), Deep-Seam Cave-In (4d: ores +65%, Miner risk +12%, pickaxes +45% sell), Caravan Surplus (3d: woods/hides/charcoal -35%), Arcanum Convergence (4d: orbs/staves/auctions +50%, +35% Fame), and Frostpeak Blizzard (4d: frost gear scarce, fire/cloaks surge).',
+    formulaOrRule:
+      'Each Market Event rotation also refreshes the 4 capped Tier 2 rare materials in the town shop.',
+    relatedTerms: ['Tiered Material Scarcity', 'Daily Upkeep', 'Buyer-Fit Pricing'],
+  },
+  {
+    id: 'dict_daily_ledger',
+    term: 'Daily Upkeep, Payroll & End-of-Day Ledger',
+    category: 'Economy & Auctions',
+    shortTag: 'Recurring Expenses',
+    definition:
+      'Ending the day settles your workshop ledger automatically. You pay daily wages for all hired staff plus Hearth Fuel Upkeep (12g + 6g per Furnace/Crucible—cut by 55% if 1 Hardwood Charcoal is burned from your Silo), while Merchants earn passive floor sales (14g + 6g/level). Research Effort and Ore Refining tick forward, and running short of gold triggers a Low-Treasury Warning (-10 worker morale).',
+    formulaOrRule:
+      'Net Cashflow = (Gear/Material Sales + Merchant Floor Sales) - (Staff Wages + Hearth Fuel).',
+    relatedTerms: ['Four Employee Classes', 'Blueprint Research', 'Ore & Material Purity Refining'],
+  },
+  {
+    id: 'dict_trade_taxes',
+    term: 'Guild Trade Tax & Fee Discounts',
+    category: 'Economy & Auctions',
+    shortTag: 'Cartel + Garrison Perk',
+    definition:
+      'Building standing with The Gilded Cartel and Crown Garrison lowers external shop material costs and raises contract/sale margins. Every 10 combined standing points between Cartel and Garrison grants -1% trade tax overhead up to a 25% discount.',
+    formulaOrRule:
+      'Trade Tax Discount = min(25%, floor((CartelStanding + GarrisonStanding) / 10)).',
+    relatedTerms: ['Five Guilds', 'Guild Contracts', 'Tiered Material Scarcity'],
   },
   {
     id: 'dict_market_storage',
-    term: 'Dynamic Market & Expandable Storage',
+    term: 'Material Silo & Finished Gear Vault',
     category: 'Economy & Auctions',
-    shortTag: 'Gathering Path 2',
+    shortTag: 'Purity & Armory Storage',
     definition:
-      'Material prices fluctuate daily with World Events (Border Mobilization, Cave-Ins, Caravan Surpluses). Expanding your Material Silo and Gear Vault lets you buy cheap surpluses and hold partial Sets.',
-    formulaOrRule: 'Material Silo (raw inputs) and Gear Vault (finished gear) upgrade independently.',
-    relatedTerms: ['World Events', 'Merchants'],
-  },
-
-  // NPCS, STAFF & GUILDS
-  {
-    id: 'dict_npc_relations',
-    term: 'Universal NPC Relationships & Fame',
-    category: 'NPCs, Staff & Guilds',
-    shortTag: 'All 6 Roles',
-    definition:
-      'Customers, Independent Merchants, Miners, Hunters, Employees, and Guild Envoys all track personal liking scores, personalities, and multi-chapter story arcs. High liking raises your Total Fame and attracts wealthier patrons.',
-    formulaOrRule: 'Grows via fair quality/price, on-time deliveries, Gifts, and Discounts.',
-    relatedTerms: ['Negotiation', 'Modular Portraits'],
+      'Your Material Silo tracks exact unit counts across all 6 Purity grades for every resource so you can stockpile surpluses or queue Refining batches. Your Finished Gear Vault holds crafted and purchased equipment for crew assignment, personal combat loadout, shop shelves, repairs, guild contracts, or auctions.',
+    formulaOrRule:
+      'Silo tracks per-Purity buckets · Vault items retain individual Durability, Weight, RPG Stats & Owner.',
+    relatedTerms: ['Material Purity', 'Gear Durability', 'Gear Feedback Loop'],
   },
   {
     id: 'dict_negotiation',
     term: 'Price Negotiation & Haggling',
-    category: 'NPCs, Staff & Guilds',
-    shortTag: 'Risky Bargaining',
+    category: 'Economy & Auctions',
+    shortTag: 'Counter-Offer Risk',
     definition:
-      'When haggling over sales or expedition fees, NPCs accept higher margins if they like you and your Merchant employee is skilled—but greedy over-bargaining causes rejections that drop liking.',
-    formulaOrRule: 'Accept % scales with Relationship Score + Personality + Merchant Skill.',
-    relatedTerms: ['Merchants', 'Universal NPC Relationships'],
+      'When selling directly to customers at your 3D shop counter or settling merchant deals, you may accept the fair bid or counter-haggle for higher margins. Success depends on customer Relationship Score, Guild Tax Discounts, and hired Merchant skill—pushing too greedily causes walkouts and liking penalties.',
+    formulaOrRule:
+      'Higher Relationship + Hired Merchants widen safe haggle margin · Rejection lowers customer liking.',
+    relatedTerms: ['Universal NPC Relationships', 'Four Employee Classes', 'First-Person 3D Shop'],
   },
+
+  // =========================================================================
+  // NPCS, STAFF & GUILDS
+  // =========================================================================
   {
     id: 'dict_employees',
-    term: 'Four Employee Classes',
+    term: 'Four Employee Classes & Morale',
     category: 'NPCs, Staff & Guilds',
     shortTag: 'Blacksmiths · Merchants · Miners · Hunters',
     definition:
-      'Hire, train, equip, and pay daily wages to Blacksmiths (craft & refine with 3-tier XP), Merchants (sell & haggle), Miners (quarry ores/coal/gems), and Hunters (hunt beasts for hides/scales/monster cores).',
-    formulaOrRule: 'Unpaid daily wages erode morale and risk desertion or sabotage.',
-    relatedTerms: ['Forge Hammers', 'Gathering Path 3'],
+      'Recruit rotating candidates and pay daily wages to four worker classes: Blacksmiths (boost forge speed/quality and daily Research Effort), Merchants (generate passive daily floor sales and boost haggling), Miners (quarry ores, coal, and gems), and Hunters (harvest hides, rare woods, and monster cores). Timely payroll raises morale (+2/day); missed payroll drops morale (-10/day).',
+    formulaOrRule:
+      'Merchants earn (14 + 6×Level)g passive sales/day · Workers level up every 100 XP (+4g daily wage).',
+    relatedTerms: ['Daily Upkeep', 'Paid Worker Expeditions', 'Gear Feedback Loop'],
+  },
+  {
+    id: 'dict_expeditions',
+    term: 'Paid Worker Expeditions & Risk Stances',
+    category: 'NPCs, Staff & Guilds',
+    shortTag: 'Gathering Path 3',
+    definition:
+      'Dispatch hired Miners (equipped with Pickaxes + Armor) or Hunters (Weapons + Armor) across 10 escalating zones by paying an upfront fee (35g to 16,000g). Choose Cautious Exploration (+14% survival, -8 Durability, minor Cracked salvage on fail) or Deep Hunt / Dangerous Vein (-10% survival, +7% rare drop chance, 1.35× secondary haul, -14 Durability).',
+    formulaOrRule:
+      'Expeditions are the primary source of Tier 2 and Tier 3 Boss/Abyssal materials blocked from shops.',
+    relatedTerms: ['3-Factor Expedition Odds', 'Tiered Material Scarcity', 'Mining Pickaxes'],
+  },
+  {
+    id: 'dict_expedition_odds',
+    term: '3-Factor Expedition Odds & Tracking Pity',
+    category: 'NPCs, Staff & Guilds',
+    shortTag: 'Success, Gear Gate & Pity',
+    definition:
+      'Before departure, every expedition displays three transparent checks: (1) Worker Level vs Zone Difficulty, (2) Equipped Gear Power vs Vein Hardness / Beast Threat (if unmet, survival caps at 38%!), and (3) Rare Drop Rate + Tracking Pity. Missing the target rare drop grants consolation secondary loot and adds +5% Tracking Pity (up to +60%) to that zone until the rare material drops.',
+    formulaOrRule:
+      'Tracking Pity = +5% per rare miss (max +60%, resets to 0% on drop) · Gear < Req caps success at 38%.',
+    relatedTerms: ['Paid Worker Expeditions', 'Mining Pickaxes', 'Gear Durability'],
   },
   {
     id: 'dict_guild_calibration',
-    term: 'Long-Term Guild Calibration',
+    term: 'Five Guilds & Standing Calibration',
     category: 'NPCs, Staff & Guilds',
-    shortTag: 'Diplomacy & Standards',
+    shortTag: 'Factions & Perks',
     definition:
-      'Calibrate enduring pacts with five major Guilds (Iron Vanguard, Crimson Arcanum, Gilded Cartel, Crown Garrison, Shadow Syndicate). Tune craft standards and exclusive supply contracts while managing rival guild friction.',
-    formulaOrRule: 'Standing unlocks secret Guild blueprints, Auction bidders, and tax/storage perks.',
-    relatedTerms: ['Grand Forge Auction', 'Blueprint Research'],
+      'Build reputation across 5 Guilds: The Iron Vanguard (heavy poise & sieges), Crimson Arcanum (orbs, staves & +Research Effort), The Gilded Cartel (auctions & trade tax cuts), Crown Garrison (zero-flaw reliability & Fame), and The Shadow Syndicate (ultra-light crit/bleed/venom). Higher standing raises contract payouts and unlocks faction perks.',
+    formulaOrRule:
+      'Standing Bonus adds +(Standing / 150) to Contract Gold · Crimson Arcanum adds +(Standing×0.2) Research Effort.',
+    relatedTerms: ['Guild Contracts', 'Guild Trade Tax', 'Equipment Sets'],
+  },
+  {
+    id: 'dict_guild_contracts',
+    term: 'Guild Contracts & Faction Rivalries',
+    category: 'NPCs, Staff & Guilds',
+    shortTag: 'Targeted Gear Orders',
+    definition:
+      'Each Guild posts repeatable Contracts requiring crafted Vault gear that meets exact rules (Equipment Type, minimum Quality tier, minimum Durability, or maximum Weight in kg). Fulfilling a contract removes the item for instant gold, Fame, and +18 to +22 Standing—note that aiding Vanguard or Crown Garrison drops Shadow Syndicate standing by -4 (and vice versa).',
+    formulaOrRule:
+      'Contract Payout = (BaseGold + 45% Item Value) × (1 + GuildStanding / 150).',
+    relatedTerms: ['Five Guilds', 'Physical Item Weight', 'Gear Durability'],
+  },
+  {
+    id: 'dict_npc_relations',
+    term: 'Universal NPC Relationships & Fame',
+    category: 'NPCs, Staff & Guilds',
+    shortTag: 'All 6 Character Roles',
+    definition:
+      'Customers, Independent Merchants, Miners, Hunters, Employees, and Guild Envoys all carry modular portraits, distinct personalities, liking scores, and multi-chapter story arcs. Fair pricing, timely deliveries, and high-quality gear grow your Total Realm Fame and attract wealthier patrons.',
+    formulaOrRule:
+      'Total Fame grows from Epic+ forging, Grand Auctions, Guild Contracts, Expeditions & Biome victories.',
+    relatedTerms: ['Price Negotiation', 'Grand Forge Auction', 'Four Employee Classes'],
   },
 
+  // =========================================================================
   // PROGRESSION & ENDLESS
+  // =========================================================================
+  {
+    id: 'dict_first_person_shop',
+    term: 'First-Person 3D Shop & Interactive Stations',
+    category: 'Progression & Endless',
+    shortTag: 'Walkable Smithy',
+    definition:
+      'Step inside your workshop and storefront in 3D (WASD + Mouse Look or Touch Controls). Interact directly with the Anvil/Forge to craft, Storage Chest for your Gear Vault & Material Silo, Display Shelves to stock items, Shop Counter & wandering Customers to sell or haggle, Dictionary Tome for rules, and the Ledger Board to end the day.',
+    formulaOrRule:
+      'Walking between stations reflects your exact Workshop Planner layout & active customers.',
+    relatedTerms: ['Workshop Floor Layout', 'Daily Upkeep', 'Price Negotiation'],
+  },
+  {
+    id: 'dict_gear_feedback',
+    term: 'Gear Feedback Loop (Equip Crew First)',
+    category: 'Progression & Endless',
+    shortTag: 'Core Progression Engine',
+    definition:
+      'Crafted gear does not just vanish for gold—it drives every workshop system. Assigning high-tier Forge Hammers to Blacksmiths speeds research & quality; giving Pickaxes and Armor to Miners unlocks Tier 4–6 veins; arming Hunters lets them survive Apex Beast hunts; wearing Sets yourself conquers Biomes and the Endless Abyss.',
+    formulaOrRule:
+      'Equipping top gear on crew before selling accelerates rare Tier 3 material income & Epic+ output.',
+    relatedTerms: ['Forge Hammers', 'Mining Pickaxes', 'Player Loadout & Biome Combat'],
+  },
   {
     id: 'dict_mysterious',
-    term: 'Mysterious Quality Class',
+    term: 'Mysterious Quality Class (Tier 8)',
     category: 'Progression & Endless',
     shortTag: 'Class 8 of 8',
     definition:
-      'The pinnacle anomalous tier beyond Legendary. Only triggers during perilous high-risk crafts using Primordial or Abyssal materials, manifesting hidden reality-bending resonance.',
-    formulaOrRule: 'Uncapped Auction prestige and unmatched Endless Abyss combat scaling.',
-    relatedTerms: ['Abyssal Shard', 'Grand Forge Auction'],
+      'The pinnacle anomalous tier beyond Legendary. Only triggers when a forge reaches Quality Score 122+ (35% breakthrough chance), usually by combining high Three-Tier XP, Masterwork Hammers, Star-Tallow Quench, stacked Risk Modifiers, and Radiant/Primordial materials.',
+    formulaOrRule:
+      '3.6× Base Value · Uncapped Auction prestige · Bonus "Anomalous Resonance" trait.',
+    relatedTerms: ['Quality Classes', 'Risk Modifiers', 'Material Purity'],
   },
   {
     id: 'dict_endless',
-    term: 'Endless Abyss & Master’s Renown',
+    term: 'Endless Abyss & Uncapped Mastery',
     category: 'Progression & Endless',
     shortTag: 'No Hard Cap',
     definition:
-      'Progression never hits a dead end: Type/Main/Blueprint Mastery scales infinitely, Forge Tools awaken (+1 to +∞), the Endless Abyss descends forever for higher Material Purities, and Master’s Renown offers permanent prestige.',
-    formulaOrRule: 'Depth 1 → ∞ · Uncapped XP & Awakening.',
-    relatedTerms: ['Material Purity', 'Three-Tier Experience'],
+      'Progression never hits a dead end: Endless Abyss Depth scales from Depth 1 → ∞ with escalating enemy power and Primordial drop potential; Workers gain levels endlessly from expeditions; Three-Tier XP and Masterwork Sets let you push into astronomical Auction bids and Realm Fame.',
+    formulaOrRule:
+      'Endless Depth unlocks +1 per victorious Abyss dive · Worker Level climbs every 100 Expedition XP.',
+    relatedTerms: ['Player Loadout & Biome Combat', 'Soul Siphon', 'Three-Tier Experience'],
   },
 ];
