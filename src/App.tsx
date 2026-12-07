@@ -1,0 +1,264 @@
+import { useEffect, useState } from 'react';
+import { ArrowLeft, Search } from 'lucide-react';
+import { DictionaryIcon } from './components/DictionaryIcon';
+import { SearchModal } from './components/SearchModal';
+import { GameStateProvider, useGameState, type VaultGearItem } from './context/GameStateContext';
+import type { Blueprint, BlueprintTier, EquipmentTypeId, QualityClassId } from './types/wiki';
+import { BlueprintsView } from './views/BlueprintsView';
+import { CoreSystemsView } from './views/CoreSystemsView';
+import { FirstPersonShopView, type ShopRouteTarget } from './views/FirstPersonShopView';
+import { ForgeSandboxView } from './views/ForgeSandboxView';
+import { MaterialsAndSetsView } from './views/MaterialsAndSetsView';
+import { NpcsWorldView } from './views/NpcsWorldView';
+import { WorkshopPlannerView } from './views/WorkshopPlannerView';
+
+export type { VaultGearItem };
+
+export interface PurchasedGearItem {
+  id: string;
+  name: string;
+  typeId: EquipmentTypeId;
+  silhouette: string;
+  tier: BlueprintTier;
+  qualityClass: QualityClassId;
+  weightKg: number;
+  attackOrDef: number;
+  price: number;
+  boughtDay: number;
+}
+
+type AppTab =
+  | 'shop'
+  | 'sandbox'
+  | 'blueprints'
+  | 'materials'
+  | 'dictionary'
+  | 'planner'
+  | 'world'
+  | 'systems';
+
+const TOP_NAV_ITEMS: { id: AppTab; label: string; hasDictionaryIcon?: boolean }[] = [
+  { id: 'shop', label: '3D Shop' },
+  { id: 'sandbox', label: 'Forge Bench' },
+  { id: 'blueprints', label: 'Blueprints' },
+  { id: 'materials', label: 'Materials' },
+  { id: 'dictionary', label: 'Dictionary', hasDictionaryIcon: true },
+];
+
+function AppShell() {
+  const { state, adjustStats, buyMaterial, buyGear } = useGameState();
+  const [activeTab, setActiveTab] = useState<AppTab>('shop');
+  const [sandboxBlueprint, setSandboxBlueprint] = useState<Blueprint | null>(null);
+  const [focusedBlueprintId, setFocusedBlueprintId] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const handleBuyGearFromStore = (item: Omit<PurchasedGearItem, 'boughtDay'>): boolean => {
+    return buyGear({
+      id: item.id,
+      name: item.name,
+      typeId: item.typeId,
+      silhouette: item.silhouette,
+      tier: item.tier,
+      qualityClass: item.qualityClass,
+      primaryStatLabel: 'Attack',
+      weightKg: item.weightKg,
+      power: item.attackOrDef,
+      durability: 92,
+      emergedTraits: ['Town Armory Temper'],
+      materialCost: Math.round(item.price * 0.65),
+      estimatedValue: item.price,
+      auctionEligible:
+        item.qualityClass === 'Epic' ||
+        item.qualityClass === 'Unique' ||
+        item.qualityClass === 'Legendary' ||
+        item.qualityClass === 'Mysterious',
+      setId: null,
+    });
+  };
+
+  const handleSendToSimulator = (bp: Blueprint) => {
+    setSandboxBlueprint(bp);
+    setActiveTab('sandbox');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleInspectBlueprintFromSearch = (bp: Blueprint) => {
+    setFocusedBlueprintId(bp.id);
+    setActiveTab('blueprints');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleNavigate = (tab: AppTab) => {
+    setActiveTab(tab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleShopRoute = (target: ShopRouteTarget) => {
+    if (target === 'npcs') handleNavigate('world');
+    else handleNavigate(target);
+  };
+
+  return (
+    <div className="min-h-screen bg-[#0B0D11] text-[#E8E4DC] flex flex-col">
+      {/* Strict 3-Zone Top Bar Contract */}
+      <header className="sticky top-0 z-40 border-b border-slate-400/15 bg-[#0B0D11]/95 backdrop-blur-md">
+        <div className="max-w-[1360px] mx-auto px-3 sm:px-6 h-12 sm:h-14 flex items-center justify-between gap-3 sm:gap-6">
+          {/* Zone 1: Single-line Wordmark */}
+          <button
+            onClick={() => handleNavigate('shop')}
+            className="font-display text-base sm:text-lg font-bold tracking-tight text-[#F3EFE6] hover:text-amber-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] flex items-center"
+          >
+            Ember &amp; Anvil
+          </button>
+
+          {/* Zone 2: 5 Concise Single-Line Nav Links */}
+          <nav className="hidden sm:flex items-center gap-3 md:gap-5 lg:gap-6 overflow-x-auto">
+            {TOP_NAV_ITEMS.map((item) => {
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => handleNavigate(item.id)}
+                  className={`inline-flex items-center gap-1.5 py-1.5 min-h-[40px] text-xs md:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
+                    active
+                      ? 'text-amber-400 border-amber-400'
+                      : 'text-stone-400 border-transparent hover:text-stone-100'
+                  }`}
+                >
+                  {item.hasDictionaryIcon && <DictionaryIcon className="w-4 h-4 md:w-5 md:h-5" />}
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Zone 3: 1 Primary Action */}
+          <button
+            onClick={() => setSearchOpen(true)}
+            className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-1.5 min-h-[38px] rounded-lg bg-[#181C24] border border-slate-400/20 hover:border-amber-500/50 text-xs font-medium text-stone-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Search className="w-3.5 h-3.5 text-amber-400" />
+            <span className="hidden md:inline">Search Codex</span>
+            <span className="md:hidden">Search</span>
+          </button>
+        </div>
+
+        {/* Portrait Mobile Nav Strip (<640px only so landscape mobile stays 1 row) */}
+        <div className="sm:hidden border-t border-slate-400/10 px-3 py-1.5 flex items-center gap-2 overflow-x-auto">
+          {TOP_NAV_ITEMS.map((item) => (
+            <button
+              key={item.id}
+              onClick={() => handleNavigate(item.id)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[38px] rounded text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === item.id
+                  ? 'bg-amber-500 text-[#0B0D11]'
+                  : 'text-stone-400 hover:text-stone-100'
+              }`}
+            >
+              {item.hasDictionaryIcon && <DictionaryIcon className="w-4 h-4" />}
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </div>
+      </header>
+
+      {/* Main Viewport */}
+      {activeTab === 'shop' ? (
+        <main className="flex-1 max-w-[1440px] w-full mx-auto px-2 sm:px-4 py-1.5 sm:py-2.5">
+          <FirstPersonShopView
+            gold={state.gold}
+            fame={state.fame}
+            day={state.day}
+            ownedMaterials={state.materials}
+            externalModalOpen={searchOpen}
+            onBuyMaterial={buyMaterial}
+            onBuyGear={handleBuyGearFromStore}
+            onAdjustStats={adjustStats}
+            onNavigateView={handleShopRoute}
+          />
+        </main>
+      ) : (
+        <main className="flex-1 max-w-[1360px] w-full mx-auto px-3 sm:px-6 py-3 sm:py-6 space-y-5 sm:space-y-6">
+          {/* Return to First-Person 3D Shop + Secondary Bench Switcher */}
+          <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 rounded-xl border border-slate-400/15 bg-[#12151C] px-3 sm:px-4 py-2">
+            <button
+              onClick={() => handleNavigate('shop')}
+              className="inline-flex items-center gap-2 px-3 py-1.5 min-h-[40px] rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0B0D11] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Return to 3D Shop</span>
+            </button>
+
+            <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto max-w-full">
+              {[
+                { id: 'planner' as AppTab, label: '3D Floor Layout' },
+                { id: 'world' as AppTab, label: 'NPCs & Guilds' },
+                { id: 'systems' as AppTab, label: 'Core Rules' },
+              ].map((sub) => (
+                <button
+                  key={sub.id}
+                  onClick={() => handleNavigate(sub.id)}
+                  className={`px-3 py-1.5 min-h-[38px] rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeTab === sub.id
+                      ? 'bg-[#262C3A] text-amber-300 border border-amber-500/35'
+                      : 'text-stone-400 hover:text-stone-100'
+                  }`}
+                >
+                  {sub.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {activeTab === 'sandbox' && <ForgeSandboxView initialBlueprint={sandboxBlueprint} />}
+          {activeTab === 'blueprints' && (
+            <BlueprintsView
+              onSendToSimulator={handleSendToSimulator}
+              initialBlueprintId={focusedBlueprintId}
+            />
+          )}
+          {activeTab === 'materials' && <MaterialsAndSetsView initialSection="materials" />}
+          {activeTab === 'dictionary' && <MaterialsAndSetsView initialSection="dictionary" />}
+          {activeTab === 'planner' && <WorkshopPlannerView />}
+          {activeTab === 'world' && <NpcsWorldView />}
+          {activeTab === 'systems' && <CoreSystemsView onNavigate={handleNavigate} />}
+        </main>
+      )}
+
+      {activeTab !== 'shop' && (
+        <footer className="border-t border-slate-400/10 bg-[#0B0D11]">
+          <div className="max-w-[1360px] mx-auto px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-stone-500">
+            <span>Ember &amp; Anvil · First-Person 3D Blacksmith RPG &amp; Codex</span>
+            <span>Press Ctrl+K / ⌘K to search any blueprint, material, dictionary term, or guild</span>
+          </div>
+        </footer>
+      )}
+
+      <SearchModal
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        onSelectBlueprint={handleInspectBlueprintFromSearch}
+        onNavigateTab={(tab) => handleNavigate(tab)}
+      />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <GameStateProvider>
+      <AppShell />
+    </GameStateProvider>
+  );
+}

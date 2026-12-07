@@ -1,0 +1,1071 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  FlaskConical,
+  Flame,
+  Gavel,
+  Hammer,
+  Lock,
+  RotateCcw,
+  Scale,
+  Sparkles,
+  Waves,
+} from 'lucide-react';
+import { EquipmentSvg } from '../components/EquipmentSvg';
+import { MaterialIconSvg } from '../components/MaterialIconSvg';
+import { useGameState, type VaultGearItem } from '../context/GameStateContext';
+import { ALL_BLUEPRINTS, EQUIPMENT_TYPES } from '../data/blueprints';
+import { MATERIALS } from '../data/materials';
+import { PURITY_TIERS, QUALITY_CLASSES, RISK_MODIFIERS } from '../data/systemsAndLore';
+import type { Blueprint, EquipmentTypeId, MaterialPurityId } from '../types/wiki';
+import {
+  computeForgeProjection,
+  executeSimulatedForge,
+  type SimulatedForgeOutcome,
+  type SlotSelection,
+} from '../utils/forgeSimulator';
+
+interface ForgeSandboxViewProps {
+  initialBlueprint?: Blueprint | null;
+}
+
+const CRAFT_MATERIALS = MATERIALS.filter((m) => m.family !== 'Forge Fuels & Fluxes');
+const HEARTH_FUELS = MATERIALS.filter((m) => m.forgeRole === 'fuel');
+const CRUCIBLE_FLUXES = MATERIALS.filter((m) => m.forgeRole === 'flux');
+const QUENCH_MEDIA = MATERIALS.filter((m) => m.forgeRole === 'quench');
+
+function defaultSlotsForBlueprint(bp: Blueprint): SlotSelection[] {
+  const defaults = [
+    MATERIALS.find((m) => m.id === 'bog_iron') ?? CRAFT_MATERIALS[0],
+    MATERIALS.find((m) => m.id === 'ashwood') ?? CRAFT_MATERIALS[1],
+    MATERIALS.find((m) => m.id === 'bronze') ?? CRAFT_MATERIALS[2],
+    MATERIALS.find((m) => m.id === 'carbon_steel') ?? CRAFT_MATERIALS[3],
+    MATERIALS.find((m) => m.id === 'sapphire') ?? CRAFT_MATERIALS[4],
+    MATERIALS.find((m) => m.id === 'cinder_heart') ?? CRAFT_MATERIALS[5],
+  ];
+
+  return bp.slotQuantities.map((_, idx) => ({
+    material:
+      bp.isStarter
+        ? idx === 0
+          ? MATERIALS.find((m) => m.id === 'bog_iron') ?? CRAFT_MATERIALS[0]
+          : MATERIALS.find((m) => m.id === 'ashwood') ?? CRAFT_MATERIALS[0]
+        : defaults[idx % defaults.length],
+    purity: 'Standard' as MaterialPurityId,
+  }));
+}
+
+export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
+  const { state, synergies, dispatch, unlockBlueprint } = useGameState();
+
+  const defaultBp =
+    initialBlueprint ??
+    ALL_BLUEPRINTS.find((b) => b.isStarter && b.typeId === 'daggers') ??
+    ALL_BLUEPRINTS[0];
+
+  const [freeTestMode, setFreeTestMode] = useState<boolean>(false);
+  const [selectedType, setSelectedType] = useState<EquipmentTypeId>(defaultBp.typeId);
+  const [blueprintId, setBlueprintId] = useState<string>(defaultBp.id);
+  const [slots, setSlots] = useState<SlotSelection[]>(() => defaultSlotsForBlueprint(defaultBp));
+
+  const [fuelId, setFuelId] = useState<string>('wood_charcoal');
+  const [fluxId, setFluxId] = useState<string>('limestone_flux');
+  const [quenchId, setQuenchId] = useState<string>('cold_brine');
+
+  // Sandbox sliders (used when freeTestMode === true)
+  const [sandboxMainXp, setSandboxMainXp] = useState<number>(48);
+  const [sandboxTypeXp, setSandboxTypeXp] = useState<number>(42);
+  const [sandboxBlueprintXp, setSandboxBlueprintXp] = useState<number>(20);
+  const [sandboxHammerTier, setSandboxHammerTier] = useState<number>(4);
+
+  const [executionSkill, setExecutionSkill] = useState<number>(74);
+  const [activeRiskIds, setActiveRiskIds] = useState<string[]>([]);
+  const [lastOutcome, setLastOutcome] = useState<SimulatedForgeOutcome | null>(null);
+  const [forgeStatusMsg, setForgeStatusMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialBlueprint) {
+      setSelectedType(initialBlueprint.typeId);
+      setBlueprintId(initialBlueprint.id);
+      setSlots(defaultSlotsForBlueprint(initialBlueprint));
+      setLastOutcome(null);
+      setForgeStatusMsg(null);
+    }
+  }, [initialBlueprint]);
+
+  const blueprintsInType = useMemo(
+    () => ALL_BLUEPRINTS.filter((b) => b.typeId === selectedType),
+    [selectedType]
+  );
+
+  const blueprint = useMemo(
+    () => ALL_BLUEPRINTS.find((b) => b.id === blueprintId) ?? blueprintsInType[0],
+    [blueprintId, blueprintsInType]
+  );
+
+  const fuel = useMemo(
+    () => HEARTH_FUELS.find((f) => f.id === fuelId) ?? HEARTH_FUELS[0],
+    [fuelId]
+  );
+  const flux = useMemo(
+    () => (fluxId === 'none' ? null : CRUCIBLE_FLUXES.find((f) => f.id === fluxId) ?? null),
+    [fluxId]
+  );
+  const quench = useMemo(
+    () => (quenchId === 'none' ? null : QUENCH_MEDIA.find((q) => q.id === quenchId) ?? null),
+    [quenchId]
+  );
+
+  const unlockedSet = useMemo(
+    () => new Set(state.unlockedBlueprintIds),
+    [state.unlockedBlueprintIds]
+  );
+  const isBlueprintUnlocked = unlockedSet.has(blueprint.id);
+
+  // Active XP & Hammer either comes from live player progression or Sandbox sliders
+  const activeMainXp = freeTestMode ? sandboxMainXp : state.xp.mainXp;
+  const activeTypeXp = freeTestMode ? sandboxTypeXp : state.xp.typeXp[blueprint.typeId] ?? 2;
+  const activeBlueprintXp = freeTestMode
+    ? sandboxBlueprintXp
+    : state.xp.blueprintXp[blueprint.id] ?? 0;
+  const activeHammerTier = freeTestMode ? sandboxHammerTier : state.xp.hammerTier;
+
+  const consumableUnits = Math.max(1, Math.ceil(blueprint.difficulty / 28));
+
+  // Aggregate required silo units when in Workshop Mode
+  const requiredInventory = useMemo(() => {
+    const req: Record<string, number> = {};
+    slots.forEach((slot, idx) => {
+      const qty = blueprint.slotQuantities[idx] ?? 1;
+      req[slot.material.id] = (req[slot.material.id] ?? 0) + qty;
+    });
+    req[fuel.id] = (req[fuel.id] ?? 0) + consumableUnits;
+    if (flux) req[flux.id] = (req[flux.id] ?? 0) + 1;
+    if (quench) req[quench.id] = (req[quench.id] ?? 0) + 1;
+    return req;
+  }, [slots, blueprint, fuel.id, flux, quench, consumableUnits]);
+
+  const missingMaterials = useMemo(() => {
+    const missing: { name: string; need: number; have: number }[] = [];
+    for (const [matId, need] of Object.entries(requiredInventory)) {
+      const have = state.materials[matId] ?? 0;
+      if (have < need) {
+        const mat = MATERIALS.find((m) => m.id === matId);
+        missing.push({ name: mat?.name ?? matId, need, have });
+      }
+    }
+    return missing;
+  }, [requiredInventory, state.materials]);
+
+  const handleSelectBlueprint = (bp: Blueprint) => {
+    setSelectedType(bp.typeId);
+    setBlueprintId(bp.id);
+    setSlots(defaultSlotsForBlueprint(bp));
+    setLastOutcome(null);
+    setForgeStatusMsg(null);
+  };
+
+  const handleTypeChange = (typeId: EquipmentTypeId) => {
+    setSelectedType(typeId);
+    const first = ALL_BLUEPRINTS.find((b) => b.typeId === typeId) ?? ALL_BLUEPRINTS[0];
+    setBlueprintId(first.id);
+    setSlots(defaultSlotsForBlueprint(first));
+    setLastOutcome(null);
+    setForgeStatusMsg(null);
+  };
+
+  const updateSlotMaterial = (idx: number, matId: string) => {
+    const mat = CRAFT_MATERIALS.find((m) => m.id === matId);
+    if (!mat) return;
+    setSlots((prev) => prev.map((s, i) => (i === idx ? { ...s, material: mat } : s)));
+  };
+
+  const updateSlotPurity = (idx: number, purity: MaterialPurityId) => {
+    setSlots((prev) => prev.map((s, i) => (i === idx ? { ...s, purity } : s)));
+  };
+
+  const toggleRisk = (id: string) => {
+    setActiveRiskIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const projection = useMemo(
+    () =>
+      computeForgeProjection({
+        blueprint,
+        slots,
+        fuel,
+        flux,
+        quench,
+        workshopSynergies: {
+          heatRetentionPct: synergies.heatRetentionPct,
+          temperPrecisionPct: synergies.temperPrecisionPct,
+          haulingSavingsPct: synergies.haulingSavingsPct,
+        },
+        mainXp: activeMainXp,
+        typeXp: activeTypeXp,
+        blueprintXp: activeBlueprintXp,
+        hammerTier: activeHammerTier,
+        activeRiskIds,
+        executionSkill,
+      }),
+    [
+      blueprint,
+      slots,
+      fuel,
+      flux,
+      quench,
+      synergies,
+      activeMainXp,
+      activeTypeXp,
+      activeBlueprintXp,
+      activeHammerTier,
+      activeRiskIds,
+      executionSkill,
+    ]
+  );
+
+  const handleQuickUnlock = () => {
+    const focusScale = Math.max(0.5, Math.min(1.4, 1 - synergies.researchBonusPct / 100));
+    const goldCost = Math.max(5, Math.round(blueprint.researchCost.gold * focusScale));
+    const daysCost = Math.max(1, Math.round(blueprint.researchCost.days * focusScale));
+    const prereq = blueprint.researchCost.prerequisiteName;
+    if (prereq) {
+      const prereqBp = ALL_BLUEPRINTS.find((b) => b.name === prereq);
+      if (prereqBp && !unlockedSet.has(prereqBp.id)) {
+        setForgeStatusMsg(`Prerequisite "${prereq}" is still locked. Unlock it in Blueprints first.`);
+        return;
+      }
+    }
+    const ok = unlockBlueprint(blueprint.id, goldCost, daysCost);
+    setForgeStatusMsg(
+      ok
+        ? `Researched & unlocked ${blueprint.name} for ${goldCost}g!`
+        : `Not enough Gold (need ${goldCost}g).`
+    );
+  };
+
+  const handleStrikeAnvil = () => {
+    if (!freeTestMode) {
+      if (!isBlueprintUnlocked) {
+        setForgeStatusMsg(
+          `${blueprint.name} is still locked! Research it first or switch to Sandbox Free-Test Mode.`
+        );
+        return;
+      }
+      if (missingMaterials.length > 0) {
+        setForgeStatusMsg(
+          `Insufficient stock in Material Silo (${missingMaterials
+            .map((m) => `${m.name} ${m.have}/${m.need}`)
+            .join(', ')}). Buy supplies outside in Town or switch to Sandbox Free-Test Mode.`
+        );
+        return;
+      }
+    }
+
+    const result = executeSimulatedForge({
+      blueprint,
+      slots,
+      fuel,
+      flux,
+      quench,
+      workshopSynergies: {
+        heatRetentionPct: synergies.heatRetentionPct,
+        temperPrecisionPct: synergies.temperPrecisionPct,
+        haulingSavingsPct: synergies.haulingSavingsPct,
+      },
+      mainXp: activeMainXp,
+      typeXp: activeTypeXp,
+      blueprintXp: activeBlueprintXp,
+      hammerTier: activeHammerTier,
+      activeRiskIds,
+      executionSkill,
+    });
+    setLastOutcome(result);
+
+    if (!freeTestMode) {
+      const topOffer = Math.max(...result.buyerValuations.map((b) => b.offerGold));
+      const newVaultItem: VaultGearItem = {
+        id: `forged_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        blueprintId: blueprint.id,
+        name: `${result.qualityClass === 'Ruined' ? 'Ruined' : result.qualityClass} ${blueprint.name}`,
+        typeId: blueprint.typeId,
+        silhouette: blueprint.silhouette,
+        tier: blueprint.tier,
+        qualityClass: result.qualityClass,
+        primaryStatLabel: blueprint.primaryStatLabel,
+        weightKg: result.rolledWeight,
+        power: result.rolledPower,
+        durability: result.rolledDurability,
+        emergedTraits: result.emergedTraits,
+        materialCost: result.materialCost,
+        estimatedValue: topOffer,
+        auctionEligible: result.auctionEligible,
+        setId: blueprint.setId,
+        source: 'forged',
+        createdDay: state.day,
+      };
+
+      const isHammerCraft = blueprint.typeId === 'forge_hammers' && result.qualityClass !== 'Ruined';
+      const forgedHammerTier = isHammerCraft
+        ? Math.min(10, Math.max(state.xp.hammerTier, Math.ceil(blueprint.difficulty / 12) + (result.auctionEligible ? 1 : 0)))
+        : undefined;
+
+      dispatch({
+        type: 'RECORD_FORGE',
+        blueprintId: blueprint.id,
+        typeId: blueprint.typeId,
+        consumedMaterials: requiredInventory,
+        vaultItem: newVaultItem,
+        fameGain: result.fameGain,
+        mainXpGain: result.qualityClass === 'Ruined' ? 1 : 3,
+        typeXpGain: result.qualityClass === 'Ruined' ? 1 : 4,
+        blueprintXpGain: result.qualityClass === 'Ruined' ? 1 : 5,
+        newHammerTier: forgedHammerTier,
+        freeTestMode: false,
+      });
+
+      setForgeStatusMsg(
+        `Stored ${newVaultItem.name} in your Finished Gear Vault! (+${result.fameGain} Fame · Vault total: ${state.gearVault.length + 1})`
+      );
+    } else {
+      setForgeStatusMsg('Sandbox Free-Test roll complete (no materials spent, not saved to Vault).');
+    }
+  };
+
+  const outcomeSpec = lastOutcome
+    ? QUALITY_CLASSES.find((q) => q.id === lastOutcome.qualityClass)
+    : null;
+
+  const quickPresets = useMemo(
+    () =>
+      [
+        ALL_BLUEPRINTS.find((b) => b.isStarter && b.typeId === 'daggers'),
+        ALL_BLUEPRINTS.find((b) => b.isStarter && b.typeId === 'shortswords'),
+        ALL_BLUEPRINTS.find((b) => b.typeId === 'spears' && b.tier === 'Veteran'),
+        ALL_BLUEPRINTS.find((b) => b.typeId === 'orbs' && b.tier === 'Master'),
+      ].filter((b): b is Blueprint => Boolean(b)),
+    []
+  );
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+        <div className="space-y-1.5">
+          <div className="text-xs font-mono text-amber-400">
+            Workshop Anvil · Fuel / Flux / Quench Partitioning &amp; Non-Deterministic Forging
+          </div>
+          <h1 className="font-display text-3xl font-bold text-[#F3EFE6]">
+            Forge Bench &amp; Crucible
+          </h1>
+          <p className="text-sm text-stone-300 max-w-3xl">
+            Combine <strong className="text-stone-100">any craftable materials</strong> into a
+            blueprint’s fixed slot quantities, pair Hearth Fuel with Crucible Flux and Quench
+            Medium, and forge real gear into your Vault or toggle Free-Test Mode to experiment.
+          </p>
+        </div>
+
+        {/* Mode Toggle + Quick Presets */}
+        <div className="flex flex-col sm:items-end gap-2">
+          <div className="inline-flex rounded-lg border border-amber-500/30 bg-[#12151C] p-1">
+            <button
+              onClick={() => {
+                setFreeTestMode(false);
+                setForgeStatusMsg(null);
+              }}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                !freeTestMode
+                  ? 'bg-amber-500 text-[#0B0D11]'
+                  : 'text-stone-300 hover:text-white'
+              }`}
+            >
+              Workshop Mode (Silo &amp; Vault)
+            </button>
+            <button
+              onClick={() => {
+                setFreeTestMode(true);
+                setForgeStatusMsg(null);
+              }}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                freeTestMode
+                  ? 'bg-sky-500 text-[#0B0D11]'
+                  : 'text-stone-300 hover:text-white'
+              }`}
+            >
+              Sandbox Free-Test Mode
+            </button>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {quickPresets.map((p) => (
+              <button
+                key={p.id}
+                onClick={() => handleSelectBlueprint(p)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  blueprint.id === p.id
+                    ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
+                    : 'border-slate-400/20 bg-[#12151C] text-stone-300 hover:text-white'
+                }`}
+              >
+                {p.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Live 3D Workshop Synergy Banner */}
+      <div className="rounded-xl border border-slate-400/15 bg-[#12151C] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="font-mono uppercase tracking-wider text-amber-400">
+            Active 3D Layout Synergies:
+          </span>
+          <span className="text-orange-300 font-mono">+{synergies.heatRetentionPct}% Heat Retention</span>
+          <span className="text-stone-600">·</span>
+          <span className="text-sky-300 font-mono">+{synergies.temperPrecisionPct}% Temper Precision</span>
+          <span className="text-stone-600">·</span>
+          <span className="text-emerald-300 font-mono">-{synergies.haulingSavingsPct}% Ore Haul Time</span>
+        </div>
+        <div className="font-mono text-stone-300">
+          Vault Gear: <strong className="text-amber-300">{state.gearVault.length}</strong> · Gold:{' '}
+          <strong className="text-amber-300">{state.gold}g</strong>
+        </div>
+      </div>
+
+      <div className="grid lg:grid-cols-12 gap-6 items-start">
+        {/* Left: Blueprint, Free-Mix Material Slots, Fuel/Flux/Quench, XP & Risk */}
+        <div className="lg:col-span-7 space-y-6">
+          {/* 1. Blueprint Selector */}
+          <section className="rounded-xl border border-amber-500/15 bg-[#12151C] p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-lg font-semibold text-[#F3EFE6]">
+                1. Blueprint &amp; Fixed Slot Quantities
+              </h2>
+              <div className="flex items-center gap-2 text-xs font-mono">
+                {isBlueprintUnlocked ? (
+                  <span className="inline-flex items-center gap-1 text-emerald-400">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Unlocked
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-rose-400">
+                    <Lock className="w-3.5 h-3.5" /> Locked
+                  </span>
+                )}
+                <span className="text-amber-400">
+                  · Diff {blueprint.difficulty} · {blueprint.maxMaterialSlots} Slots
+                </span>
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-stone-400 mb-1">
+                  Equipment Type ({EQUIPMENT_TYPES.length})
+                </label>
+                <select
+                  value={selectedType}
+                  onChange={(e) => handleTypeChange(e.target.value as EquipmentTypeId)}
+                  className="w-full px-3 py-2 rounded-lg bg-[#0B0D11] border border-slate-400/20 text-sm text-stone-100 focus:outline-none focus:border-amber-500/60"
+                >
+                  {EQUIPMENT_TYPES.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs text-stone-400 mb-1">
+                  Blueprint ({blueprintsInType.length} in Type)
+                </label>
+                <select
+                  value={blueprint.id}
+                  onChange={(e) => {
+                    const found = blueprintsInType.find((b) => b.id === e.target.value);
+                    if (found) handleSelectBlueprint(found);
+                  }}
+                  className="w-full px-3 py-2 rounded-lg bg-[#0B0D11] border border-slate-400/20 text-sm text-stone-100 focus:outline-none focus:border-amber-500/60"
+                >
+                  {blueprintsInType.map((b) => {
+                    const unl = unlockedSet.has(b.id);
+                    return (
+                      <option key={b.id} value={b.id}>
+                        {unl ? '✓ ' : '🔒 '}
+                        {b.name} ({b.tier} · Diff {b.difficulty})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-4 pt-2 border-t border-slate-400/10">
+              <div className="flex items-center gap-4 min-w-0">
+                <EquipmentSvg
+                  typeId={blueprint.typeId}
+                  name={blueprint.name}
+                  silhouette={blueprint.silhouette}
+                  tier={blueprint.tier}
+                  className="w-16 h-16 shrink-0"
+                />
+                <div className="text-xs text-stone-300 space-y-1">
+                  <div>{blueprint.lore}</div>
+                  <div className="text-stone-400">
+                    {blueprint.isStarter
+                      ? 'Starter Blueprint (Available Day 1 · 0g Research)'
+                      : `Research Cost: ${blueprint.researchCost.gold}g · ${blueprint.researchCost.days}d${
+                          blueprint.researchCost.prerequisiteName
+                            ? ` · Prereq: ${blueprint.researchCost.prerequisiteName}`
+                            : ''
+                        }`}
+                  </div>
+                </div>
+              </div>
+
+              {!freeTestMode && !isBlueprintUnlocked && (
+                <button
+                  onClick={handleQuickUnlock}
+                  className="px-3 py-2 rounded-lg border border-amber-500/50 bg-[#181C24] hover:bg-amber-500/15 text-xs font-semibold text-amber-300 shrink-0 cursor-pointer"
+                >
+                  Unlock ({Math.max(5, Math.round(blueprint.researchCost.gold * Math.max(0.5, 1 - synergies.researchBonusPct / 100)))}g)
+                </button>
+              )}
+            </div>
+          </section>
+
+          {/* 2. Free-Choice Material Slots + Partitioned Fuel, Flux & Quench */}
+          <section className="rounded-xl border border-amber-500/15 bg-[#12151C] p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-lg font-semibold text-[#F3EFE6]">
+                2. Materials, Fuel, Flux &amp; Quench
+              </h2>
+              <span className="text-xs text-stone-400">
+                Any material allowed · Slot quantities preset
+              </span>
+            </div>
+
+            <div className="space-y-3">
+              {slots.map((slot, idx) => {
+                const qty = blueprint.slotQuantities[idx] ?? 1;
+                const owned = state.materials[slot.material.id] ?? 0;
+                const enough = freeTestMode || owned >= qty;
+                return (
+                  <div
+                    key={idx}
+                    className="grid sm:grid-cols-12 gap-2.5 items-center rounded-lg bg-[#181C24] border border-slate-400/10 p-3"
+                  >
+                    <div className="sm:col-span-3 flex items-center gap-2.5">
+                      <MaterialIconSvg material={slot.material} className="w-9 h-9 shrink-0" />
+                      <div>
+                        <div className="text-xs font-semibold text-stone-200">
+                          Slot {idx + 1}
+                        </div>
+                        <div
+                          className={`font-mono tabular-nums text-xs ${
+                            enough ? 'text-amber-400' : 'text-rose-400'
+                          }`}
+                        >
+                          {qty} units {!freeTestMode && `(${owned})`}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="sm:col-span-5">
+                      <select
+                        value={slot.material.id}
+                        onChange={(e) => updateSlotMaterial(idx, e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-md bg-[#0B0D11] border border-slate-400/20 text-xs text-stone-100 focus:outline-none focus:border-amber-500/60"
+                      >
+                        {CRAFT_MATERIALS.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name} ({m.family.split(' ')[0]} · Own {state.materials[m.id] ?? 0})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="sm:col-span-4">
+                      <select
+                        value={slot.purity}
+                        onChange={(e) =>
+                          updateSlotPurity(idx, e.target.value as MaterialPurityId)
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-md bg-[#0B0D11] border border-slate-400/20 text-xs text-stone-100 focus:outline-none focus:border-amber-500/60"
+                      >
+                        {PURITY_TIERS.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.id} ({p.statMod})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Separate 1: Hearth Fuel */}
+              <div className="grid sm:grid-cols-12 gap-2.5 items-center rounded-lg bg-[#181C24] border border-orange-500/25 p-3">
+                <div className="sm:col-span-4 flex items-center gap-2.5">
+                  <MaterialIconSvg material={fuel} className="w-9 h-9 shrink-0" />
+                  <div>
+                    <div className="flex items-center gap-1 text-xs font-semibold text-orange-300">
+                      <Flame className="w-3.5 h-3.5" />
+                      <span>Hearth Fuel</span>
+                    </div>
+                    <div className="text-[11px] text-stone-400">
+                      Needs {consumableUnits}× {!freeTestMode && `(Own ${state.materials[fuel.id] ?? 0})`}
+                    </div>
+                  </div>
+                </div>
+                <div className="sm:col-span-8">
+                  <select
+                    value={fuelId}
+                    onChange={(e) => setFuelId(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-md bg-[#0B0D11] border border-slate-400/20 text-xs text-stone-100 focus:outline-none focus:border-amber-500/60"
+                  >
+                    {HEARTH_FUELS.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name} — {f.statBiases[0]} ({f.baseMarketCost}g · Own{' '}
+                        {state.materials[f.id] ?? 0})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Separate 2: Crucible Flux */}
+              <div className="grid sm:grid-cols-12 gap-2.5 items-center rounded-lg bg-[#181C24] border border-slate-400/20 p-3">
+                <div className="sm:col-span-4 flex items-center gap-2.5">
+                  {flux ? (
+                    <MaterialIconSvg material={flux} className="w-9 h-9 shrink-0" />
+                  ) : (
+                    <div className="w-9 h-9 rounded-lg bg-[#0B0D11] border border-slate-400/20 flex items-center justify-center shrink-0">
+                      <FlaskConical className="w-4 h-4 text-stone-500" />
+                    </div>
+                  )}
+                  <div>
+                    <div className="flex items-center gap-1 text-xs font-semibold text-stone-200">
+                      <FlaskConical className="w-3.5 h-3.5 text-slate-300" />
+                      <span>Crucible Flux</span>
+                    </div>
+                    <div className="text-[11px] text-stone-400">
+                      Reduces slag {flux && !freeTestMode ? `(Own ${state.materials[flux.id] ?? 0})` : '(Optional)'}
+                    </div>
+                  </div>
+                </div>
+                <div className="sm:col-span-8">
+                  <select
+                    value={fluxId}
+                    onChange={(e) => setFluxId(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-md bg-[#0B0D11] border border-slate-400/20 text-xs text-stone-100 focus:outline-none focus:border-amber-500/60"
+                  >
+                    <option value="none">No Crucible Flux (0g · Standard Impurity Risk)</option>
+                    {CRUCIBLE_FLUXES.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name} — {f.statBiases[0]} ({f.baseMarketCost}g · Own{' '}
+                        {state.materials[f.id] ?? 0})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Separate 3: Quench Medium */}
+              <div className="grid sm:grid-cols-12 gap-2.5 items-center rounded-lg bg-[#181C24] border border-sky-500/25 p-3">
+                <div className="sm:col-span-4 flex items-center gap-2.5">
+                  {quench ? (
+                    <MaterialIconSvg material={quench} className="w-9 h-9 shrink-0" />
+                  ) : (
+                    <div className="w-9 h-9 rounded-lg bg-[#0B0D11] border border-slate-400/20 flex items-center justify-center shrink-0">
+                      <Waves className="w-4 h-4 text-stone-500" />
+                    </div>
+                  )}
+                  <div>
+                    <div className="flex items-center gap-1 text-xs font-semibold text-sky-300">
+                      <Waves className="w-3.5 h-3.5" />
+                      <span>Quench Medium</span>
+                    </div>
+                    <div className="text-[11px] text-stone-400">
+                      Traits vs. cracks{' '}
+                      {quench && !freeTestMode ? `(Own ${state.materials[quench.id] ?? 0})` : '(Optional)'}
+                    </div>
+                  </div>
+                </div>
+                <div className="sm:col-span-8">
+                  <select
+                    value={quenchId}
+                    onChange={(e) => setQuenchId(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-md bg-[#0B0D11] border border-slate-400/20 text-xs text-stone-100 focus:outline-none focus:border-amber-500/60"
+                  >
+                    <option value="none">Plain Water Trough (0g · +0% Trait Bonus)</option>
+                    {QUENCH_MEDIA.map((q) => (
+                      <option key={q.id} value={q.id}>
+                        {q.name} — {q.statBiases.join(', ')} ({q.baseMarketCost}g · Own{' '}
+                        {state.materials[q.id] ?? 0})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* 3. 3-Tier XP, Forged Hammer & Risk Modifiers */}
+          <section className="rounded-xl border border-amber-500/15 bg-[#12151C] p-5 space-y-5">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-semibold text-[#F3EFE6]">
+                3. Three-Tier Experience, Hammer &amp; Risk Modifiers
+              </h2>
+              <span className="text-xs font-mono text-stone-400">
+                {freeTestMode ? 'Sandbox Sliders' : 'Live Character XP'}
+              </span>
+            </div>
+
+            {freeTestMode ? (
+              <div className="grid sm:grid-cols-2 gap-4">
+                {[
+                  { label: 'Main Blacksmith XP', value: sandboxMainXp, set: setSandboxMainXp, max: 120 },
+                  { label: `${blueprint.typeName} Type XP`, value: sandboxTypeXp, set: setSandboxTypeXp, max: 120 },
+                  { label: 'Blueprint-Specific XP', value: sandboxBlueprintXp, set: setSandboxBlueprintXp, max: 100 },
+                  { label: 'Equipped Forge Hammer Tier', value: sandboxHammerTier, set: setSandboxHammerTier, max: 10 },
+                ].map((ctrl) => (
+                  <div key={ctrl.label} className="space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-stone-300">{ctrl.label}</span>
+                      <span className="font-mono tabular-nums text-amber-400">
+                        {ctrl.label.includes('Hammer') ? `Tier +${ctrl.value}` : `Lv ${ctrl.value}`}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={ctrl.max}
+                      value={ctrl.value}
+                      onChange={(e) => ctrl.set(Number(e.target.value))}
+                      className="w-full accent-amber-500 cursor-pointer"
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="rounded-lg bg-[#181C24] p-3">
+                  <div className="text-stone-400">Main XP</div>
+                  <div className="font-mono text-base font-semibold text-amber-300">
+                    Lv {activeMainXp}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-[#181C24] p-3">
+                  <div className="text-stone-400 truncate">{blueprint.typeName} XP</div>
+                  <div className="font-mono text-base font-semibold text-amber-300">
+                    Lv {activeTypeXp}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-[#181C24] p-3">
+                  <div className="text-stone-400">Blueprint XP</div>
+                  <div className="font-mono text-base font-semibold text-amber-300">
+                    Lv {activeBlueprintXp}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-[#181C24] p-3">
+                  <div className="text-stone-400">Hammer Tier</div>
+                  <div className="font-mono text-base font-semibold text-sky-300">
+                    Tier +{activeHammerTier}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-1.5 pt-2 border-t border-slate-400/10">
+              <div className="flex justify-between text-xs">
+                <span className="text-stone-300">
+                  Simulated Heat &amp; Hammer Minigame Accuracy
+                </span>
+                <span className="font-mono tabular-nums text-amber-400">{executionSkill}%</span>
+              </div>
+              <input
+                type="range"
+                min={10}
+                max={100}
+                value={executionSkill}
+                onChange={(e) => setExecutionSkill(Number(e.target.value))}
+                className="w-full accent-amber-500 cursor-pointer"
+              />
+            </div>
+
+            <div className="space-y-2 pt-2 border-t border-slate-400/10">
+              <div className="text-xs font-semibold text-stone-300">Optional Risk Modifiers</div>
+              <div className="grid sm:grid-cols-2 gap-2.5">
+                {RISK_MODIFIERS.map((r) => {
+                  const active = activeRiskIds.includes(r.id);
+                  return (
+                    <button
+                      key={r.id}
+                      onClick={() => toggleRisk(r.id)}
+                      className={`text-left rounded-lg border p-3 transition-colors cursor-pointer ${
+                        active
+                          ? 'border-amber-500/60 bg-amber-500/10'
+                          : 'border-slate-400/15 bg-[#181C24] hover:border-slate-400/30'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-xs font-semibold text-[#F3EFE6]">
+                        <span>{r.name}</span>
+                        <span className="font-mono tabular-nums text-amber-400">
+                          +{r.slagRiskPenalty}% Slag
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-stone-400 mt-1">{r.description}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        </div>
+
+        {/* Right: Uncertain Pre-Forge Forecast & Forge Outcome */}
+        <div className="lg:col-span-5 space-y-5 sticky top-20">
+          <section className="rounded-xl border border-amber-500/15 bg-[#12151C] p-6 space-y-5">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-bold text-[#F3EFE6]">
+                Pre-Forge Uncertain Forecast
+              </h2>
+              <span className="text-xs font-mono text-stone-400">Bands Only</span>
+            </div>
+
+            {projection.heatMatchWarning && (
+              <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 flex items-start gap-2.5 text-xs text-rose-300">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{projection.heatMatchWarning}</span>
+              </div>
+            )}
+
+            {!freeTestMode && missingMaterials.length > 0 && (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200 space-y-1">
+                <div className="font-semibold">Missing Silo Materials:</div>
+                <div>
+                  {missingMaterials.map((m) => `${m.name} (${m.have}/${m.need})`).join(' · ')}
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-lg bg-[#181C24] p-3.5">
+                <div className="text-xs text-stone-400">Material + Consumable Value</div>
+                <div className="font-mono tabular-nums text-lg font-semibold text-amber-400">
+                  {projection.materialCost}g
+                </div>
+              </div>
+              <div className="rounded-lg bg-[#181C24] p-3.5">
+                <div className="text-xs text-stone-400">Projected {blueprint.primaryStatLabel}</div>
+                <div className="font-mono tabular-nums text-lg font-semibold text-stone-100">
+                  {projection.projectedPowerMin} – {projection.projectedPowerMax}
+                </div>
+              </div>
+              <div className="rounded-lg bg-[#181C24] p-3.5">
+                <div className="text-xs text-stone-400 flex items-center gap-1">
+                  <Scale className="w-3 h-3" />
+                  <span>Estimated Weight</span>
+                </div>
+                <div className="font-mono tabular-nums text-base font-semibold text-stone-100">
+                  {projection.projectedWeightMin} – {projection.projectedWeightMax} kg
+                </div>
+              </div>
+              <div className="rounded-lg bg-[#181C24] p-3.5">
+                <div className="text-xs text-stone-400">Slag Failure Risk</div>
+                <div
+                  className={`font-mono tabular-nums text-base font-semibold ${
+                    projection.slagRiskPercent >= 35
+                      ? 'text-rose-400'
+                      : projection.slagRiskPercent >= 18
+                      ? 'text-amber-400'
+                      : 'text-emerald-400'
+                  }`}
+                >
+                  {projection.slagRiskPercent}% Risk
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-400/10">
+              <span className="text-stone-400">XP Readiness vs. Difficulty</span>
+              <span
+                className={`font-mono tabular-nums font-medium ${
+                  projection.readinessDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                }`}
+              >
+                {projection.readinessDelta >= 0
+                  ? `+${projection.readinessDelta} Ready`
+                  : `${projection.readinessDelta} Under-leveled`}
+              </span>
+            </div>
+
+            <div className="space-y-2 pt-2 border-t border-slate-400/10">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-stone-200">
+                  Possible Material Trait Manifestations
+                </span>
+                <span className="font-mono tabular-nums text-amber-400">
+                  Epic+ ~{projection.epicPlusOddsPercent}%
+                </span>
+              </div>
+              <div className="space-y-1.5">
+                {projection.traitOdds.map((t) => (
+                  <div key={t.trait} className="flex items-center justify-between text-xs">
+                    <span className="text-stone-300 truncate pr-2">
+                      {t.trait} <span className="text-stone-500">({t.source})</span>
+                    </span>
+                    <span className="font-mono tabular-nums text-stone-200 shrink-0">
+                      ~{t.probability}%
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {forgeStatusMsg && (
+              <div className="rounded-lg border border-amber-500/35 bg-[#1B160D] px-3 py-2 text-xs text-amber-200">
+                {forgeStatusMsg}
+              </div>
+            )}
+
+            <button
+              onClick={handleStrikeAnvil}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0B0D11] font-semibold text-sm transition-colors cursor-pointer"
+            >
+              <Hammer className="w-4 h-4" />
+              <span>
+                {freeTestMode
+                  ? lastOutcome
+                    ? 'Re-Roll Sandbox Test'
+                    : 'Strike the Anvil (Free Sandbox Test)'
+                  : 'Forge Item & Store in Vault'}
+              </span>
+            </button>
+          </section>
+
+          {/* Simulated Outcome Card */}
+          {lastOutcome && outcomeSpec && (
+            <section
+              className={`rounded-xl border ${outcomeSpec.borderClass} bg-[#12151C] p-6 space-y-4`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-xs text-stone-400">Rolled Quality Class</div>
+                  <div className={`font-display text-2xl font-bold ${outcomeSpec.colorClass}`}>
+                    {lastOutcome.qualityClass === 'Ruined'
+                      ? 'Ruined / Slag'
+                      : lastOutcome.qualityClass}
+                  </div>
+                </div>
+                <button
+                  onClick={handleStrikeAnvil}
+                  className="p-2 rounded-lg bg-[#181C24] text-stone-300 hover:text-white cursor-pointer"
+                  title="Forge again"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                </button>
+              </div>
+
+              <p className="text-xs text-stone-300 leading-relaxed">{lastOutcome.summaryText}</p>
+
+              <div className="grid grid-cols-3 gap-2 text-xs">
+                <div className="rounded-lg bg-[#181C24] p-2.5">
+                  <div className="text-stone-400">{blueprint.primaryStatLabel}</div>
+                  <div className="font-mono tabular-nums font-semibold text-stone-100">
+                    {lastOutcome.rolledPower}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-[#181C24] p-2.5">
+                  <div className="text-stone-400">Weight</div>
+                  <div className="font-mono tabular-nums font-semibold text-stone-100">
+                    {lastOutcome.rolledWeight} kg
+                  </div>
+                </div>
+                <div className="rounded-lg bg-[#181C24] p-2.5">
+                  <div className="text-stone-400">Durability</div>
+                  <div className="font-mono tabular-nums font-semibold text-stone-100">
+                    {lastOutcome.rolledDurability}
+                  </div>
+                </div>
+              </div>
+
+              <div className="text-xs space-y-1">
+                <div className="text-stone-400">Emerged Traits:</div>
+                <div className="text-amber-300">{lastOutcome.emergedTraits.join(' · ')}</div>
+                {lastOutcome.flawNote && (
+                  <div className="text-rose-400 pt-1">{lastOutcome.flawNote}</div>
+                )}
+              </div>
+
+              {/* Buyer-Fit Dynamic Valuation */}
+              <div className="space-y-2 pt-3 border-t border-slate-400/15">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-stone-200">
+                    Characteristic &amp; Buyer Offers (Cost: {lastOutcome.materialCost}g)
+                  </span>
+                  {lastOutcome.fameGain > 0 && (
+                    <span className="font-mono tabular-nums text-amber-400">
+                      +{lastOutcome.fameGain} Fame
+                    </span>
+                  )}
+                </div>
+                <div className="space-y-2">
+                  {lastOutcome.buyerValuations.map((bv) => {
+                    const profit = bv.offerGold - lastOutcome.materialCost;
+                    return (
+                      <div
+                        key={bv.buyerName}
+                        className="rounded-lg bg-[#181C24] p-3 text-xs space-y-1"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-medium text-stone-100">
+                            {bv.buyerName}{' '}
+                            <span className="text-stone-400 font-normal">· {bv.buyerRole}</span>
+                          </span>
+                          <span
+                            className={`font-mono tabular-nums font-semibold ${
+                              profit >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                            }`}
+                          >
+                            {bv.offerGold}g ({profit >= 0 ? `+${profit}g` : `${profit}g`})
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-stone-400">{bv.reason}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {lastOutcome.auctionEligible && lastOutcome.auctionRange && (
+                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3.5 space-y-1">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+                    <Gavel className="w-4 h-4" />
+                    <span>Epic+ Auction House Eligible</span>
+                  </div>
+                  <div className="text-xs text-stone-200">
+                    Projected Auction Hammer:{' '}
+                    <span className="font-mono tabular-nums font-semibold text-amber-300">
+                      {lastOutcome.auctionRange.min}g – {lastOutcome.auctionRange.max}g
+                    </span>{' '}
+                    + major Total Fame surge.
+                  </div>
+                </div>
+              )}
+
+              {!lastOutcome.auctionEligible && lastOutcome.qualityClass !== 'Ruined' && (
+                <div className="flex items-center gap-1.5 text-[11px] text-stone-400">
+                  <Sparkles className="w-3.5 h-3.5 text-stone-500" />
+                  <span>Reach Epic or higher quality to unlock Grand Forge Auction bidding.</span>
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

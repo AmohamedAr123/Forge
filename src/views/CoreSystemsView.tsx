@@ -1,0 +1,322 @@
+import { ArrowRight, Box, Flame, Gavel, Scale, ShieldAlert, Sparkles, TrendingUp } from 'lucide-react';
+import { EquipmentSvg } from '../components/EquipmentSvg';
+import { ALL_BLUEPRINTS, EQUIPMENT_TYPES, STARTER_BLUEPRINTS } from '../data/blueprints';
+import { TOTAL_NPC_MODULAR_PARTS } from '../data/npcParts';
+import { QUALITY_CLASSES } from '../data/systemsAndLore';
+
+interface CoreSystemsViewProps {
+  onNavigate: (tab: 'systems' | 'planner' | 'blueprints' | 'dictionary' | 'sandbox' | 'world') => void;
+}
+
+export function CoreSystemsView({ onNavigate }: CoreSystemsViewProps) {
+  return (
+    <div className="space-y-12">
+      {/* Medieval RPG Hero Crest Banner (Zero photo assets) */}
+      <section className="relative overflow-hidden rounded-xl border border-amber-500/25 bg-[#12151C]">
+        <div className="grid lg:grid-cols-12 items-stretch">
+          <div className="lg:col-span-7 p-8 lg:p-10 flex flex-col justify-between gap-6">
+            <div className="space-y-4">
+              <div className="text-xs font-mono uppercase tracking-wider text-amber-400">
+                Medieval Forge Tome · Complete Systems Specification
+              </div>
+              <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-[#F3EFE6] leading-tight">
+                Ember &amp; Anvil: Master Blacksmith RPG
+              </h1>
+              <p className="text-[15px] leading-relaxed text-stone-300 max-w-xl">
+                Begin with four humble starter blueprints at a stone charcoal hearth. Research
+                over a thousand designs, freely blend any materials into blueprint-defined slot
+                quantities, gamble on uncertain heat and hammer strikes, auction Epic+
+                masterworks for gold and fame, lay out your forge in isometric 3D, and explore
+                deadly realms wearing your own steel.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-2">
+              <button
+                onClick={() => onNavigate('planner')}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0B0D11] font-semibold text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Box className="w-4 h-4" />
+                <span>Open 3D Workshop Planner</span>
+              </button>
+              <button
+                onClick={() => onNavigate('blueprints')}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg border border-amber-500/30 bg-[#181C24] hover:border-amber-500/60 text-stone-100 font-medium text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span>Browse {ALL_BLUEPRINTS.length.toLocaleString()} Blueprints</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => onNavigate('sandbox')}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg border border-slate-400/20 bg-[#181C24] hover:border-amber-500/40 text-stone-200 font-medium text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span>Forge Sandbox</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Medieval Crest & Iconic Showcase Panel */}
+          <div className="lg:col-span-5 border-t lg:border-t-0 lg:border-l border-amber-500/15 bg-[#0E1117] p-8 flex flex-col justify-center items-center gap-5">
+            <div className="grid grid-cols-3 gap-3">
+              <EquipmentSvg typeId="spears" silhouette="Halberd" tier="Mythic" primaryColor="#EA580C" secondaryColor="#FBBF24" className="w-16 h-16" />
+              <EquipmentSvg typeId="orbs" silhouette="Astrolabe Orb" tier="Master" primaryColor="#38BDF8" secondaryColor="#F59E0B" className="w-16 h-16" />
+              <EquipmentSvg typeId="forge_hammers" silhouette="Cross-Peen Hammer" tier="Master" primaryColor="#A5B1C2" secondaryColor="#F59E0B" className="w-16 h-16" />
+              <EquipmentSvg typeId="longswords" silhouette="Flamberge" tier="Veteran" primaryColor="#93C5FD" secondaryColor="#F59E0B" className="w-16 h-16" />
+              <EquipmentSvg typeId="chestplates" silhouette="Gothic Cuirass" tier="Master" primaryColor="#475569" secondaryColor="#F59E0B" className="w-16 h-16" />
+              <EquipmentSvg typeId="shields" silhouette="Tower Shield" tier="Veteran" primaryColor="#C68B4B" secondaryColor="#F59E0B" className="w-16 h-16" />
+            </div>
+            <div className="text-center space-y-1">
+              <div className="font-display text-sm font-semibold text-amber-400">
+                The Royal Artificer’s Compendium
+              </div>
+              <div className="text-xs text-stone-400">
+                {EQUIPMENT_TYPES.length} Equipment Types · Free Material Blending · Isometric 3D Forge
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 4-Column Key Scope Strip */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {[
+          { label: 'Craftable Equipment Types', value: String(EQUIPMENT_TYPES.length), sub: 'Spears, Orbs, Forge Hammers & more' },
+          { label: 'Unique Named Blueprints', value: ALL_BLUEPRINTS.length.toLocaleString(), sub: `${STARTER_BLUEPRINTS.length} starters + researchable trees` },
+          { label: 'Quality & Rarity Classes', value: '8 + Slag', sub: 'Common to Mysterious · Epic+ Auctions' },
+          { label: 'Modular NPC Portrait Parts', value: String(TOTAL_NPC_MODULAR_PARTS), sub: 'Faces, helms, outfits, scars & props' },
+        ].map((kpi) => (
+          <div
+            key={kpi.label}
+            className="rounded-xl border border-amber-500/15 bg-[#12151C] p-5 space-y-1"
+          >
+            <div className="text-xs text-stone-400">{kpi.label}</div>
+            <div className="font-mono tabular-nums text-2xl font-semibold text-amber-400">
+              {kpi.value}
+            </div>
+            <div className="text-xs text-stone-400 pt-0.5">{kpi.sub}</div>
+          </div>
+        ))}
+      </section>
+
+      {/* Core Gameplay Loop */}
+      <section className="space-y-5">
+        <div className="space-y-1">
+          <h2 className="font-display text-2xl font-bold text-[#F3EFE6]">
+            01. The Endless Medieval Workshop Loop
+          </h2>
+          <p className="text-sm text-stone-400">
+            Every system interconnects without hitting an artificial level cap or stale ceiling.
+          </p>
+        </div>
+
+        <div className="grid md:grid-cols-3 gap-5">
+          {[
+            {
+              step: 'I. Gather & Plan',
+              title: 'Three Material Paths & 3D Floor',
+              body: 'Fight in biomes yourself wearing your forged gear, trade on a fluctuating daily market with expandable Material Silos, or dispatch Miners and Hunters—then arrange your stations in the Isometric 3D Workshop.',
+            },
+            {
+              step: 'II. Research & Blend',
+              title: 'Free Material Mixing',
+              body: 'Invest Effort, Days, and Gold to research harder blueprints beyond your 4 starters. Combine any materials together into each blueprint’s fixed slot quantities to shape traits and physical Weight.',
+            },
+            {
+              step: 'III. Risky Forge & Auction',
+              title: 'Uncertainty, Shelves & Fame',
+              body: 'Stats are never 100% predictable before the quench. Poor rolls yield Slag below cost; Epic+ creations enter the Grand Auction for huge gold, Total Fame, and lifelong NPC/Guild bonds.',
+            },
+          ].map((card) => (
+            <div
+              key={card.title}
+              className="rounded-xl border border-amber-500/15 bg-[#12151C] p-6 space-y-2.5"
+            >
+              <div className="text-xs font-mono text-amber-400">{card.step}</div>
+              <h3 className="font-display text-lg font-semibold text-[#F3EFE6]">{card.title}</h3>
+              <p className="text-sm leading-relaxed text-stone-300">{card.body}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* 8 Quality Classes & Auction House */}
+      <section className="space-y-5">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="font-display text-2xl font-bold text-[#F3EFE6]">
+              02. The 8 Quality Classes &amp; Characteristic Valuation
+            </h2>
+            <p className="text-sm text-stone-400 max-w-3xl">
+              Rarity classes never enforce rigid price multipliers. Item value depends on actual
+              rolled stats, weight fit, special effects, and who you sell to—while Epic+ gear
+              unlocks the Grand Auction House.
+            </p>
+          </div>
+          <button
+            onClick={() => onNavigate('sandbox')}
+            className="text-xs font-medium text-amber-400 hover:text-amber-300 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Test quality rolls in Forge Sandbox →
+          </button>
+        </div>
+
+        <div className="overflow-x-auto rounded-xl border border-amber-500/15 bg-[#12151C]">
+          <table className="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr className="border-b border-amber-500/15 text-xs text-stone-400 bg-[#181C24]">
+                <th className="py-3 px-4 font-medium">Class</th>
+                <th className="py-3 px-4 font-medium">Auction</th>
+                <th className="py-3 px-4 font-medium">Stat &amp; Trait Behavior</th>
+                <th className="py-3 px-4 font-medium">How It Happens &amp; Buyer Appeal</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-400/10">
+              {QUALITY_CLASSES.map((q) => (
+                <tr key={q.id} className="hover:bg-[#181C24]/60 transition-colors">
+                  <td className="py-3.5 px-4 whitespace-nowrap align-top">
+                    <span className={`font-semibold ${q.colorClass}`}>
+                      {q.isFailure ? 'Ruined / Slag' : q.id}
+                    </span>
+                    <div className="text-xs font-mono tabular-nums text-stone-500 mt-0.5">
+                      {q.isFailure ? 'Failure' : `Class ${q.tierOrder} of 8`}
+                    </div>
+                  </td>
+                  <td className="py-3.5 px-4 whitespace-nowrap align-top">
+                    {q.auctionEligible ? (
+                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-400">
+                        <Gavel className="w-3.5 h-3.5" />
+                        Eligible
+                      </span>
+                    ) : (
+                      <span className="text-xs text-stone-500">Shelf / Direct</span>
+                    )}
+                  </td>
+                  <td className="py-3.5 px-4 text-stone-300 align-top max-w-sm">
+                    {q.statProfile}
+                  </td>
+                  <td className="py-3.5 px-4 text-stone-300 align-top">
+                    <div>{q.howItHappens}</div>
+                    <div className="text-xs text-stone-400 mt-1">{q.valuationNote}</div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Grand Auction Medieval Proclamation */}
+        <div className="rounded-xl border border-amber-500/25 bg-[#12151C] p-6 lg:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+          <div className="space-y-2 max-w-3xl">
+            <div className="inline-flex items-center gap-2 text-xs font-mono text-amber-400">
+              <Gavel className="w-4 h-4" />
+              <span>Epic · Unique · Legendary · Mysterious</span>
+            </div>
+            <h3 className="font-display text-xl font-bold text-[#F3EFE6]">
+              The Grand Forge Auction House
+            </h3>
+            <p className="text-sm leading-relaxed text-stone-300">
+              Any item forged at <strong className="text-stone-100">Epic</strong> quality or higher
+              can be entered into the Grand Auction instead of a regular shelf. Rival Guild
+              Envoys, Champions, and Collectors bid competitively based on the item’s real traits,
+              weight balance, set prestige, and your <strong className="text-stone-100">Total Fame</strong>.
+            </p>
+          </div>
+          <button
+            onClick={() => onNavigate('dictionary')}
+            className="px-4 py-2.5 rounded-lg bg-[#181C24] border border-amber-500/30 hover:border-amber-500/60 text-xs font-semibold text-amber-300 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Read Auction &amp; Pricing Dictionary →
+          </button>
+        </div>
+      </section>
+
+      {/* Deep Mechanics Grid: 3-Tier XP, Weight, Forge Hammers, Endless */}
+      <section className="space-y-5">
+        <h2 className="font-display text-2xl font-bold text-[#F3EFE6]">
+          03. Experience, Weight, Research &amp; Forgeable Tools
+        </h2>
+
+        <div className="grid md:grid-cols-2 gap-5">
+          <div className="rounded-xl border border-amber-500/15 bg-[#12151C] p-6 space-y-3">
+            <div className="flex items-center gap-2 text-amber-400 text-sm font-semibold">
+              <TrendingUp className="w-4 h-4" />
+              <span>Three-Tier Blacksmith Experience (Self &amp; Staff)</span>
+            </div>
+            <p className="text-sm text-stone-300 leading-relaxed">
+              Both you and every hired Blacksmith employee track three independent experience pools:
+            </p>
+            <ul className="space-y-2 text-sm text-stone-300">
+              <li>
+                <strong className="text-stone-100">1. Main Experience:</strong> Overall furnace
+                intuition, heat window control, and tool efficiency across all crafts.
+              </li>
+              <li>
+                <strong className="text-stone-100">2. Type Experience (20 Tracks):</strong>{' '}
+                Dedicated mastery per weapon/armor family (Spears XP, Orbs XP, Chestplates XP,
+                Forge Hammers XP, etc.).
+              </li>
+              <li>
+                <strong className="text-stone-100">3. Blueprint Experience:</strong> Muscle memory
+                on a specific blueprint—forging the same design repeatedly lowers Slag risk and
+                tightens stat rolls.
+              </li>
+            </ul>
+          </div>
+
+          <div className="rounded-xl border border-amber-500/15 bg-[#12151C] p-6 space-y-3">
+            <div className="flex items-center gap-2 text-amber-400 text-sm font-semibold">
+              <Scale className="w-4 h-4" />
+              <span>Physical Weight &amp; Blueprint Slot Quantities</span>
+            </div>
+            <p className="text-sm text-stone-300 leading-relaxed">
+              Every blueprint sets a complexity-based maximum number of distinct material slots (2
+              to 6) and pre-defines the exact unit quantity required per slot (e.g.{' '}
+              <span className="font-mono text-amber-300">5 units + 3 units</span>). You can slot{' '}
+              <strong className="text-stone-100">any materials together</strong>.
+            </p>
+            <p className="text-sm text-stone-300 leading-relaxed">
+              Total <strong className="text-stone-100">Weight (kg)</strong> equals the sum of your
+              chosen material densities × blueprint geometry. Heavy iron crushes shields; featherlight
+              Mithril or Whisperwillow preserves agility and draws premium bids from Rogues and Mages.
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-amber-500/15 bg-[#12151C] p-6 space-y-3">
+            <div className="flex items-center gap-2 text-amber-400 text-sm font-semibold">
+              <Flame className="w-4 h-4" />
+              <span>Blueprint Research &amp; Starter Constraints</span>
+            </div>
+            <p className="text-sm text-stone-300 leading-relaxed">
+              You open your shop knowing only <strong className="text-stone-100">4 simple starter blueprints</strong>{' '}
+              (Crude Iron Dagger, Simple Shortsword, Wooden Buckler, Apprentice Smith Hammer).
+            </p>
+            <p className="text-sm text-stone-300 leading-relaxed">
+              Unlocking any of the remaining {ALL_BLUEPRINTS.length - STARTER_BLUEPRINTS.length} blueprints requires{' '}
+              <strong className="text-stone-100">Research</strong>—investing Effort, Days, and Gold
+              plus mastering prerequisite designs. Attempting blueprints beyond your XP spikes failure risk.
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-amber-500/15 bg-[#12151C] p-6 space-y-3">
+            <div className="flex items-center gap-2 text-amber-400 text-sm font-semibold">
+              <ShieldAlert className="w-4 h-4" />
+              <span>Forgeable Hammers &amp; Endless Awakening</span>
+            </div>
+            <p className="text-sm text-stone-300 leading-relaxed">
+              <strong className="text-stone-100">Forge Hammers &amp; Tools</strong> are a full
+              52-blueprint equipment type. Craft superior hammers using Star-Iron, Titan Cores, or
+              Ironbark and equip them on <strong className="text-stone-100">yourself and your Blacksmith employees</strong>.
+            </p>
+            <div className="flex items-center gap-2 text-xs text-stone-400 pt-1">
+              <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span>
+                Uncapped Category Mastery, Endless Abyss Depth (1→∞), and Master’s Renown ensure
+                zero progression walls.
+              </span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}

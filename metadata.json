@@ -1,0 +1,6 @@
+{
+  "name": "Ember & Anvil Codex",
+  "description": "The complete interactive game wiki and systems encyclopedia for Ember & Anvil, featuring 1,040 blueprints across 20 equipment types, free-mix materials, non-deterministic forge simulation, 8 rarity classes, Epic+ auctions, and procedural NPC portraits.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
