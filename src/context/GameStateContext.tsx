@@ -36,6 +36,19 @@ import {
   getQualityTierOrder,
   getRpgCategory,
 } from '../utils/forgeSimulator';
+import type {
+  DetailedExpeditionReport,
+  ExpeditionFocus,
+  ProvisionTierId,
+} from '../types/wiki';
+import {
+  getEmployeeRank,
+  getGuildLevelFromXp,
+  getMaxConcurrentExpeditions,
+  getMaxPartySizeForGuildLevel,
+  simulateSquadExpedition,
+} from '../engine/expeditionEngine';
+import { getProvisionTierById, getWorldBiomeById } from '../data/biomes';
 
 export type TextureQuality = 'high' | 'performance';
 export type TimeSpeed = 0 | 1 | 2;
@@ -121,6 +134,7 @@ export interface HiredWorker {
   equippedPrimaryId: string | null;
   equippedArmorId: string | null;
   specialty: string;
+  injuredDaysLeft?: number;
 }
 
 export interface HireCandidate {
@@ -238,9 +252,26 @@ export interface WorkshopSynergies {
   researchBonusPct: number;
 }
 
+export interface ActiveExpeditionSlot {
+  id: string;
+  biomeId: string;
+  biomeName: string;
+  focus: ExpeditionFocus;
+  provisionTierId: ProvisionTierId;
+  provisionName: string;
+  withHazardSupplies: boolean;
+  workerIds: string[];
+  launchedDay: number;
+  durationHours: number;
+  hoursRemaining: number;
+  totalGoldPaid: number;
+}
+
 export interface GameState {
   gold: number;
   fame: number;
+  guildXp: number;
+  guildLevel: number;
   day: number;
   xp: PlayerXpState;
   materials: Record<string, number>;
@@ -256,6 +287,9 @@ export interface GameState {
   hireCandidates: HireCandidate[];
   expeditionPity: Record<string, number>;
   lastExpeditionReport: ExpeditionResultReport | null;
+  activeExpeditions: ActiveExpeditionSlot[];
+  lastDetailedExpeditionReport: DetailedExpeditionReport | null;
+  detailedExpeditionHistory: DetailedExpeditionReport[];
   activeMarketEvent: {
     eventId: string;
     daysRemaining: number;
@@ -677,7 +711,7 @@ function rollRareShopRotation(daySeed: number): {
   return { rareShopMaterialIds: picks, rareShopStock: stock };
 }
 
-function generateHirePool(day: number): HireCandidate[] {
+function generateHirePool(day: number, guildLevel = 1): HireCandidate[] {
   const specs: { role: WorkerRole; specialty: string; baseWage: number; hireCost: number }[] = [
     { role: 'blacksmith', specialty: 'Heat Discipline & Hammerwork', baseWage: 24, hireCost: 110 },
     { role: 'merchant', specialty: 'Noble Appraisals & Auction Haggling', baseWage: 22, hireCost: 105 },
@@ -694,16 +728,29 @@ function generateHirePool(day: number): HireCandidate[] {
         ? 'Independent Merchant'
         : 'Hired Employee';
     const npc = generateRandomNpc(npcRole);
-    const level = 1 + ((day + idx) % 3);
+
+    // Scale candidate ranks cleanly alongside Guild Level while always offering affordable Rookies too
+    let level = 1 + ((day + idx) % 4);
+    if (guildLevel >= 32 && idx >= 2) {
+      level = idx === 3 ? 36 + ((day + idx) % 5) : 24 + ((day + idx) % 6);
+    } else if (guildLevel >= 20 && idx >= 2) {
+      level = idx === 3 ? 23 + ((day + idx) % 5) : 13 + ((day + idx) % 6);
+    } else if (guildLevel >= 9 && idx >= 2) {
+      level = idx === 3 ? 11 + ((day + idx) % 4) : 5 + ((day + idx) % 5);
+    } else if (guildLevel >= 5 && idx >= 2) {
+      level = 3 + ((day + idx) % 4);
+    }
+
+    const rank = getEmployeeRank(level);
     return {
       id: `cand_${day}_${s.role}_${idx}`,
       name: npc.name,
       role: s.role,
       level,
-      hireCost: s.hireCost + (level - 1) * 45,
-      dailyWage: s.baseWage + (level - 1) * 6,
+      hireCost: Math.round((s.hireCost + (level - 1) * 32) * rank.wageMultiplier),
+      dailyWage: Math.round(s.baseWage + (level - 1) * 3.5),
       traits: npc.traits,
-      specialty: s.specialty,
+      specialty: `${rank.label} · ${s.specialty}`,
     };
   });
 }
@@ -1204,6 +1251,8 @@ function loadInitialGameState(): GameState {
   const baseState: GameState = {
     gold: 480,
     fame: 120,
+    guildXp: 0,
+    guildLevel: 1,
     day: 1,
     xp: {
       mainXp: 14,
@@ -1227,9 +1276,12 @@ function loadInitialGameState(): GameState {
     gearVault: [],
     workshopStations: DEFAULT_WORKSHOP_STATIONS.map((s) => ({ ...s })),
     workers: createStarterWorkers(),
-    hireCandidates: generateHirePool(1),
+    hireCandidates: generateHirePool(1, 1),
     expeditionPity: {},
     lastExpeditionReport: null,
+    activeExpeditions: [],
+    lastDetailedExpeditionReport: null,
+    detailedExpeditionHistory: [],
     activeMarketEvent: {
       eventId: DYNAMIC_MARKET_EVENTS[0].id,
       daysRemaining: DYNAMIC_MARKET_EVENTS[0].durationDays,
@@ -1338,10 +1390,18 @@ function loadInitialGameState(): GameState {
           ? parsed.researchQueue.filter((q) => validBpIds.has(q.blueprintId))
           : [];
 
+        const loadedGuildXp =
+          typeof parsed.guildXp === 'number'
+            ? Math.max(0, parsed.guildXp)
+            : Math.max(0, Math.round(((typeof parsed.fame === 'number' ? parsed.fame : 120) - 120) * 2));
+        const loadedGuildLevel = getGuildLevelFromXp(loadedGuildXp);
+
         return {
           ...baseState,
           gold: Math.max(0, parsed.gold),
           fame: Math.max(0, typeof parsed.fame === 'number' ? parsed.fame : baseState.fame),
+          guildXp: loadedGuildXp,
+          guildLevel: loadedGuildLevel,
           day: Math.max(1, typeof parsed.day === 'number' ? parsed.day : baseState.day),
           xp: {
             mainXp: parsed.xp?.mainXp ?? baseState.xp.mainXp,
@@ -1363,7 +1423,7 @@ function loadInitialGameState(): GameState {
               : baseState.workshopStations,
           workers:
             Array.isArray(parsed.workers) && parsed.workers.length > 0
-              ? parsed.workers
+              ? parsed.workers.map((w) => ({ ...w, injuredDaysLeft: w.injuredDaysLeft ?? 0 }))
               : baseState.workers,
           hireCandidates:
             Array.isArray(parsed.hireCandidates) && parsed.hireCandidates.length > 0
@@ -1371,6 +1431,11 @@ function loadInitialGameState(): GameState {
               : baseState.hireCandidates,
           expeditionPity: parsed.expeditionPity ?? {},
           lastExpeditionReport: parsed.lastExpeditionReport ?? null,
+          activeExpeditions: Array.isArray(parsed.activeExpeditions) ? parsed.activeExpeditions : [],
+          lastDetailedExpeditionReport: parsed.lastDetailedExpeditionReport ?? null,
+          detailedExpeditionHistory: Array.isArray(parsed.detailedExpeditionHistory)
+            ? parsed.detailedExpeditionHistory
+            : [],
           activeMarketEvent: parsed.activeMarketEvent ?? baseState.activeMarketEvent,
           guildStandings: parsed.guildStandings ?? baseState.guildStandings,
           completedContractIds: Array.isArray(parsed.completedContractIds)
@@ -1496,6 +1561,19 @@ export type GameAction =
       zoneId: string;
       stance: 'cautious' | 'deep';
     }
+  | {
+      type: 'DISPATCH_SQUAD_EXPEDITION';
+      biomeId: string;
+      workerIds: string[];
+      focus: ExpeditionFocus;
+      provisionTierId: ProvisionTierId;
+      withHazardSupplies: boolean;
+      totalGoldCost: number;
+      durationHours: number;
+      resolveImmediately?: boolean;
+    }
+  | { type: 'RESOLVE_ACTIVE_EXPEDITION'; expeditionId: string }
+  | { type: 'HEAL_WORKER'; workerId: string; costGold: number }
   | { type: 'FULFILL_GUILD_CONTRACT'; contractId: string; gearId: string }
   | { type: 'EQUIP_PLAYER_LOADOUT'; slot: keyof PlayerLoadout; gearId: string | null }
   | {
@@ -1587,12 +1665,13 @@ function advanceSingleDay(state: GameState, extraSalesGold = 0): GameState {
   const lowTreasuryWarning = availableAfterIncome < totalExpenses;
   const endingGold = Math.max(0, availableAfterIncome - totalExpenses);
 
-  // Adjust worker morale if payroll fell short
-  const nextWorkers = state.workers.map((w) => ({
+  // Adjust worker morale + recover injured workers by 1 day
+  let nextWorkers = state.workers.map((w) => ({
     ...w,
     morale: lowTreasuryWarning
       ? Math.max(15, w.morale - 10)
       : Math.min(100, w.morale + 2),
+    injuredDaysLeft: Math.max(0, (w.injuredDaysLeft ?? 0) - 1),
   }));
 
   // 3. Active Research Progress (no instant day-skip!)
@@ -1630,6 +1709,77 @@ function advanceSingleDay(state: GameState, extraSalesGold = 0): GameState {
     }
   }
 
+  // 4b. Advance Active Squad Expeditions by 14h on Day End
+  let nextVault = state.gearVault;
+  let nextGuildXp = state.guildXp;
+  let nextFame = state.fame;
+  let nextLastDetailedReport = state.lastDetailedExpeditionReport;
+  let nextDetailedHistory = state.detailedExpeditionHistory;
+  const remainingActiveExpeditions: ActiveExpeditionSlot[] = [];
+  let expeditionIncomeEstimate = 0;
+  const marketSpec =
+    DYNAMIC_MARKET_EVENTS.find((e) => e.id === state.activeMarketEvent.eventId) ?? null;
+
+  for (const exp of state.activeExpeditions) {
+    const hoursLeft = Math.max(0, Number((exp.hoursRemaining - 14).toFixed(1)));
+    if (hoursLeft > 0) {
+      remainingActiveExpeditions.push({ ...exp, hoursRemaining: hoursLeft });
+      continue;
+    }
+    const squad = nextWorkers.filter((w) => exp.workerIds.includes(w.id));
+    if (squad.length === 0) continue;
+    const report = simulateSquadExpedition({
+      day: state.day,
+      biomeId: exp.biomeId,
+      squad,
+      gearVault: nextVault,
+      focus: exp.focus,
+      provisionTierId: exp.provisionTierId,
+      withHazardSupplies: exp.withHazardSupplies,
+      guildLevel: getGuildLevelFromXp(nextGuildXp),
+      marketRiskDelta: marketSpec?.minerRiskDelta ?? 0,
+    });
+    for (const drop of report.totalLoot) {
+      addMaterialUnits(nextMaterials, nextPurities, drop.materialId, drop.qty, drop.purity);
+    }
+    expeditionIncomeEstimate += report.estimatedLootValueGold;
+    nextGuildXp += report.guildXpGained;
+    nextFame += report.outcomeTier === 'triumphant' ? 14 : report.outcomeTier === 'completed' ? 6 : 0;
+
+    const squadGearIds = new Set<string>();
+    squad.forEach((w) => {
+      if (w.equippedPrimaryId) squadGearIds.add(w.equippedPrimaryId);
+      if (w.equippedArmorId) squadGearIds.add(w.equippedArmorId);
+    });
+    nextVault = nextVault.map((g) =>
+      squadGearIds.has(g.id) ? { ...g, durability: Math.max(0, g.durability - report.durabilityLost) } : g
+    );
+
+    const injuryMap = new Map(report.injuredWorkers.map((i) => [i.workerId, i.daysLeft]));
+    const leveledNames: string[] = [];
+    nextWorkers = nextWorkers.map((w) => {
+      if (!exp.workerIds.includes(w.id)) return w;
+      const totalXp = w.xp + report.workerXpGained;
+      const levelsGained = Math.floor(totalXp / 100);
+      if (levelsGained > 0) leveledNames.push(w.name);
+      return {
+        ...w,
+        level: w.level + levelsGained,
+        xp: totalXp % 100,
+        dailyWage: w.dailyWage + levelsGained * 4,
+        morale:
+          report.outcomeTier === 'critical_failure'
+            ? Math.max(15, w.morale - 10)
+            : Math.min(100, w.morale + 3),
+        injuredDaysLeft: Math.max(w.injuredDaysLeft ?? 0, injuryMap.get(w.id) ?? 0),
+      };
+    });
+    report.leveledUpWorkerNames = leveledNames;
+    nextLastDetailedReport = report;
+    nextDetailedHistory = [report, ...nextDetailedHistory].slice(0, 10);
+  }
+  const nextGuildLevel = getGuildLevelFromXp(nextGuildXp);
+
   // 5. Dynamic Market Event rotation
   const nextDay = state.day + 1;
   let nextMarketEvent = { ...state.activeMarketEvent };
@@ -1653,7 +1803,7 @@ function advanceSingleDay(state: GameState, extraSalesGold = 0): GameState {
   const ledgerEntry: DailyLedgerEntry = {
     day: state.day,
     salesIncome: totalSalesIncome,
-    expeditionIncomeEstimate: 0,
+    expeditionIncomeEstimate,
     wagesPaid,
     hearthFuelCost,
     charcoalUsed,
@@ -1669,10 +1819,13 @@ function advanceSingleDay(state: GameState, extraSalesGold = 0): GameState {
   return {
     ...state,
     gold: endingGold,
+    fame: nextFame,
+    guildXp: nextGuildXp,
+    guildLevel: nextGuildLevel,
     day: nextDay,
     shopClockMinutes: 480,
     customerSeed: nextSeed,
-    activeCustomer: generateCustomerCommission(nextDay, nextSeed, nextUnlocked, state.fame),
+    activeCustomer: generateCustomerCommission(nextDay, nextSeed, nextUnlocked, nextFame),
     dailyNpcChats: {},
     dailyNpcGifts: {},
     materials: nextMaterials,
@@ -1681,8 +1834,13 @@ function advanceSingleDay(state: GameState, extraSalesGold = 0): GameState {
     activeResearch: nextActiveResearch,
     researchQueue: nextQueue,
     refiningJobs: nextRefiningJobs,
+    gearVault: nextVault,
     workers: nextWorkers,
-    hireCandidates: nextDay % 3 === 1 ? generateHirePool(nextDay) : state.hireCandidates,
+    activeExpeditions: remainingActiveExpeditions,
+    lastDetailedExpeditionReport: nextLastDetailedReport,
+    detailedExpeditionHistory: nextDetailedHistory,
+    hireCandidates:
+      nextDay % 3 === 1 ? generateHirePool(nextDay, nextGuildLevel) : state.hireCandidates,
     activeMarketEvent: nextMarketEvent,
     dailySalesTrack: 0,
     lastLedger: ledgerEntry,
@@ -1944,9 +2102,12 @@ function gameReducer(state: GameState, action: GameAction): GameState {
             }
           : state.forgedBlueprintMaxQuality;
 
+      const nextGuildXp = state.guildXp + (action.freeTestMode ? 0 : 14);
       return {
         ...state,
         fame: state.fame + action.fameGain,
+        guildXp: nextGuildXp,
+        guildLevel: getGuildLevelFromXp(nextGuildXp),
         materials: nextMaterials,
         materialPurities: nextPurities,
         forgedBlueprintMaxQuality: nextForgedMax,
@@ -2233,10 +2394,13 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         ? `${worker.name} returned from ${zone.name} with secondary haul (rare miss; Tracking Pity +5% -> +${newPityBonus}%).`
         : `${worker.name} encountered heavy hazard in ${zone.name}! Gear took -${durabilityLost} Durability; Pity +5% -> +${newPityBonus}%.`;
 
+      const nextGuildXp = state.guildXp + (rollRare ? 55 : rollSuccess ? 35 : 12);
       return {
         ...state,
         gold: Math.max(0, state.gold - zone.feeGold),
         fame: state.fame + (rollRare ? 12 : rollSuccess ? 4 : 0),
+        guildXp: nextGuildXp,
+        guildLevel: getGuildLevelFromXp(nextGuildXp),
         materials: nextMaterials,
         materialPurities: nextPurities,
         gearVault: nextVault,
@@ -2258,6 +2422,209 @@ function gameReducer(state: GameState, action: GameAction): GameState {
           newPityBonus,
           summary,
         },
+      };
+    }
+
+    case 'DISPATCH_SQUAD_EXPEDITION': {
+      const maxSlots = getMaxConcurrentExpeditions(state.guildLevel);
+      const maxParty = getMaxPartySizeForGuildLevel(state.guildLevel);
+      if (state.gold < action.totalGoldCost) return state;
+      if (action.workerIds.length === 0 || action.workerIds.length > maxParty) return state;
+
+      // Ensure workers are free and uninjured
+      const busyIds = new Set(state.activeExpeditions.flatMap((e) => e.workerIds));
+      const squad = state.workers.filter(
+        (w) => action.workerIds.includes(w.id) && !busyIds.has(w.id) && (w.injuredDaysLeft ?? 0) <= 0
+      );
+      if (squad.length === 0) return state;
+
+      const biome = getWorldBiomeById(action.biomeId);
+      const provision = getProvisionTierById(action.provisionTierId);
+
+      if (action.resolveImmediately) {
+        const marketSpec =
+          DYNAMIC_MARKET_EVENTS.find((e) => e.id === state.activeMarketEvent.eventId) ?? null;
+        const report = simulateSquadExpedition({
+          day: state.day,
+          biomeId: biome.id,
+          squad,
+          gearVault: state.gearVault,
+          focus: action.focus,
+          provisionTierId: action.provisionTierId,
+          withHazardSupplies: action.withHazardSupplies,
+          guildLevel: state.guildLevel,
+          marketRiskDelta: marketSpec?.minerRiskDelta ?? 0,
+        });
+        report.totalGoldSpent = action.totalGoldCost;
+        report.netProfitGold = report.estimatedLootValueGold - action.totalGoldCost;
+
+        const nextMaterials = { ...state.materials };
+        const nextPurities = { ...state.materialPurities };
+        for (const drop of report.totalLoot) {
+          addMaterialUnits(nextMaterials, nextPurities, drop.materialId, drop.qty, drop.purity);
+        }
+
+        const squadGearIds = new Set<string>();
+        squad.forEach((w) => {
+          if (w.equippedPrimaryId) squadGearIds.add(w.equippedPrimaryId);
+          if (w.equippedArmorId) squadGearIds.add(w.equippedArmorId);
+        });
+        const nextVault = state.gearVault.map((g) =>
+          squadGearIds.has(g.id)
+            ? { ...g, durability: Math.max(0, g.durability - report.durabilityLost) }
+            : g
+        );
+
+        const injuryMap = new Map(report.injuredWorkers.map((i) => [i.workerId, i.daysLeft]));
+        const leveledNames: string[] = [];
+        const nextWorkers = state.workers.map((w) => {
+          if (!action.workerIds.includes(w.id)) return w;
+          const totalXp = w.xp + report.workerXpGained;
+          const levelsGained = Math.floor(totalXp / 100);
+          if (levelsGained > 0) leveledNames.push(w.name);
+          return {
+            ...w,
+            level: w.level + levelsGained,
+            xp: totalXp % 100,
+            dailyWage: w.dailyWage + levelsGained * 4,
+            morale:
+              report.outcomeTier === 'critical_failure'
+                ? Math.max(15, w.morale - 10)
+                : Math.min(100, w.morale + 3),
+            injuredDaysLeft: Math.max(w.injuredDaysLeft ?? 0, injuryMap.get(w.id) ?? 0),
+          };
+        });
+        report.leveledUpWorkerNames = leveledNames;
+
+        const nextGuildXp = state.guildXp + report.guildXpGained;
+        const fameGain =
+          report.outcomeTier === 'triumphant' ? 14 : report.outcomeTier === 'completed' ? 6 : 0;
+
+        return {
+          ...state,
+          gold: Math.max(0, state.gold - action.totalGoldCost),
+          fame: state.fame + fameGain,
+          guildXp: nextGuildXp,
+          guildLevel: getGuildLevelFromXp(nextGuildXp),
+          materials: nextMaterials,
+          materialPurities: nextPurities,
+          gearVault: nextVault,
+          workers: nextWorkers,
+          lastDetailedExpeditionReport: report,
+          detailedExpeditionHistory: [report, ...state.detailedExpeditionHistory].slice(0, 10),
+        };
+      }
+
+      if (state.activeExpeditions.length >= maxSlots) return state;
+
+      const slot: ActiveExpeditionSlot = {
+        id: `aexp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        biomeId: biome.id,
+        biomeName: biome.name,
+        focus: action.focus,
+        provisionTierId: provision.id,
+        provisionName: provision.name,
+        withHazardSupplies: action.withHazardSupplies,
+        workerIds: squad.map((w) => w.id),
+        launchedDay: state.day,
+        durationHours: action.durationHours,
+        hoursRemaining: action.durationHours,
+        totalGoldPaid: action.totalGoldCost,
+      };
+
+      return {
+        ...state,
+        gold: Math.max(0, state.gold - action.totalGoldCost),
+        activeExpeditions: [...state.activeExpeditions, slot],
+      };
+    }
+
+    case 'RESOLVE_ACTIVE_EXPEDITION': {
+      const exp = state.activeExpeditions.find((e) => e.id === action.expeditionId);
+      if (!exp) return state;
+      const squad = state.workers.filter((w) => exp.workerIds.includes(w.id));
+      const marketSpec =
+        DYNAMIC_MARKET_EVENTS.find((e) => e.id === state.activeMarketEvent.eventId) ?? null;
+
+      const report = simulateSquadExpedition({
+        day: state.day,
+        biomeId: exp.biomeId,
+        squad,
+        gearVault: state.gearVault,
+        focus: exp.focus,
+        provisionTierId: exp.provisionTierId,
+        withHazardSupplies: exp.withHazardSupplies,
+        guildLevel: state.guildLevel,
+        marketRiskDelta: marketSpec?.minerRiskDelta ?? 0,
+      });
+      report.totalGoldSpent = exp.totalGoldPaid;
+      report.netProfitGold = report.estimatedLootValueGold - exp.totalGoldPaid;
+
+      const nextMaterials = { ...state.materials };
+      const nextPurities = { ...state.materialPurities };
+      for (const drop of report.totalLoot) {
+        addMaterialUnits(nextMaterials, nextPurities, drop.materialId, drop.qty, drop.purity);
+      }
+
+      const squadGearIds = new Set<string>();
+      squad.forEach((w) => {
+        if (w.equippedPrimaryId) squadGearIds.add(w.equippedPrimaryId);
+        if (w.equippedArmorId) squadGearIds.add(w.equippedArmorId);
+      });
+      const nextVault = state.gearVault.map((g) =>
+        squadGearIds.has(g.id)
+          ? { ...g, durability: Math.max(0, g.durability - report.durabilityLost) }
+          : g
+      );
+
+      const injuryMap = new Map(report.injuredWorkers.map((i) => [i.workerId, i.daysLeft]));
+      const leveledNames: string[] = [];
+      const nextWorkers = state.workers.map((w) => {
+        if (!exp.workerIds.includes(w.id)) return w;
+        const totalXp = w.xp + report.workerXpGained;
+        const levelsGained = Math.floor(totalXp / 100);
+        if (levelsGained > 0) leveledNames.push(w.name);
+        return {
+          ...w,
+          level: w.level + levelsGained,
+          xp: totalXp % 100,
+          dailyWage: w.dailyWage + levelsGained * 4,
+          morale:
+            report.outcomeTier === 'critical_failure'
+              ? Math.max(15, w.morale - 10)
+              : Math.min(100, w.morale + 3),
+          injuredDaysLeft: Math.max(w.injuredDaysLeft ?? 0, injuryMap.get(w.id) ?? 0),
+        };
+      });
+      report.leveledUpWorkerNames = leveledNames;
+
+      const nextGuildXp = state.guildXp + report.guildXpGained;
+      const fameGain =
+        report.outcomeTier === 'triumphant' ? 14 : report.outcomeTier === 'completed' ? 6 : 0;
+
+      return {
+        ...state,
+        fame: state.fame + fameGain,
+        guildXp: nextGuildXp,
+        guildLevel: getGuildLevelFromXp(nextGuildXp),
+        materials: nextMaterials,
+        materialPurities: nextPurities,
+        gearVault: nextVault,
+        workers: nextWorkers,
+        activeExpeditions: state.activeExpeditions.filter((e) => e.id !== exp.id),
+        lastDetailedExpeditionReport: report,
+        detailedExpeditionHistory: [report, ...state.detailedExpeditionHistory].slice(0, 10),
+      };
+    }
+
+    case 'HEAL_WORKER': {
+      if (state.gold < action.costGold) return state;
+      return {
+        ...state,
+        gold: Math.max(0, state.gold - action.costGold),
+        workers: state.workers.map((w) =>
+          w.id === action.workerId ? { ...w, injuredDaysLeft: 0, morale: Math.min(100, w.morale + 6) } : w
+        ),
       };
     }
 
@@ -2293,11 +2660,14 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         equippedArmorId: w.equippedArmorId === gear.id ? null : w.equippedArmorId,
       }));
 
+      const nextGuildXp = state.guildXp + 90 + contract.minQualityTier * 28;
       return {
         ...state,
         gold: state.gold + rewardGold,
         dailySalesTrack: state.dailySalesTrack + rewardGold,
         fame: state.fame + contract.rewardFame,
+        guildXp: nextGuildXp,
+        guildLevel: getGuildLevelFromXp(nextGuildXp),
         guildStandings: nextStandings,
         completedContractIds: state.completedContractIds.includes(contract.id)
           ? state.completedContractIds
@@ -2361,6 +2731,17 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       if (nextClock >= 22 * 60) {
         return advanceSingleDay(state, 0);
       }
+      const nextActiveExpeditions =
+        state.activeExpeditions.length > 0
+          ? state.activeExpeditions.map((exp) => ({
+              ...exp,
+              hoursRemaining: Math.max(
+                0,
+                Number((exp.hoursRemaining - action.deltaMinutes / 60).toFixed(2))
+              ),
+            }))
+          : state.activeExpeditions;
+
       const nextRemaining = state.activeCustomer.remainingMinutes - action.deltaMinutes;
       if (nextRemaining <= 0) {
         const nextSeed = state.customerSeed + 37;
@@ -2368,6 +2749,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
           ...state,
           shopClockMinutes: nextClock,
           customerSeed: nextSeed,
+          activeExpeditions: nextActiveExpeditions,
           activeCustomer: generateCustomerCommission(
             state.day,
             nextSeed,
@@ -2379,6 +2761,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       return {
         ...state,
         shopClockMinutes: nextClock,
+        activeExpeditions: nextActiveExpeditions,
         activeCustomer: {
           ...state.activeCustomer,
           remainingMinutes: nextRemaining,
@@ -2475,11 +2858,15 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       const totalGoldEarned = itemPayout + (nowCompleted ? comm.bonusGoldOnCompletion : 0);
       const totalFameGain = (item.auctionEligible ? 12 : 5) + (nowCompleted ? comm.bonusFame : 0);
 
+      const commGuildXp = nowCompleted ? 45 + comm.minQualityTier * 15 : 16;
+      const nextGuildXp = state.guildXp + commGuildXp;
       return {
         ...state,
         gold: state.gold + totalGoldEarned,
         dailySalesTrack: state.dailySalesTrack + totalGoldEarned,
         fame: state.fame + totalFameGain,
+        guildXp: nextGuildXp,
+        guildLevel: getGuildLevelFromXp(nextGuildXp),
         gearVault: state.gearVault.filter((g) => g.id !== item.id),
         shopFurniture: state.shopFurniture.map((f) => ({
           ...f,
@@ -2750,7 +3137,10 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       return {
         ...state,
         gold: state.gold - action.costGold,
-        hireCandidates: generateHirePool(state.day + Math.floor(Math.random() * 500) + 1),
+        hireCandidates: generateHirePool(
+          state.day + Math.floor(Math.random() * 500) + 1,
+          state.guildLevel
+        ),
       };
     }
 

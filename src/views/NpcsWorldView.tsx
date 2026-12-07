@@ -1,10 +1,9 @@
 import { useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   Compass,
   Gift,
   Handshake,
-  Pickaxe,
+  HeartPulse,
   RefreshCw,
   Shield,
   Store,
@@ -13,10 +12,10 @@ import {
   Users,
   Wrench,
 } from 'lucide-react';
+import { ExpeditionCommandCenter } from '../components/ExpeditionCommandCenter';
 import { MaterialIconSvg } from '../components/MaterialIconSvg';
 import { NpcPortraitSvg } from '../components/NpcPortraitSvg';
 import {
-  evaluateExpeditionForecast,
   useGameState,
   type PlayerLoadout,
   type VaultGearItem,
@@ -33,13 +32,13 @@ import {
 import {
   BIOMES,
   DYNAMIC_MARKET_EVENTS,
-  EXPEDITION_ZONES,
   GUILDS,
   GUILD_CONTRACTS,
   QUALITY_CLASSES,
   STORAGE_TIERS,
   WORLD_ENTITIES,
 } from '../data/systemsAndLore';
+import { getEmployeeRank } from '../engine/expeditionEngine';
 import type { MaterialPurityId, WorkerRole } from '../types/wiki';
 
 const NPC_ROLES: NpcRole[] = [
@@ -93,35 +92,6 @@ export function NpcsWorldView() {
     'Adjust gifts, discounts, or negotiations below to build NPC bonds and Total Fame.'
   );
 
-  // Worker Expedition state
-  const dispatchableWorkers = useMemo(
-    () => state.workers.filter((w) => w.role === 'miner' || w.role === 'hunter'),
-    [state.workers]
-  );
-  const [selectedWorkerId, setSelectedWorkerId] = useState<string>(
-    () => dispatchableWorkers[0]?.id ?? ''
-  );
-  const activeWorker = useMemo(
-    () =>
-      dispatchableWorkers.find((w) => w.id === selectedWorkerId) ??
-      dispatchableWorkers[0] ??
-      null,
-    [dispatchableWorkers, selectedWorkerId]
-  );
-
-  const matchingZones = useMemo(
-    () =>
-      activeWorker
-        ? EXPEDITION_ZONES.filter((z) => z.workerRole === activeWorker.role)
-        : EXPEDITION_ZONES.filter((z) => z.workerRole === 'miner'),
-    [activeWorker]
-  );
-  const [selectedZoneId, setSelectedZoneId] = useState<string>(EXPEDITION_ZONES[0].id);
-  const activeZone = useMemo(
-    () => matchingZones.find((z) => z.id === selectedZoneId) ?? matchingZones[0],
-    [matchingZones, selectedZoneId]
-  );
-  const [stance, setStance] = useState<'cautious' | 'deep'>('cautious');
   const [crewFeedback, setCrewFeedback] = useState<string | null>(null);
   const [guildFeedback, setGuildFeedback] = useState<string | null>(null);
 
@@ -194,19 +164,6 @@ export function NpcsWorldView() {
       },
     }));
   };
-
-  const expeditionForecast = useMemo(() => {
-    if (!activeWorker || !activeZone) return null;
-    const pity = state.expeditionPity[activeZone.id] ?? 0;
-    return evaluateExpeditionForecast(
-      activeWorker,
-      activeZone,
-      stance,
-      state.gearVault,
-      activeMarketEventSpec,
-      pity
-    );
-  }, [activeWorker, activeZone, stance, state.gearVault, state.expeditionPity, activeMarketEventSpec]);
 
   // Combined Player Combat Loadout Stats
   const loadoutItems = useMemo(() => {
@@ -621,6 +578,10 @@ export function NpcsWorldView() {
                 (!g.assignedToWorkerId || g.assignedToWorkerId === w.id)
             );
 
+            const rank = getEmployeeRank(w.level);
+            const injuredDays = w.injuredDaysLeft ?? 0;
+            const healCost = Math.max(25, injuredDays * 30);
+
             return (
               <div
                 key={w.id}
@@ -631,10 +592,24 @@ export function NpcsWorldView() {
                     <NpcPortraitSvg traits={w.traits} className="w-14 h-14 shrink-0" />
                     <div>
                       <div className="text-xs font-mono uppercase text-amber-400">
-                        {w.role} · Lv {w.level} ({w.xp}/100 XP)
+                        {w.role} · Lv {w.level} ({w.xp}/100 XP) · {rank.label}
                       </div>
                       <h3 className="font-display text-base font-bold text-[#F3EFE6]">{w.name}</h3>
-                      <div className="text-[11px] text-stone-400">{w.specialty}</div>
+                      <div className="text-[11px] text-stone-400">
+                        {w.specialty} · Wage {rank.wageMultiplier}× · Burn {rank.supplyBurnMultiplier}×
+                      </div>
+                      {injuredDays > 0 && (
+                        <button
+                          disabled={state.gold < healCost}
+                          onClick={() => {
+                            dispatch({ type: 'HEAL_WORKER', workerId: w.id, costGold: healCost });
+                            setCrewFeedback(`Treated ${w.name}'s injuries for ${healCost}g.`);
+                          }}
+                          className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/40 text-rose-200 hover:bg-rose-500/25 disabled:opacity-40 text-[11px] font-mono cursor-pointer"
+                        >
+                          <HeartPulse className="w-3 h-3" /> Injured ({injuredDays}d left) · Heal ({healCost}g)
+                        </button>
+                      )}
                     </div>
                   </div>
                   <div className="text-right text-xs font-mono">
@@ -788,253 +763,8 @@ export function NpcsWorldView() {
           </div>
         </div>
 
-        {/* Paid Miner & Hunter Expedition Console */}
-        <div className="rounded-xl border border-amber-500/25 bg-[#12151C] p-6 space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Pickaxe className="w-5 h-5 text-amber-400" />
-              <h3 className="font-display text-xl font-bold text-[#F3EFE6]">
-                Paid Miner &amp; Hunter Expeditions (Primary Source of Tier 2–3 Materials)
-              </h3>
-            </div>
-            <span className="text-xs font-mono text-emerald-300">
-              +5% Tracking Pity per missed rare drop
-            </span>
-          </div>
-
-          {dispatchableWorkers.length === 0 ? (
-            <p className="text-xs text-stone-400">
-              Hire at least one Miner or Hunter above to launch resource expeditions.
-            </p>
-          ) : (
-            <div className="grid lg:grid-cols-12 gap-5 items-start">
-              <div className="lg:col-span-6 space-y-3 text-xs">
-                <div className="grid sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-stone-400 mb-1">1. Select Worker</label>
-                    <select
-                      value={activeWorker?.id ?? ''}
-                      onChange={(e) => {
-                        setSelectedWorkerId(e.target.value);
-                        const w = dispatchableWorkers.find((x) => x.id === e.target.value);
-                        if (w) {
-                          const firstZone = EXPEDITION_ZONES.find((z) => z.workerRole === w.role);
-                          if (firstZone) setSelectedZoneId(firstZone.id);
-                        }
-                      }}
-                      className="w-full px-3 py-2 rounded-lg bg-[#0B0D11] border border-slate-400/20 text-stone-100"
-                    >
-                      {dispatchableWorkers.map((w) => (
-                        <option key={w.id} value={w.id}>
-                          {w.name} ({w.role} Lv {w.level})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-stone-400 mb-1">2. Risk Stance</label>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        onClick={() => setStance('cautious')}
-                        className={`py-2 rounded-lg border font-medium cursor-pointer ${
-                          stance === 'cautious'
-                            ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
-                            : 'border-slate-400/20 bg-[#0B0D11] text-stone-300'
-                        }`}
-                      >
-                        Cautious (+14% Safe)
-                      </button>
-                      <button
-                        onClick={() => setStance('deep')}
-                        className={`py-2 rounded-lg border font-medium cursor-pointer ${
-                          stance === 'deep'
-                            ? 'border-amber-500 bg-amber-500/15 text-amber-300'
-                            : 'border-slate-400/20 bg-[#0B0D11] text-stone-300'
-                        }`}
-                      >
-                        Deep Hunt (+Yield/Rare)
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-stone-400 mb-1">
-                    3. Target Vein or Giant Beast Hunt
-                  </label>
-                  <select
-                    value={activeZone?.id ?? ''}
-                    onChange={(e) => setSelectedZoneId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg bg-[#0B0D11] border border-slate-400/20 text-stone-100"
-                  >
-                    {matchingZones.map((z) => (
-                      <option key={z.id} value={z.id}>
-                        {z.name} ({z.tierLabel} · Fee {z.feeGold.toLocaleString()}g)
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {activeZone && (
-                  <div className="rounded-lg bg-[#181C24] p-3.5 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-[#F3EFE6]">{activeZone.name}</span>
-                      <span className="font-mono text-amber-300">
-                        Fee: {activeZone.feeGold.toLocaleString()}g
-                      </span>
-                    </div>
-                    <p className="text-stone-300">{activeZone.summary}</p>
-                    <div className="text-[11px] text-amber-300">
-                      Rare Target:{' '}
-                      {MATERIALS.find((m) => m.id === activeZone.rareDropTargetId)?.name ??
-                        activeZone.rareDropTargetId}{' '}
-                      · Secondary:{' '}
-                      {activeZone.secondaryDropIds
-                        .map((id) => MATERIALS.find((m) => m.id === id)?.name ?? id)
-                        .join(', ')}
-                    </div>
-                    <div className="flex flex-wrap gap-1.5 pt-1 text-[10px] font-mono">
-                      {activeZone.minMiningPower !== undefined && (
-                        <span className="px-2 py-0.5 rounded bg-[#0B0D11] border border-amber-500/30 text-amber-300">
-                          Min Mining Power: {activeZone.minMiningPower}
-                        </span>
-                      )}
-                      {activeZone.minAttackPower !== undefined && (
-                        <span className="px-2 py-0.5 rounded bg-[#0B0D11] border border-rose-500/30 text-rose-300">
-                          Min Attack Power: {activeZone.minAttackPower}
-                        </span>
-                      )}
-                      {activeZone.minArmorPen !== undefined && (
-                        <span className="px-2 py-0.5 rounded bg-[#0B0D11] border border-orange-500/30 text-orange-300">
-                          Min Armor Pen: {activeZone.minArmorPen}%
-                        </span>
-                      )}
-                      {activeZone.minDefense !== undefined && activeZone.minDefense > 0 && (
-                        <span className="px-2 py-0.5 rounded bg-[#0B0D11] border border-sky-500/30 text-sky-300">
-                          Min Armor Def: {activeZone.minDefense}
-                        </span>
-                      )}
-                    </div>
-                    <div className="pt-1.5 border-t border-slate-400/10 flex flex-wrap gap-1.5">
-                      {activeZone.entityIds.map((eid) => {
-                        const ent = WORLD_ENTITIES.find((e) => e.id === eid);
-                        if (!ent) return null;
-                        return (
-                          <span
-                            key={eid}
-                            className="px-2 py-0.5 rounded bg-[#0B0D11] border border-slate-400/20 text-[10px] text-stone-300 font-mono"
-                          >
-                            {ent.name} ({ent.entityType.replace('_', ' ')} · {ent.requiredPower}+ Pwr)
-                          </span>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* 3-Factor Pre-Departure Odds & Dispatch */}
-              <div className="lg:col-span-6 space-y-3 rounded-xl bg-[#181C24] border border-slate-400/15 p-4 text-xs">
-                {activeZone && expeditionForecast && activeWorker && (
-                  <>
-                    <div className="flex items-center justify-between border-b border-slate-400/10 pb-2">
-                      <span className="font-mono uppercase tracking-wider text-amber-400">
-                        Pre-Departure 3-Factor Odds
-                      </span>
-                      <span className="font-mono font-bold text-stone-100">
-                        Success: {expeditionForecast.successChance}%
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-2">
-                      <div className="rounded bg-[#0B0D11] p-2.5">
-                        <div className="text-[10px] text-stone-400">1. Level vs Diff</div>
-                        <div
-                          className={`font-mono font-semibold ${
-                            expeditionForecast.levelVsDiffScore >= 0
-                              ? 'text-emerald-300'
-                              : 'text-rose-300'
-                          }`}
-                        >
-                          Lv {activeWorker.level} vs {activeZone.difficulty}
-                        </div>
-                      </div>
-                      <div className="rounded bg-[#0B0D11] p-2.5">
-                        <div className="text-[10px] text-stone-400">2. Gear vs Req</div>
-                        <div
-                          className={`font-mono font-semibold ${
-                            expeditionForecast.gearRequirementMet
-                              ? 'text-emerald-300'
-                              : 'text-rose-400'
-                          }`}
-                        >
-                          {expeditionForecast.gearPowerScore} / {expeditionForecast.gearRequirement}
-                        </div>
-                      </div>
-                      <div className="rounded bg-[#0B0D11] p-2.5">
-                        <div className="text-[10px] text-stone-400">3. Rare Drop (+Pity)</div>
-                        <div className="font-mono font-semibold text-sky-300">
-                          {expeditionForecast.rareDropChance}% (+{expeditionForecast.pityBonus}%)
-                        </div>
-                      </div>
-                    </div>
-
-                    {expeditionForecast.unmetStatRequirements.length > 0 && (
-                      <div className="rounded-lg border border-amber-500/40 bg-[#1B160D] p-2.5 text-[11px] font-mono text-amber-200 space-y-1">
-                        <div className="text-amber-400 font-semibold">Unmet Expedition Gear Gates:</div>
-                        <div>{expeditionForecast.unmetStatRequirements.join(' · ')}</div>
-                      </div>
-                    )}
-
-                    {expeditionForecast.warningText && (
-                      <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 flex items-start gap-2 text-rose-300">
-                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                        <span>{expeditionForecast.warningText}</span>
-                      </div>
-                    )}
-
-                    <button
-                      disabled={state.gold < activeZone.feeGold}
-                      onClick={() => {
-                        dispatch({
-                          type: 'RUN_WORKER_EXPEDITION',
-                          workerId: activeWorker.id,
-                          zoneId: activeZone.id,
-                          stance,
-                        });
-                        setCrewFeedback(null);
-                      }}
-                      className="w-full py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-[#0B0D11] font-semibold text-sm cursor-pointer transition-colors"
-                    >
-                      Dispatch {activeWorker.name} ({activeZone.feeGold.toLocaleString()}g Fee)
-                    </button>
-                  </>
-                )}
-
-                {state.lastExpeditionReport && (
-                  <div className="rounded-lg border border-amber-500/25 bg-[#12151C] p-3 space-y-1.5">
-                    <div className="flex items-center justify-between font-semibold text-amber-300">
-                      <span>Latest Expedition Result</span>
-                      <span className="font-mono text-[11px]">
-                        -{state.lastExpeditionReport.durabilityLost} Tool Dur · +{state.lastExpeditionReport.xpGained} XP
-                      </span>
-                    </div>
-                    <p className="text-stone-200">{state.lastExpeditionReport.summary}</p>
-                    {state.lastExpeditionReport.gainedMaterials.length > 0 && (
-                      <div className="text-[11px] font-mono text-emerald-300">
-                        Loot:{' '}
-                        {state.lastExpeditionReport.gainedMaterials
-                          .map((m) => `${m.qty}× ${m.name} (${m.purity})`)
-                          .join(' · ')}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
+        {/* 16-Biome Expedition Command Center (Squads, Provisions, Hazard Counter-Supplies & Simulation) */}
+        <ExpeditionCommandCenter />
       </section>
 
       {/* 3. Five Guilds Calibration & Contracts */}

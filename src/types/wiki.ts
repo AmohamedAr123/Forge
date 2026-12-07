@@ -392,3 +392,194 @@ export interface GuildContractSpec {
   rewardFame: number;
   unlockNote: string;
 }
+
+export type BiomeTierRoman = 'I' | 'II' | 'III' | 'IV';
+export type BiomeEncounterRarity = 'common' | 'uncommon' | 'elite' | 'boss';
+export type ExpeditionFocus = 'hunting' | 'mining' | 'combined';
+export type EmployeeRankId = 'rookie' | 'seasoned' | 'veteran' | 'guild_master';
+export type ProvisionTierId = 'light_scout' | 'standard_kit' | 'extended_caravan' | 'grand_siege';
+export type ExpeditionOutcomeTier =
+  | 'critical_failure'
+  | 'early_retreat'
+  | 'completed'
+  | 'triumphant';
+
+export interface BiomeDropEntry {
+  itemId: string;
+  itemName: string;
+  dropChancePercent: number;
+  minQty: number;
+  maxQty: number;
+}
+
+export interface BiomeEncounterNode {
+  id: string;
+  name: string;
+  kind: 'mob' | 'boss' | 'vein';
+  level: number;
+  rarity: BiomeEncounterRarity;
+  spawnWeightPercent: number;
+  minDepthCycle: number;
+  drops: BiomeDropEntry[];
+}
+
+export interface BiomeHazardSpec {
+  id: string;
+  name: string;
+  description: string;
+  requiredConsumableId: string;
+  consumableName: string;
+  consumableCostGold: number;
+  unmitigatedFailurePenaltyPct: number;
+  unmitigatedInjuryPenaltyPct: number;
+  durabilityWearMult?: number;
+  supplyBurnMult?: number;
+  attackSpeedPenaltyPct?: number;
+  doubleYieldOnHighMiningPower?: boolean;
+  bonusGemRunicChanceMult?: number;
+  miningSpeedBonusPct?: number;
+  injuryRiskDeltaPct?: number;
+}
+
+export interface BiomeStatThresholds {
+  miningPower: number;
+  attackPower: number;
+  armorPenetration: number;
+  defense: number;
+}
+
+export interface WorldBiomeSpec {
+  id: string;
+  name: string;
+  tier: BiomeTierRoman;
+  tierName: string;
+  recommendedGearLabel: string;
+  requiredGuildLevel: number;
+  recommendedMemberLevel: number;
+  hazard: BiomeHazardSpec;
+  statThresholds: BiomeStatThresholds;
+  huntingPool: BiomeEncounterNode[];
+  miningPool: BiomeEncounterNode[];
+  flavorNote: string;
+}
+
+export interface ProvisionTierSpec {
+  id: ProvisionTierId;
+  name: string;
+  durationHours: number;
+  cyclesCount: number;
+  baseCostGold: number;
+  maxDepthCycle: number;
+  canReachBosses: boolean;
+  bossAndRareWeightMult: number;
+  lootCarryCapacityMult: number;
+  durabilityWearMult: number;
+  description: string;
+}
+
+export interface EmployeeRankSpec {
+  id: EmployeeRankId;
+  label: string;
+  minLevel: number;
+  maxLevel: number;
+  wageMultiplier: number;
+  supplyBurnMultiplier: number;
+  speedMultiplier: number;
+  yieldBonusPct: number;
+  rareDropBonusPct: number;
+  hazardResistPct: number;
+  maxCleanGearTier: BlueprintTier;
+  description: string;
+}
+
+export interface ExpeditionMemberDiagnostic {
+  workerId: string;
+  workerName: string;
+  role: WorkerRole;
+  level: number;
+  rank: EmployeeRankSpec;
+  expeditionWage: number;
+  supplyBurnGold: number;
+  gearTierPenalty: boolean;
+  gearTierNote: string | null;
+  attackPower: number;
+  armorPenetration: number;
+  defense: number;
+  miningPower: number;
+  gatherYieldPct: number;
+  rareDropChancePct: number;
+  hasBrokenGear: boolean;
+}
+
+export interface ExpeditionSquadForecast {
+  biomeId: string;
+  focus: ExpeditionFocus;
+  provisionTierId: ProvisionTierId;
+  withHazardSupplies: boolean;
+  failureRiskPercent: number;
+  injuryRiskPercent: number;
+  successChancePercent: number;
+  expectedDurationHours: number;
+  totalCycles: number;
+  squadWageGold: number;
+  provisionGold: number;
+  hazardSupplyGold: number;
+  totalGoldCost: number;
+  estimatedExpectedValueGold: number;
+  economicWarning: string | null;
+  levelDeficitPenaltyPct: number;
+  gearDeficitPenaltyPct: number;
+  unmitigatedHazardPenaltyPct: number;
+  underStaffedPenaltyPct: number;
+  vanguardProtectionBonusPct: number;
+  unmetThresholds: string[];
+  memberDiagnostics: ExpeditionMemberDiagnostic[];
+  combinedStats: {
+    avgMemberLevel: number;
+    miningPower: number;
+    attackPower: number;
+    armorPenetration: number;
+    defense: number;
+    gatherYieldPct: number;
+    rareDropChancePct: number;
+  };
+}
+
+export interface ExpeditionCycleEvent {
+  cycle: number;
+  hourMark: number;
+  encounterName: string;
+  encounterKind: 'mob' | 'boss' | 'vein' | 'hazard' | 'retreat';
+  encounterLevel: number;
+  outcome: 'success' | 'glancing' | 'hazard_hit' | 'retreat';
+  detail: string;
+  lootEarned: { itemId: string; itemName: string; qty: number; purity: MaterialPurityId }[];
+}
+
+export interface DetailedExpeditionReport {
+  id: string;
+  day: number;
+  biomeId: string;
+  biomeName: string;
+  tier: BiomeTierRoman;
+  focus: ExpeditionFocus;
+  provisionName: string;
+  withHazardSupplies: boolean;
+  outcomeTier: ExpeditionOutcomeTier;
+  outcomeLabel: string;
+  totalGoldSpent: number;
+  estimatedLootValueGold: number;
+  netProfitGold: number;
+  cyclesCompleted: number;
+  totalPlannedCycles: number;
+  durationHoursSpent: number;
+  durabilityLost: number;
+  guildXpGained: number;
+  workerXpGained: number;
+  leveledUpWorkerNames: string[];
+  injuredWorkers: { workerId: string; workerName: string; daysLeft: number }[];
+  totalLoot: { materialId: string; name: string; qty: number; purity: MaterialPurityId }[];
+  cycleLogs: ExpeditionCycleEvent[];
+  summary: string;
+}
+
