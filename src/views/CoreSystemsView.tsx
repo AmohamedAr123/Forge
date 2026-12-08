@@ -80,9 +80,9 @@ export function CoreSystemsView({ onNavigate }: CoreSystemsViewProps) {
       {/* 4-Column Key Scope Strip */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {[
-          { label: 'Craftable Equipment Types', value: String(EQUIPMENT_TYPES.length), sub: 'Spears, Orbs, Forge Hammers & more' },
-          { label: 'Unique Named Blueprints', value: ALL_BLUEPRINTS.length.toLocaleString(), sub: `${STARTER_BLUEPRINTS.length} starters + researchable trees` },
-          { label: 'Quality & Rarity Classes', value: '8 + Slag', sub: 'Common to Mysterious · Epic+ Auctions' },
+          { label: 'Craftable Equipment Types', value: String(EQUIPMENT_TYPES.length), sub: 'Weapons, Armor, Tools & Gem Accessories' },
+          { label: 'Unique Named Blueprints', value: ALL_BLUEPRINTS.length.toLocaleString(), sub: `${STARTER_BLUEPRINTS.length} starters + 24 researchable trees` },
+          { label: 'Quality & Gem Tiers', value: '8 + Lv IV', sub: 'Common–Mysterious · Veteran+ 2–6 Gem Slots' },
           { label: 'Modular NPC Portrait Parts', value: String(TOTAL_NPC_MODULAR_PARTS), sub: 'Faces, helms, outfits, scars & props' },
         ].map((kpi) => (
           <div
@@ -112,14 +112,14 @@ export function CoreSystemsView({ onNavigate }: CoreSystemsViewProps) {
         <div className="grid md:grid-cols-3 gap-5">
           {[
             {
-              step: 'I. Gather & Plan',
-              title: 'Three Paths, 16 Biomes & 3D Shop',
-              body: 'Step through the Wayfarer’s Biome Travel Gate or dispatch ranked Miners and Hunters across 16 hazard-filled Biomes, trade on fluctuating markets, and customize your expandable 3D Smithy.',
+              step: 'I. Gather & Hunt Gems',
+              title: '6 Purity Grades, 16 Biomes & Gem Drops',
+              body: 'Town merchants only carry Standard & Pure grades—expeditions and solo Biome raids yield Radiant & Primordial stock plus scarce Lv I–IV Enchantment Gems dropped only by mobs and bosses.',
             },
             {
-              step: 'II. Research & Blend',
-              title: 'Stat Ceilings & Specialized Sockets',
-              body: 'Research deeper tiers beyond your 5 capped Starters to raise Max Quality & Stat Ceilings and unlock Monster Core, Gemstone Inlay, and Runic Channel sockets for rare RPG affixes.',
+              step: 'II. Level, Earn RP & Socket',
+              title: 'Research Trees & Veteran+ Gem Vessels',
+              body: 'Leveling Main (+12 RP), Type (+5 RP), and Blueprint (+2 RP) grants Research Exp to unlock deeper blueprints—including Rings, Bracelets, and Necklaces (starting at Veteran) built to hold 2–6 Enchantment Gems.',
             },
             {
               step: 'III. Non-Linear Forge & Auction',
@@ -247,18 +247,16 @@ export function CoreSystemsView({ onNavigate }: CoreSystemsViewProps) {
             </p>
             <ul className="space-y-2 text-sm text-stone-300">
               <li>
-                <strong className="text-stone-100">1. Main Experience:</strong> Overall furnace
-                intuition, heat window control, and tool efficiency across all crafts.
+                <strong className="text-stone-100">1. Main Level (Hardest · +12 RP/Lv):</strong>{' '}
+                Global furnace intuition, heat window control, and highest Research Exp reward.
               </li>
               <li>
-                <strong className="text-stone-100">2. Type Experience ({EQUIPMENT_TYPES.length} Tracks):</strong>{' '}
-                Dedicated mastery per weapon/armor family (Spears XP, Orbs XP, Chestplates XP,
-                Forge Hammers XP, Pickaxes XP, etc.).
+                <strong className="text-stone-100">2. Type Level ({EQUIPMENT_TYPES.length} Tracks · +5 RP/Lv):</strong>{' '}
+                Dedicated mastery per equipment branch (Swords, Pickaxes, Rings, Bracelets, Necklaces, etc.).
               </li>
               <li>
-                <strong className="text-stone-100">3. Blueprint Experience:</strong> Muscle memory
-                on a specific blueprint—forging the same design repeatedly lowers Slag risk and
-                tightens stat rolls.
+                <strong className="text-stone-100">3. Blueprint Level (Fastest · +2 RP/Lv):</strong>{' '}
+                Muscle memory on one pattern—lowers Slag risk and tightens appraisal bands.
               </li>
             </ul>
           </div>
@@ -266,25 +264,26 @@ export function CoreSystemsView({ onNavigate }: CoreSystemsViewProps) {
           <div className="rounded-xl border border-amber-500/15 bg-[#12151C] p-6 space-y-3">
             <div className="flex items-center gap-2 text-amber-400 text-sm font-semibold">
               <Scale className="w-4 h-4" />
-              <span>Physical Weight &amp; Blueprint Slot Quantities</span>
+              <span>Enchantment Gems &amp; Veteran+ Accessories</span>
             </div>
             <p className="text-sm text-stone-300 leading-relaxed">
-              Every blueprint sets a complexity-based maximum number of distinct material slots (2
-              to 6) and pre-defines the exact unit quantity required per slot (e.g.{' '}
-              <span className="font-mono text-amber-300">5 units + 3 units</span>). You can slot{' '}
-              <strong className="text-stone-100">any materials together</strong>.
+              Every crafted item at <strong className="text-stone-100">Veteran (2 slots)</strong>,{' '}
+              <strong className="text-stone-100">Master (4 slots)</strong>, or{' '}
+              <strong className="text-stone-100">Mythic (6 slots)</strong> unlocks Gem Sockets for the{' '}
+              <strong className="text-fuchsia-300">25 Enchantment Gems</strong> (Levels I–IV) dropped
+              exclusively by biome mobs &amp; bosses at steeply rarer tier odds.
             </p>
             <p className="text-sm text-stone-300 leading-relaxed">
-              Total <strong className="text-stone-100">Weight (kg)</strong> equals the sum of your
-              chosen material densities × blueprint geometry. Heavy iron crushes shields; featherlight
-              Mithril or Whisperwillow preserves agility and draws premium bids from Rogues and Mages.
+              <strong className="text-stone-100">Rings, Bracelets &amp; Necklaces</strong> start at
+              Veteran tier with minimal innate stats—merge identical gems (2→1) and socket them at your
+              placed <strong className="text-stone-100">Gemcutting Altar</strong> to stack any RPG stat.
             </p>
           </div>
 
           <div className="rounded-xl border border-amber-500/15 bg-[#12151C] p-6 space-y-3">
             <div className="flex items-center gap-2 text-amber-400 text-sm font-semibold">
               <Flame className="w-4 h-4" />
-              <span>Blueprint Research &amp; Starter Constraints</span>
+              <span>Blueprint Research &amp; Research Experience Points</span>
             </div>
             <p className="text-sm text-stone-300 leading-relaxed">
               You open your shop knowing only <strong className="text-stone-100">5 simple starter blueprints</strong>{' '}
@@ -292,8 +291,8 @@ export function CoreSystemsView({ onNavigate }: CoreSystemsViewProps) {
             </p>
             <p className="text-sm text-stone-300 leading-relaxed">
               Unlocking any of the remaining {ALL_BLUEPRINTS.length - STARTER_BLUEPRINTS.length} blueprints requires{' '}
-              <strong className="text-stone-100">Research</strong>—investing Effort, Days, and Gold
-              plus mastering prerequisite designs and forging parent pieces at Rare+/Epic+ quality.
+              <strong className="text-stone-100">Research</strong>—investing Gold, <strong className="text-fuchsia-300">Research Exp (RP)</strong>,
+              Effort, and Days while meeting Main/Type Level gates and parent Rare+/Epic+ mastery.
             </p>
           </div>
 

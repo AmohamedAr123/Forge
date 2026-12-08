@@ -28,13 +28,22 @@ import {
   computeForgeProjection,
   computeWorkshopLuck,
   executeSimulatedForge,
+  getQualityTierOrder,
   getSlotSocketBadge,
+  isGemVesselAccessory,
   isMaterialAllowedForSlot,
   isSpecializedSocket,
   type SimulatedForgeOutcome,
   type SlotSelection,
 } from '../utils/forgeSimulator';
 import { PURITY_GRADE_SPECS } from '../utils/materialPurity';
+import {
+  computeForgeRawXp,
+  getBlueprintXpRequiredForNextLevel,
+  getMainXpRequiredForNextLevel,
+  getTypeXpRequiredForNextLevel,
+  RESEARCH_POINTS_PER_LEVEL,
+} from '../utils/progressionXp';
 
 interface ForgeSandboxViewProps {
   initialBlueprint?: Blueprint | null;
@@ -241,13 +250,25 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
       state.playerLoadout.armorId,
       state.playerLoadout.offhandId,
       state.playerLoadout.trinketId,
+      state.playerLoadout.ringId,
+      state.playerLoadout.braceletId,
+      state.playerLoadout.necklaceId,
     ].filter((id): id is string => Boolean(id));
     let loadoutBonus = 0;
     equippedIds.forEach((id) => {
       const item = state.gearVault.find((g) => g.id === id);
       if (!item || item.durability <= 0) return;
       loadoutBonus += 2;
-      if (item.typeId === 'jewelry' || item.typeId === 'orbs' || item.typeId === 'staves') loadoutBonus += 3;
+      if (
+        item.typeId === 'jewelry' ||
+        item.typeId === 'rings' ||
+        item.typeId === 'bracelets' ||
+        item.typeId === 'necklaces' ||
+        item.typeId === 'orbs' ||
+        item.typeId === 'staves'
+      ) {
+        loadoutBonus += 3;
+      }
       if ((item.rpgStats.critChance ?? 0) >= 12) loadoutBonus += 2;
       if (item.auctionEligible) loadoutBonus += 4;
     });
@@ -385,7 +406,9 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
         qualityClass: result.qualityClass,
         primaryStatLabel: blueprint.primaryStatLabel,
         weightKg: result.rolledWeight,
-        power: result.rolledPower,
+        power: isGemVesselAccessory(blueprint.typeId)
+          ? (result.rpgStats.magicPower ?? result.rolledPower)
+          : result.rolledPower,
         durability: result.rolledDurability,
         maxDurability: result.maxDurability,
         rpgStats: result.rpgStats,
@@ -413,6 +436,12 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
       if (flux) consumedExtras[flux.id] = 1;
       if (quench) consumedExtras[quench.id] = 1;
 
+      const rawXp = computeForgeRawXp({
+        difficulty: blueprint.difficulty,
+        qualityOrder: getQualityTierOrder(result.qualityClass),
+        isRuined: result.qualityClass === 'Ruined',
+      });
+
       dispatch({
         type: 'RECORD_FORGE',
         blueprintId: blueprint.id,
@@ -421,9 +450,9 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
         consumedExtras,
         vaultItem: newVaultItem,
         fameGain: result.fameGain,
-        mainXpGain: result.qualityClass === 'Ruined' ? 1 : 3,
-        typeXpGain: result.qualityClass === 'Ruined' ? 1 : 4,
-        blueprintXpGain: result.qualityClass === 'Ruined' ? 1 : 5,
+        mainXpGain: rawXp.mainRawXp,
+        typeXpGain: rawXp.typeRawXp,
+        blueprintXpGain: rawXp.blueprintRawXp,
         newHammerTier: forgedHammerTier,
         freeTestMode: false,
       });
@@ -631,8 +660,8 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                   </div>
                   <div className="text-stone-400">
                     {blueprint.isStarter
-                      ? 'Starter Blueprint (Available Day 1 · 0g Research)'
-                      : `Research Cost: ${blueprint.researchCost.gold}g · ${blueprint.researchCost.days}d${
+                      ? 'Starter Blueprint (Available Day 1 · 0g · 0 RP Research)'
+                      : `Research Cost: ${blueprint.researchCost.gold}g · ${prereqStatus.requiredResearchXp} RP · ${blueprint.researchCost.days}d${
                           blueprint.researchCost.prerequisiteName
                             ? ` · Prereq: ${blueprint.researchCost.prerequisiteName}${
                                 blueprint.requiredParentQuality
@@ -640,7 +669,7 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                                   : ''
                               }`
                             : ''
-                        } · Req XP ${blueprint.requiredMainXpLevel}/${blueprint.requiredTypeXpLevel}`}
+                        } · Req Lv ${blueprint.requiredMainXpLevel}/${blueprint.requiredTypeXpLevel}`}
                   </div>
                 </div>
               </div>
@@ -656,7 +685,7 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                     ? 'Researching...'
                     : !prereqStatus.ok
                     ? 'Prereqs Unmet'
-                    : `Queue Research (${Math.max(5, Math.round(blueprint.researchCost.gold * Math.max(0.65, 1 - synergies.researchBonusPct / 150)))}g)`}
+                    : `Queue Research (${Math.max(5, Math.round(blueprint.researchCost.gold * Math.max(0.65, 1 - synergies.researchBonusPct / 150)))}g + ${prereqStatus.requiredResearchXp} RP)`}
                 </button>
               )}
             </div>
@@ -932,28 +961,102 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
             ) : (
               <div className="space-y-3">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                  <div className="rounded-lg bg-[#181C24] p-3">
-                    <div className="text-stone-400">Main XP</div>
+                  <div className="rounded-lg bg-[#181C24] p-3 space-y-1.5">
+                    <div className="flex items-center justify-between text-stone-400">
+                      <span>Main Level</span>
+                      <span className="font-mono text-[10px] text-fuchsia-300">
+                        +{RESEARCH_POINTS_PER_LEVEL.main} RP/Lv
+                      </span>
+                    </div>
                     <div className="font-mono text-base font-semibold text-amber-300">
                       Lv {activeMainXp} <span className="text-[11px] text-stone-500">/200</span>
                     </div>
+                    <div className="h-1.5 rounded-full bg-[#0B0D11] overflow-hidden">
+                      <div
+                        className="h-full bg-sky-400"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.round(
+                              (state.xp.mainProgress /
+                                Math.max(1, getMainXpRequiredForNextLevel(activeMainXp))) *
+                                100
+                            )
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                    <div className="text-[10px] font-mono text-stone-400">
+                      {state.xp.mainProgress}/{getMainXpRequiredForNextLevel(activeMainXp)} XP (Hardest)
+                    </div>
                   </div>
-                  <div className="rounded-lg bg-[#181C24] p-3">
-                    <div className="text-stone-400 truncate">{blueprint.typeName} XP</div>
+                  <div className="rounded-lg bg-[#181C24] p-3 space-y-1.5">
+                    <div className="flex items-center justify-between gap-1 text-stone-400">
+                      <span className="truncate">{blueprint.typeName}</span>
+                      <span className="font-mono text-[10px] text-fuchsia-300 shrink-0">
+                        +{RESEARCH_POINTS_PER_LEVEL.type} RP/Lv
+                      </span>
+                    </div>
                     <div className="font-mono text-base font-semibold text-amber-300">
                       Lv {activeTypeXp} <span className="text-[11px] text-stone-500">/200</span>
                     </div>
+                    <div className="h-1.5 rounded-full bg-[#0B0D11] overflow-hidden">
+                      <div
+                        className="h-full bg-amber-400"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.round(
+                              ((state.xp.typeProgress[blueprint.typeId] ?? 0) /
+                                Math.max(1, getTypeXpRequiredForNextLevel(activeTypeXp))) *
+                                100
+                            )
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                    <div className="text-[10px] font-mono text-stone-400">
+                      {state.xp.typeProgress[blueprint.typeId] ?? 0}/
+                      {getTypeXpRequiredForNextLevel(activeTypeXp)} XP
+                    </div>
                   </div>
-                  <div className="rounded-lg bg-[#181C24] p-3">
-                    <div className="text-stone-400">Blueprint XP</div>
+                  <div className="rounded-lg bg-[#181C24] p-3 space-y-1.5">
+                    <div className="flex items-center justify-between text-stone-400">
+                      <span>Blueprint Lv</span>
+                      <span className="font-mono text-[10px] text-fuchsia-300">
+                        +{RESEARCH_POINTS_PER_LEVEL.blueprint} RP/Lv
+                      </span>
+                    </div>
                     <div className="font-mono text-base font-semibold text-amber-300">
                       Lv {activeBlueprintXp} <span className="text-[11px] text-stone-500">/150</span>
                     </div>
+                    <div className="h-1.5 rounded-full bg-[#0B0D11] overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-400"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.round(
+                              ((state.xp.blueprintProgress[blueprint.id] ?? 0) /
+                                Math.max(1, getBlueprintXpRequiredForNextLevel(activeBlueprintXp))) *
+                                100
+                            )
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                    <div className="text-[10px] font-mono text-stone-400">
+                      {state.xp.blueprintProgress[blueprint.id] ?? 0}/
+                      {getBlueprintXpRequiredForNextLevel(activeBlueprintXp)} XP (Fastest)
+                    </div>
                   </div>
-                  <div className="rounded-lg bg-[#181C24] p-3">
-                    <div className="text-stone-400">Hammer Tier</div>
+                  <div className="rounded-lg bg-[#181C24] p-3 space-y-1.5">
+                    <div className="text-stone-400">Hammer &amp; RP Pool</div>
                     <div className="font-mono text-base font-semibold text-sky-300">
                       Tier +{activeHammerTier} <span className="text-[11px] text-stone-500">/10</span>
+                    </div>
+                    <div className="font-mono text-xs font-semibold text-fuchsia-300 pt-1">
+                      {state.xp.researchPoints} Research Exp (RP)
                     </div>
                   </div>
                 </div>

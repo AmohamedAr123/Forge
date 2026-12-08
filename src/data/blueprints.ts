@@ -10,6 +10,7 @@ import type {
   EquipmentTypeMeta,
   QualityClassId,
 } from '../types/wiki';
+import { getBlueprintResearchXpCost } from '../utils/progressionXp';
 
 export const EQUIPMENT_TYPES: EquipmentTypeMeta[] = [
   {
@@ -184,6 +185,33 @@ export const EQUIPMENT_TYPES: EquipmentTypeMeta[] = [
     primaryStatLabel: 'Arcane Power',
   },
   {
+    id: 'rings',
+    name: 'Rings (Gem Vessels)',
+    group: 'Trinkets & Forge Tools',
+    summary: 'Veteran+ finger bands with minimal innate stats—forged to hold 2 to 6 Enchantment Gems at the Gem Altar.',
+    weightBehavior: 'Featherweight (0.04 – 0.12 kg)',
+    preferredBy: ['Adventurers', 'Arcanists', 'Miners', 'Artisans'],
+    primaryStatLabel: 'Arcane Power',
+  },
+  {
+    id: 'bracelets',
+    name: 'Bracelets (Gem Vessels)',
+    group: 'Trinkets & Forge Tools',
+    summary: 'Veteran+ wrist cuffs & bangles crafted specifically as 2 to 6 slot Enchantment Gem amplifiers.',
+    weightBehavior: 'Negligible (0.08 – 0.22 kg)',
+    preferredBy: ['Rogues', 'Blacksmiths', 'Warriors', 'Collectors'],
+    primaryStatLabel: 'Arcane Power',
+  },
+  {
+    id: 'necklaces',
+    name: 'Necklaces (Gem Vessels)',
+    group: 'Trinkets & Forge Tools',
+    summary: 'Veteran+ collars & torques carrying 2 to 6 Enchantment Gem sockets for major stat customization.',
+    weightBehavior: 'Light (0.10 – 0.30 kg)',
+    preferredBy: ['Paladins', 'Mages', 'Guild Officers', 'Collectors'],
+    primaryStatLabel: 'Arcane Power',
+  },
+  {
     id: 'forge_hammers',
     name: 'Forge Hammers & Tools',
     group: 'Trinkets & Forge Tools',
@@ -338,6 +366,9 @@ function getDefaultBasePowerAndVolume(typeId: EquipmentTypeId): { basePower: num
     case 'greaves': return { basePower: 22, baseVolume: 2.3 };
     case 'cloaks': return { basePower: 17, baseVolume: 1.1 };
     case 'jewelry': return { basePower: 20, baseVolume: 0.16 };
+    case 'rings': return { basePower: 4, baseVolume: 0.05 };
+    case 'bracelets': return { basePower: 5, baseVolume: 0.1 };
+    case 'necklaces': return { basePower: 6, baseVolume: 0.14 };
     case 'forge_hammers': return { basePower: 18, baseVolume: 2.2 };
     case 'pickaxes': return { basePower: 16, baseVolume: 2.4 };
   }
@@ -369,6 +400,9 @@ function computeStatCeilings(
     greaves: { Starter: 22, Apprentice: 44, Journeyman: 78, Veteran: 128, Master: 192, Mythic: 274 },
     cloaks: { Starter: 18, Apprentice: 38, Journeyman: 68, Veteran: 112, Master: 170, Mythic: 242 },
     jewelry: { Starter: 22, Apprentice: 44, Journeyman: 80, Veteran: 132, Master: 202, Mythic: 290 },
+    rings: { Starter: 6, Apprentice: 8, Journeyman: 10, Veteran: 14, Master: 20, Mythic: 28 },
+    bracelets: { Starter: 7, Apprentice: 9, Journeyman: 12, Veteran: 16, Master: 24, Mythic: 34 },
+    necklaces: { Starter: 8, Apprentice: 11, Journeyman: 14, Veteran: 18, Master: 26, Mythic: 38 },
     forge_hammers: { Starter: 20, Apprentice: 36, Journeyman: 56, Veteran: 82, Master: 112, Mythic: 148 },
     pickaxes: { Starter: 18, Apprentice: 48, Journeyman: 84, Veteran: 120, Master: 168, Mythic: 240 },
   };
@@ -386,7 +420,14 @@ function computeStatCeilings(
     ceilings.miningPowerMax = override?.miningPowerMax ?? primaryStatMax;
   } else if (typeId === 'forge_hammers') {
     ceilings.craftingSpeedMax = override?.craftingSpeedMax ?? primaryStatMax;
-  } else if (typeId === 'staves' || typeId === 'orbs' || typeId === 'jewelry') {
+  } else if (
+    typeId === 'staves' ||
+    typeId === 'orbs' ||
+    typeId === 'jewelry' ||
+    typeId === 'rings' ||
+    typeId === 'bracelets' ||
+    typeId === 'necklaces'
+  ) {
     ceilings.magicPowerMax = override?.magicPowerMax ?? primaryStatMax;
   } else if (
     typeId === 'shields' ||
@@ -3038,6 +3079,304 @@ const CATALOG_PATTERNS: Record<EquipmentTypeId, PatternSeed[]> = {
     },
   ],
 
+  // 20. RINGS — Start at Veteran tier (2–6 Gem Slots), minimal baseline stats until socketed
+  rings: [
+    {
+      name: 'Aether-Coil Signet Ring',
+      tier: 'Veteran',
+      silhouette: 'Signet Ring',
+      difficulty: 60,
+      setId: 'set_arcanist',
+      slots: [
+        { label: 'Precious Band', kind: 'metal', qty: 1 },
+        { label: 'Binding Gem', kind: 'gemstone', qty: 1 },
+        { label: 'Channeling Rune', kind: 'runic', qty: 1 },
+      ],
+      lore: 'Lightweight Veteran signet cast specifically with twin deep bezels to house Enchantment Gems.',
+      mechanicalNotes: 'Starts Veteran (2 Gem Slots) · Low Base Stats · Customize stats via Gem Altar.',
+      profile: { powerMult: 0.9 },
+    },
+    {
+      name: 'Bastion Ward Ring',
+      tier: 'Veteran',
+      silhouette: 'Signet Ring',
+      difficulty: 66,
+      slots: [
+        { label: 'Tempered Coil', kind: 'metal', qty: 2 },
+        { label: 'Focus Stone', kind: 'gemstone', qty: 1 },
+        { label: 'Monster Core', kind: 'monster_core', qty: 1 },
+      ],
+      lore: 'Sturdy Veteran ring designed to safely channel melee, defense, or mining Enchantment Gems.',
+      mechanicalNotes: 'Starts Veteran (2 Gem Slots) · Built for Gem Socketing · Negligible Weight.',
+      profile: { powerMult: 1.0 },
+    },
+    {
+      name: 'Archmage Astral Band',
+      tier: 'Master',
+      silhouette: 'Signet Ring',
+      difficulty: 86,
+      parentIndex: 0,
+      setId: 'set_arcanist',
+      slots: [
+        { label: 'Mithril Band', kind: 'metal', qty: 2 },
+        { label: 'Twin Bezels', kind: 'gemstone', qty: 2 },
+        { label: 'Arcane Rune', kind: 'runic', qty: 1 },
+      ],
+      lore: 'Master-forged quartet-bezel ring holding four Enchantment Gems in harmonic resonance.',
+      mechanicalNotes: 'Master Tier (4 Gem Slots) · Minimal Baseline · High Gem Amplification.',
+      profile: { powerMult: 1.05 },
+    },
+    {
+      name: 'Vanguard Sovereign Signet',
+      tier: 'Master',
+      silhouette: 'Signet Ring',
+      difficulty: 92,
+      parentIndex: 1,
+      setId: 'set_master_smith',
+      slots: [
+        { label: 'Adamant Ring', kind: 'metal', qty: 2 },
+        { label: 'Socket Settings', kind: 'gemstone', qty: 2 },
+        { label: 'Titan Core', kind: 'monster_core', qty: 1 },
+      ],
+      lore: 'Reinforced guild signet housing 4 Enchantment Gems to specialize Attack, Defense, or Craft Speed.',
+      mechanicalNotes: 'Master Tier (4 Gem Slots) · Zero Carry Burden · Socket-Driven Build.',
+      profile: { powerMult: 1.1 },
+    },
+    {
+      name: 'Chronos Prismatic Halo-Ring',
+      tier: 'Mythic',
+      silhouette: 'Signet Ring',
+      difficulty: 112,
+      parentIndex: 2,
+      setId: 'set_arcanist',
+      slots: [
+        { label: 'Celestial Rim', kind: 'metal', qty: 2 },
+        { label: 'Void Opal Prongs', kind: 'gemstone', qty: 2 },
+        { label: 'Chronos Core', kind: 'monster_core', qty: 1 },
+        { label: 'Infinity Script', kind: 'runic', qty: 1 },
+      ],
+      lore: 'Mythic six-prong band forged expressly as an apex vessel for up to six Lv IV Enchantment Gems.',
+      mechanicalNotes: 'Mythic Tier (6 Gem Slots) · Maximum Ring Socket Vessel.',
+      profile: { powerMult: 1.18 },
+    },
+    {
+      name: 'Abyssal Star-Forge Band',
+      tier: 'Mythic',
+      silhouette: 'Signet Ring',
+      difficulty: 118,
+      parentIndex: 3,
+      setId: 'set_master_smith',
+      slots: [
+        { label: 'Star-Iron Shank', kind: 'metal', qty: 2 },
+        { label: 'Crystal Housing', kind: 'gemstone', qty: 2 },
+        { label: 'Abyssal Core', kind: 'monster_core', qty: 1 },
+        { label: 'World Rune', kind: 'runic', qty: 1 },
+      ],
+      lore: 'Star-iron heirloom ring carrying six Enchantment Gem chambers with effortless wear.',
+      mechanicalNotes: 'Mythic Tier (6 Gem Slots) · Peak Stat Vessel at Gem Altar.',
+      profile: { powerMult: 1.24 },
+    },
+  ],
+
+  // 21. BRACELETS — Start at Veteran tier (2–6 Gem Slots), gem-focused stat amplification
+  bracelets: [
+    {
+      name: 'Runic Link Wristlet',
+      tier: 'Veteran',
+      silhouette: 'Core Brooch',
+      difficulty: 62,
+      setId: 'set_master_smith',
+      slots: [
+        { label: 'Articulated Links', kind: 'metal', qty: 2 },
+        { label: 'Wrist Gem', kind: 'gemstone', qty: 1 },
+        { label: 'Pulse Rune', kind: 'runic', qty: 1 },
+      ],
+      lore: 'Flexible Veteran chain wristlet built to mount two Enchantment Gems beside your weapon grip.',
+      mechanicalNotes: 'Starts Veteran (2 Gem Slots) · Low Base Stats · Designed for Gem Socketing.',
+      profile: { powerMult: 0.92 },
+    },
+    {
+      name: 'Ember-Cuff Bracelet',
+      tier: 'Veteran',
+      silhouette: 'Core Brooch',
+      difficulty: 68,
+      slots: [
+        { label: 'Forged Cuff', kind: 'metal', qty: 2 },
+        { label: 'Leather Lining', kind: 'hide', qty: 1 },
+        { label: 'Jewel Seat', kind: 'gemstone', qty: 1 },
+      ],
+      lore: 'Leather-lined Veteran cuff cradling dual gem sockets without restricting wrist speed.',
+      mechanicalNotes: 'Starts Veteran (2 Gem Slots) · Customize Stats via Enchantment Gems.',
+      profile: { powerMult: 1.0 },
+    },
+    {
+      name: 'Starlight Filigree Bangle',
+      tier: 'Master',
+      silhouette: 'Core Brooch',
+      difficulty: 88,
+      parentIndex: 0,
+      setId: 'set_arcanist',
+      slots: [
+        { label: 'Mithril Filigree', kind: 'metal', qty: 2 },
+        { label: 'Four-Gem Bezels', kind: 'gemstone', qty: 2 },
+        { label: 'Astral Rune', kind: 'runic', qty: 1 },
+      ],
+      lore: 'Masterwork silver filigree bracelet woven to cradle four Enchantment Gems seamlessly.',
+      mechanicalNotes: 'Master Tier (4 Gem Slots) · Minimal Baseline · High Gem Customization.',
+      profile: { powerMult: 1.06 },
+    },
+    {
+      name: 'Titan-Clasp War Bracer',
+      tier: 'Master',
+      silhouette: 'Core Brooch',
+      difficulty: 94,
+      parentIndex: 1,
+      setId: 'set_master_smith',
+      slots: [
+        { label: 'Adamant Clasp', kind: 'metal', qty: 3 },
+        { label: 'Scale Backing', kind: 'hide', qty: 1 },
+        { label: 'Gem Cradles', kind: 'gemstone', qty: 2 },
+        { label: 'Titan Core', kind: 'monster_core', qty: 1 },
+      ],
+      lore: 'Heavy-clasp Master bracelet built to bear four high-tier Combat, Defense, or Gathering gems.',
+      mechanicalNotes: 'Master Tier (4 Gem Slots) · Equip Alongside Rings & Necklaces.',
+      profile: { powerMult: 1.12 },
+    },
+    {
+      name: 'Void-Woven Armlet',
+      tier: 'Mythic',
+      silhouette: 'Core Brooch',
+      difficulty: 114,
+      parentIndex: 2,
+      setId: 'set_shadowstalker',
+      slots: [
+        { label: 'Void-Titanium Frame', kind: 'metal', qty: 3 },
+        { label: 'Shadow Weave', kind: 'hide', qty: 1 },
+        { label: 'Socket Array', kind: 'gemstone', qty: 2 },
+        { label: 'Eternity Rune', kind: 'runic', qty: 1 },
+      ],
+      lore: 'Shadow-threaded Mythic armlet offering six unobstructed chambers for apex Enchantment Gems.',
+      mechanicalNotes: 'Mythic Tier (6 Gem Slots) · Peak Stat Vessel.',
+      profile: { powerMult: 1.2 },
+    },
+    {
+      name: 'Celestial Sovereign Cuff',
+      tier: 'Mythic',
+      silhouette: 'Core Brooch',
+      difficulty: 120,
+      parentIndex: 3,
+      setId: 'set_master_smith',
+      slots: [
+        { label: 'Iridium Cuff', kind: 'metal', qty: 3 },
+        { label: 'Void Opals', kind: 'gemstone', qty: 2 },
+        { label: 'Chronos Core', kind: 'monster_core', qty: 1 },
+        { label: 'Sovereign Rune', kind: 'runic', qty: 1 },
+      ],
+      lore: 'Royal workshop cuff hosting six Enchantment Gems to push combat and crafting stats past limits.',
+      mechanicalNotes: 'Mythic Tier (6 Gem Slots) · Maximum Bracelet Socket Vessel.',
+      profile: { powerMult: 1.26 },
+    },
+  ],
+
+  // 22. NECKLACES — Start at Veteran tier (2–6 Gem Slots), gem-focused stat amplification
+  necklaces: [
+    {
+      name: 'Faceted Ward Pendant',
+      tier: 'Veteran',
+      silhouette: 'Chain Amulet',
+      difficulty: 64,
+      setId: 'set_arcanist',
+      slots: [
+        { label: 'Woven Chain', kind: 'metal', qty: 2 },
+        { label: 'Ward Bezel', kind: 'gemstone', qty: 1 },
+        { label: 'Binding Rune', kind: 'runic', qty: 1 },
+      ],
+      lore: 'Veteran chain pendant built as an empty twin-socket vessel ready for Enchantment Gems.',
+      mechanicalNotes: 'Starts Veteran (2 Gem Slots) · Low Base Stats · Boost via Gem Altar.',
+      profile: { powerMult: 0.94 },
+    },
+    {
+      name: 'Sunstone Relic Collar',
+      tier: 'Veteran',
+      silhouette: 'Rune Medallion',
+      difficulty: 70,
+      slots: [
+        { label: 'Cast Collar', kind: 'metal', qty: 2 },
+        { label: 'Pendant Gem', kind: 'gemstone', qty: 1 },
+        { label: 'Beast Core', kind: 'monster_core', qty: 1 },
+      ],
+      lore: 'Veteran relic collar housing two Enchantment Gem locks close to the wearer’s heart.',
+      mechanicalNotes: 'Starts Veteran (2 Gem Slots) · Customizable Stat Focus.',
+      profile: { powerMult: 1.0 },
+    },
+    {
+      name: 'Crimson Arcanum Choker',
+      tier: 'Master',
+      silhouette: 'Rune Medallion',
+      difficulty: 90,
+      parentIndex: 0,
+      setId: 'set_arcanist',
+      slots: [
+        { label: 'Mithril Collar', kind: 'metal', qty: 2 },
+        { label: 'Astral Bezels', kind: 'gemstone', qty: 2 },
+        { label: 'Arcane Script', kind: 'runic', qty: 2 },
+      ],
+      lore: 'Master Arcanum choker fitted with four balanced Gem chambers for spell or battle setups.',
+      mechanicalNotes: 'Master Tier (4 Gem Slots) · Minimal Baseline · High Gem Synergy.',
+      profile: { powerMult: 1.08 },
+    },
+    {
+      name: 'Vanguard Medallion Necklace',
+      tier: 'Master',
+      silhouette: 'Chain Amulet',
+      difficulty: 96,
+      parentIndex: 1,
+      setId: 'set_ashwarden',
+      slots: [
+        { label: 'Reinforced Links', kind: 'metal', qty: 3 },
+        { label: 'Socket Crest', kind: 'gemstone', qty: 2 },
+        { label: 'Drake Core', kind: 'monster_core', qty: 1 },
+      ],
+      lore: 'Commander’s medallion forged with four sockets for Vitality, Defense, and Attack gems.',
+      mechanicalNotes: 'Master Tier (4 Gem Slots) · Stacks with Rings & Bracelets.',
+      profile: { powerMult: 1.14 },
+    },
+    {
+      name: 'Prismatic Astral Torc',
+      tier: 'Mythic',
+      silhouette: 'Crown Circlet',
+      difficulty: 116,
+      parentIndex: 2,
+      setId: 'set_arcanist',
+      slots: [
+        { label: 'Star-Iron Torc', kind: 'metal', qty: 3 },
+        { label: 'Crystal Crown', kind: 'gemstone', qty: 2 },
+        { label: 'Phoenix Core', kind: 'monster_core', qty: 1 },
+        { label: 'Astral Rune', kind: 'runic', qty: 2 },
+      ],
+      lore: 'Mythic open-arc torc carrying six Enchantment Gem seats bathed in crystalline resonance.',
+      mechanicalNotes: 'Mythic Tier (6 Gem Slots) · Apex Necklace Stat Vessel.',
+      profile: { powerMult: 1.22 },
+    },
+    {
+      name: 'Primordial World-Core Torque',
+      tier: 'Mythic',
+      silhouette: 'Relic Talisman',
+      difficulty: 124,
+      parentIndex: 3,
+      setId: 'set_abyss_reaver',
+      slots: [
+        { label: 'Celestial Collar', kind: 'metal', qty: 3 },
+        { label: 'Void Opal Array', kind: 'gemstone', qty: 2 },
+        { label: 'Chronos Core', kind: 'monster_core', qty: 2 },
+        { label: 'World-Forge Rune', kind: 'runic', qty: 2 },
+      ],
+      lore: 'The pinnacle jewelry vessel of the realm: six Enchantment Gem chambers around a suspended core.',
+      mechanicalNotes: 'Mythic Tier (6 Gem Slots) · Ultimate Stat-Boosting Necklace.',
+      profile: { powerMult: 1.3 },
+    },
+  ],
+
   // 20. FORGE HAMMERS & TOOLS — Player & Blacksmith Speed % + Quality Bonus %
   forge_hammers: [
     {
@@ -3355,6 +3694,7 @@ function buildBlueprintCatalog(): Blueprint[] {
           effort,
           days,
           gold,
+          xpPoints: getBlueprintResearchXpCost(p.tier, isStarter),
           prerequisiteName: parentBp ? parentBp.name : null,
         },
         setId: p.setId ?? null,

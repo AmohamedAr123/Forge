@@ -64,6 +64,10 @@ import {
   rollGatheredMaterialPurity,
   type ShopMaterialPurityId,
 } from '../utils/materialPurity';
+import {
+  applyProgressionXpGain,
+  getBlueprintResearchXpCost,
+} from '../utils/progressionXp';
 
 export type TextureQuality = 'high' | 'performance';
 export type TimeSpeed = 0 | 1 | 2;
@@ -173,6 +177,7 @@ export interface ActiveResearchProject {
   requiredEffort: number;
   accumulatedEffort: number;
   goldPaid: number;
+  researchXpPaid: number;
   startedDay: number;
 }
 
@@ -235,12 +240,19 @@ export interface PlayerLoadout {
   armorId: string | null;
   offhandId: string | null;
   trinketId: string | null;
+  ringId: string | null;
+  braceletId: string | null;
+  necklaceId: string | null;
 }
 
 export interface PlayerXpState {
   mainXp: number;
   typeXp: Partial<Record<EquipmentTypeId, number>>;
   blueprintXp: Record<string, number>;
+  mainProgress: number;
+  typeProgress: Partial<Record<EquipmentTypeId, number>>;
+  blueprintProgress: Record<string, number>;
+  researchPoints: number;
   hammerTier: number;
 }
 
@@ -520,6 +532,19 @@ export function synthesizeRpgStatsForItem(
     };
   }
   if (category === 'magic') {
+    if (typeId === 'rings' || typeId === 'bracelets' || typeId === 'necklaces') {
+      const minimalPower = Math.max(3, Math.min(18, Math.round(power * 0.45)));
+      return {
+        maxDurability,
+        rpgStats: {
+          category: 'magic',
+          magicPower: minimalPower,
+          castSpeed: Math.max(2, Math.min(8, 2 + Math.round(qSpec.tierOrder * 0.65))),
+          manaCapacity: 8 + qSpec.tierOrder * 3,
+          manaRegen: Number((0.4 + qSpec.tierOrder * 0.2).toFixed(1)),
+        },
+      };
+    }
     return {
       maxDurability,
       rpgStats: {
@@ -627,6 +652,9 @@ export interface BlueprintResearchPrereqStatus {
   currentTypeXp: number;
   requiredTypeXp: number;
   typeXpOk: boolean;
+  currentResearchXp: number;
+  requiredResearchXp: number;
+  researchXpOk: boolean;
 }
 
 export function checkBlueprintResearchPrereqs(
@@ -655,6 +683,11 @@ export function checkBlueprintResearchPrereqs(
   const requiredTypeXp = bp.requiredTypeXpLevel;
   const typeXpOk = currentTypeXp >= requiredTypeXp;
 
+  const currentResearchXp = state.xp.researchPoints;
+  const requiredResearchXp =
+    bp.researchCost.xpPoints ?? getBlueprintResearchXpCost(bp.tier, bp.isStarter);
+  const researchXpOk = currentResearchXp >= requiredResearchXp;
+
   const reasons: string[] = [];
   if (!prereqUnlocked && prereqBlueprint) {
     reasons.push(`Unlock "${prereqBlueprint.name}" first`);
@@ -663,14 +696,17 @@ export function checkBlueprintResearchPrereqs(
     reasons.push(`Forge "${prereqBlueprint.name}" at ${requiredParentQuality}+ quality`);
   }
   if (!mainXpOk) {
-    reasons.push(`Main XP Lv ${requiredMainXp} (now ${currentMainXp})`);
+    reasons.push(`Main Lv ${requiredMainXp} (now ${currentMainXp})`);
   }
   if (!typeXpOk) {
-    reasons.push(`${bp.typeName} XP Lv ${requiredTypeXp} (now ${currentTypeXp})`);
+    reasons.push(`${bp.typeName} Lv ${requiredTypeXp} (now ${currentTypeXp})`);
+  }
+  if (!researchXpOk) {
+    reasons.push(`${requiredResearchXp} Research Exp (now ${currentResearchXp} RP)`);
   }
 
   return {
-    ok: prereqUnlocked && parentQualityMet && mainXpOk && typeXpOk,
+    ok: prereqUnlocked && parentQualityMet && mainXpOk && typeXpOk && researchXpOk,
     reason: reasons.length > 0 ? `Locked: ${reasons.join(' · ')}.` : null,
     prereqBlueprint,
     prereqUnlocked,
@@ -684,6 +720,9 @@ export function checkBlueprintResearchPrereqs(
     currentTypeXp,
     requiredTypeXp,
     typeXpOk,
+    currentResearchXp,
+    requiredResearchXp,
+    researchXpOk,
   };
 }
 
@@ -1003,7 +1042,7 @@ const CLASS_COMMISSION_CONFIG: Record<
     notes: ['Demands nimble, low-weight gear that keeps dodge and critical strike speed high.'],
   },
   Mage: {
-    typeIds: ['orbs', 'staves', 'jewelry', 'cloaks'],
+    typeIds: ['orbs', 'staves', 'jewelry', 'rings', 'bracelets', 'necklaces', 'cloaks'],
     titles: ['Crimson Arcanum Conduit', 'Spellweaver Focus Order', 'Elemental Channeling Request'],
     elements: ['Fire', 'Ice', 'Arcane', 'Lightning'],
     weightCapBase: 1.6,
@@ -1320,6 +1359,10 @@ function loadInitialGameState(): GameState {
         pickaxes: 10,
       },
       blueprintXp: {},
+      mainProgress: 0,
+      typeProgress: {},
+      blueprintProgress: {},
+      researchPoints: 16,
       hammerTier: 2,
     },
     materials,
@@ -1357,6 +1400,9 @@ function loadInitialGameState(): GameState {
       armorId: null,
       offhandId: null,
       trinketId: null,
+      ringId: null,
+      braceletId: null,
+      necklaceId: null,
     },
     endlessDepthUnlocked: 1,
     dailySalesTrack: 0,
@@ -1442,10 +1488,15 @@ function loadInitialGameState(): GameState {
 
         const parsedActiveResearch =
           parsed.activeResearch && validBpIds.has(parsed.activeResearch.blueprintId)
-            ? parsed.activeResearch
+            ? {
+                ...parsed.activeResearch,
+                researchXpPaid: parsed.activeResearch.researchXpPaid ?? 0,
+              }
             : null;
         const parsedQueue = Array.isArray(parsed.researchQueue)
-          ? parsed.researchQueue.filter((q) => validBpIds.has(q.blueprintId))
+          ? parsed.researchQueue
+              .filter((q) => validBpIds.has(q.blueprintId))
+              .map((q) => ({ ...q, researchXpPaid: q.researchXpPaid ?? 0 }))
           : [];
 
         const loadedGuildXp =
@@ -1465,6 +1516,19 @@ function loadInitialGameState(): GameState {
             mainXp: parsed.xp?.mainXp ?? baseState.xp.mainXp,
             typeXp: parsed.xp?.typeXp ?? baseState.xp.typeXp,
             blueprintXp: parsed.xp?.blueprintXp ?? {},
+            mainProgress: typeof parsed.xp?.mainProgress === 'number' ? parsed.xp.mainProgress : 0,
+            typeProgress:
+              parsed.xp?.typeProgress && typeof parsed.xp.typeProgress === 'object'
+                ? parsed.xp.typeProgress
+                : {},
+            blueprintProgress:
+              parsed.xp?.blueprintProgress && typeof parsed.xp.blueprintProgress === 'object'
+                ? parsed.xp.blueprintProgress
+                : {},
+            researchPoints:
+              typeof parsed.xp?.researchPoints === 'number'
+                ? Math.max(0, Math.floor(parsed.xp.researchPoints))
+                : Math.max(16, 16 + Math.max(0, (parsed.xp?.mainXp ?? 14) - 14) * 12),
             hammerTier: Math.max(1, Math.min(10, parsed.xp?.hammerTier ?? baseState.xp.hammerTier)),
           },
           materials: loadedMaterials,
@@ -1512,7 +1576,10 @@ function loadInitialGameState(): GameState {
           completedContractIds: Array.isArray(parsed.completedContractIds)
             ? parsed.completedContractIds
             : [],
-          playerLoadout: parsed.playerLoadout ?? baseState.playerLoadout,
+          playerLoadout: {
+            ...baseState.playerLoadout,
+            ...(parsed.playerLoadout ?? {}),
+          },
           endlessDepthUnlocked:
             typeof parsed.endlessDepthUnlocked === 'number' ? parsed.endlessDepthUnlocked : 1,
           dailySalesTrack: typeof parsed.dailySalesTrack === 'number' ? parsed.dailySalesTrack : 0,
@@ -1589,6 +1656,7 @@ export type GameAction =
       name: string;
       requiredEffort: number;
       goldCost: number;
+      researchXpCost?: number;
     }
   | { type: 'CANCEL_RESEARCH'; blueprintId: string }
   | {
@@ -1791,6 +1859,7 @@ function advanceSingleDay(state: GameState, extraSalesGold = 0): GameState {
 
   // 4b. Advance Active Squad Expeditions by 14h on Day End
   let nextVault = state.gearVault;
+  const nextGemInventory = { ...state.gemInventory };
   let nextGuildXp = state.guildXp;
   let nextFame = state.fame;
   let nextLastDetailedReport = state.lastDetailedExpeditionReport;
@@ -1821,6 +1890,11 @@ function advanceSingleDay(state: GameState, extraSalesGold = 0): GameState {
     });
     for (const drop of report.totalLoot) {
       addMaterialUnits(nextMaterials, nextPurities, drop.materialId, drop.qty, drop.purity);
+    }
+    if (report.totalGems) {
+      for (const gDrop of report.totalGems) {
+        addGemUnits(nextGemInventory, gDrop.gemId, gDrop.level, gDrop.qty);
+      }
     }
     expeditionIncomeEstimate += report.estimatedLootValueGold;
     nextGuildXp += report.guildXpGained;
@@ -1910,6 +1984,7 @@ function advanceSingleDay(state: GameState, extraSalesGold = 0): GameState {
     dailyNpcGifts: {},
     materials: nextMaterials,
     materialPurities: nextPurities,
+    gemInventory: nextGemInventory,
     unlockedBlueprintIds: nextUnlocked,
     activeResearch: nextActiveResearch,
     researchQueue: nextQueue,
@@ -2019,7 +2094,8 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       }
       const prereqs = checkBlueprintResearchPrereqs(bp, state);
       if (!prereqs.ok) return state;
-      if (state.gold < action.goldCost) return state;
+      const rpCost = action.researchXpCost ?? prereqs.requiredResearchXp;
+      if (state.gold < action.goldCost || state.xp.researchPoints < rpCost) return state;
 
       const project: ActiveResearchProject = {
         blueprintId: action.blueprintId,
@@ -2027,12 +2103,17 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         requiredEffort: Math.max(12, action.requiredEffort),
         accumulatedEffort: 0,
         goldPaid: action.goldCost,
+        researchXpPaid: rpCost,
         startedDay: state.day,
       };
 
       return {
         ...state,
         gold: Math.max(0, state.gold - action.goldCost),
+        xp: {
+          ...state.xp,
+          researchPoints: Math.max(0, state.xp.researchPoints - rpCost),
+        },
         activeResearch: state.activeResearch ? state.activeResearch : project,
         researchQueue: state.activeResearch
           ? [...state.researchQueue, project]
@@ -2043,19 +2124,29 @@ function gameReducer(state: GameState, action: GameAction): GameState {
     case 'CANCEL_RESEARCH': {
       if (state.activeResearch?.blueprintId === action.blueprintId) {
         const refund = Math.round(state.activeResearch.goldPaid * 0.5);
+        const rpRefund = Math.round((state.activeResearch.researchXpPaid ?? 0) * 0.5);
         const [nextActive, ...restQueue] = state.researchQueue;
         return {
           ...state,
           gold: state.gold + refund,
+          xp: {
+            ...state.xp,
+            researchPoints: state.xp.researchPoints + rpRefund,
+          },
           activeResearch: nextActive ?? null,
           researchQueue: restQueue,
         };
       }
       const queued = state.researchQueue.find((q) => q.blueprintId === action.blueprintId);
       if (!queued) return state;
+      const rpRefund = Math.round((queued.researchXpPaid ?? 0) * 0.8);
       return {
         ...state,
         gold: state.gold + Math.round(queued.goldPaid * 0.8),
+        xp: {
+          ...state.xp,
+          researchPoints: state.xp.researchPoints + rpRefund,
+        },
         researchQueue: state.researchQueue.filter((q) => q.blueprintId !== action.blueprintId),
       };
     }
@@ -2167,8 +2258,6 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         return g;
       });
 
-      const prevTypeXp = state.xp.typeXp[action.typeId] ?? 0;
-      const prevBpXp = state.xp.blueprintXp[action.blueprintId] ?? 0;
       const forgedOrder =
         !action.freeTestMode && action.vaultItem.qualityClass !== 'Ruined'
           ? getQualityTierOrder(action.vaultItem.qualityClass)
@@ -2184,6 +2273,14 @@ function gameReducer(state: GameState, action: GameAction): GameState {
             }
           : state.forgedBlueprintMaxQuality;
 
+      const xpApplied = applyProgressionXpGain(state.xp, {
+        typeId: action.typeId,
+        blueprintId: action.blueprintId,
+        mainRawXp: action.mainXpGain,
+        typeRawXp: action.typeXpGain,
+        blueprintRawXp: action.blueprintXpGain,
+      });
+
       const nextGuildXp = state.guildXp + (action.freeTestMode ? 0 : 14);
       return {
         ...state,
@@ -2195,15 +2292,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         forgedBlueprintMaxQuality: nextForgedMax,
         gearVault: [action.vaultItem, ...nextVaultBase],
         xp: {
-          mainXp: Math.min(200, state.xp.mainXp + action.mainXpGain),
-          typeXp: {
-            ...state.xp.typeXp,
-            [action.typeId]: Math.min(200, prevTypeXp + action.typeXpGain),
-          },
-          blueprintXp: {
-            ...state.xp.blueprintXp,
-            [action.blueprintId]: Math.min(150, prevBpXp + action.blueprintXpGain),
-          },
+          ...xpApplied.nextXp,
           hammerTier: Math.max(
             state.xp.hammerTier,
             action.newHammerTier ? Math.min(10, action.newHammerTier) : state.xp.hammerTier
@@ -2231,6 +2320,9 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         armorId: state.playerLoadout.armorId === action.gearId ? null : state.playerLoadout.armorId,
         offhandId: state.playerLoadout.offhandId === action.gearId ? null : state.playerLoadout.offhandId,
         trinketId: state.playerLoadout.trinketId === action.gearId ? null : state.playerLoadout.trinketId,
+        ringId: state.playerLoadout.ringId === action.gearId ? null : state.playerLoadout.ringId,
+        braceletId: state.playerLoadout.braceletId === action.gearId ? null : state.playerLoadout.braceletId,
+        necklaceId: state.playerLoadout.necklaceId === action.gearId ? null : state.playerLoadout.necklaceId,
       };
 
       const updated: GameState = {
@@ -2822,6 +2914,23 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         equippedArmorId: w.equippedArmorId === gear.id ? null : w.equippedArmorId,
       }));
 
+      const nextLoadout: PlayerLoadout = {
+        weaponId: state.playerLoadout.weaponId === gear.id ? null : state.playerLoadout.weaponId,
+        armorId: state.playerLoadout.armorId === gear.id ? null : state.playerLoadout.armorId,
+        offhandId: state.playerLoadout.offhandId === gear.id ? null : state.playerLoadout.offhandId,
+        trinketId: state.playerLoadout.trinketId === gear.id ? null : state.playerLoadout.trinketId,
+        ringId: state.playerLoadout.ringId === gear.id ? null : state.playerLoadout.ringId,
+        braceletId: state.playerLoadout.braceletId === gear.id ? null : state.playerLoadout.braceletId,
+        necklaceId: state.playerLoadout.necklaceId === gear.id ? null : state.playerLoadout.necklaceId,
+      };
+
+      const xpContract = applyProgressionXpGain(state.xp, {
+        typeId: gear.typeId,
+        blueprintId: gear.blueprintId,
+        mainRawXp: 24,
+        typeRawXp: 12,
+      });
+
       const nextGuildXp = state.guildXp + 90 + contract.minQualityTier * 28;
       return {
         ...state,
@@ -2830,6 +2939,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         fame: state.fame + contract.rewardFame,
         guildXp: nextGuildXp,
         guildLevel: getGuildLevelFromXp(nextGuildXp),
+        xp: xpContract.nextXp,
         guildStandings: nextStandings,
         completedContractIds: state.completedContractIds.includes(contract.id)
           ? state.completedContractIds
@@ -2840,6 +2950,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
           ...f,
           displayedGearIds: f.displayedGearIds.map((id) => (id === gear.id ? '' : id)),
         })),
+        playerLoadout: nextLoadout,
       };
     }
 
@@ -2880,6 +2991,9 @@ function gameReducer(state: GameState, action: GameAction): GameState {
           : g
       );
       const nextGuildXp = state.guildXp + (action.guildXpGain ?? (action.victory ? 32 : 8));
+      const xpApplied = action.victory
+        ? applyProgressionXpGain(state.xp, { mainRawXp: 22 })
+        : { nextXp: state.xp };
 
       return {
         ...state,
@@ -2887,6 +3001,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         fame: state.fame + action.fameReward,
         guildXp: nextGuildXp,
         guildLevel: getGuildLevelFromXp(nextGuildXp),
+        xp: xpApplied.nextXp,
         materials: nextMaterials,
         materialPurities: nextPurities,
         gemInventory: nextGemInventory,
@@ -3035,6 +3150,22 @@ function gameReducer(state: GameState, action: GameAction): GameState {
 
       const commGuildXp = nowCompleted ? 45 + comm.minQualityTier * 15 : 16;
       const nextGuildXp = state.guildXp + commGuildXp;
+      const xpDelivery = applyProgressionXpGain(state.xp, {
+        typeId: item.typeId,
+        blueprintId: item.blueprintId,
+        mainRawXp: nowCompleted ? 28 : 12,
+        typeRawXp: 14,
+        blueprintRawXp: 8,
+      });
+      const nextLoadout: PlayerLoadout = {
+        weaponId: state.playerLoadout.weaponId === item.id ? null : state.playerLoadout.weaponId,
+        armorId: state.playerLoadout.armorId === item.id ? null : state.playerLoadout.armorId,
+        offhandId: state.playerLoadout.offhandId === item.id ? null : state.playerLoadout.offhandId,
+        trinketId: state.playerLoadout.trinketId === item.id ? null : state.playerLoadout.trinketId,
+        ringId: state.playerLoadout.ringId === item.id ? null : state.playerLoadout.ringId,
+        braceletId: state.playerLoadout.braceletId === item.id ? null : state.playerLoadout.braceletId,
+        necklaceId: state.playerLoadout.necklaceId === item.id ? null : state.playerLoadout.necklaceId,
+      };
       return {
         ...state,
         gold: state.gold + totalGoldEarned,
@@ -3042,11 +3173,13 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         fame: state.fame + totalFameGain,
         guildXp: nextGuildXp,
         guildLevel: getGuildLevelFromXp(nextGuildXp),
+        xp: xpDelivery.nextXp,
         gearVault: state.gearVault.filter((g) => g.id !== item.id),
         shopFurniture: state.shopFurniture.map((f) => ({
           ...f,
           displayedGearIds: f.displayedGearIds.map((id) => (id === item.id ? '' : id)),
         })),
+        playerLoadout: nextLoadout,
         activeCustomer: {
           ...comm,
           deliveredGearIds: nextDelivered,
@@ -3602,8 +3735,15 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
         }
         const focusScale = Math.max(0.65, Math.min(1.25, 1 - synergies.researchBonusPct / 150));
         const goldCost = bp.isStarter ? 0 : Math.max(5, Math.round(bp.researchCost.gold * focusScale));
+        const rpCost = prereqs.requiredResearchXp;
         if (state.gold < goldCost) {
           return { ok: false, message: `Need ${goldCost}g to fund research for ${bp.name}.` };
+        }
+        if (state.xp.researchPoints < rpCost) {
+          return {
+            ok: false,
+            message: `Need ${rpCost} Research Exp (RP) to research ${bp.name} (you have ${state.xp.researchPoints} RP).`,
+          };
         }
         dispatch({
           type: 'START_RESEARCH',
@@ -3611,13 +3751,15 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
           name: bp.name,
           requiredEffort: bp.researchCost.effort,
           goldCost,
+          researchXpCost: rpCost,
         });
         const estDays = Math.max(1, Math.ceil(bp.researchCost.effort / dailyResearchEffortPerDay));
+        const costNote = rpCost > 0 ? `${goldCost}g + ${rpCost} RP` : `${goldCost}g`;
         return {
           ok: true,
           message: state.activeResearch
-            ? `Queued ${bp.name} (${goldCost}g paid · ~${estDays}d at ${dailyResearchEffortPerDay} effort/day).`
-            : `Started researching ${bp.name} (${goldCost}g paid · ~${estDays}d at ${dailyResearchEffortPerDay} effort/day).`,
+            ? `Queued ${bp.name} (${costNote} paid · ~${estDays}d at ${dailyResearchEffortPerDay} effort/day).`
+            : `Started researching ${bp.name} (${costNote} paid · ~${estDays}d at ${dailyResearchEffortPerDay} effort/day).`,
         };
       },
       cancelResearch: (blueprintId) => dispatch({ type: 'CANCEL_RESEARCH', blueprintId }),

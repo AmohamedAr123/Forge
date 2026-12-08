@@ -10,6 +10,7 @@ import {
   gemStorageKey,
   getGemGoldValue,
   getMaxGemSlotsForTier,
+  MOB_GEM_TIER_ODDS,
   parseGemStorageKey,
 } from '../data/enchantmentGems';
 import { useGameState, type VaultGearItem } from '../context/GameStateContext';
@@ -179,8 +180,19 @@ export function GemAltarModal({ onClose }: GemAltarModalProps) {
             </button>
           </div>
           <span className="text-[11px] font-mono text-stone-400">
-            Rare Mob-Only Drops · Never Sold in Shops
+            Rare Mob-Only Drops · Mobs ({MOB_GEM_TIER_ODDS.mob.lv1}% / {MOB_GEM_TIER_ODDS.mob.lv2}% /{' '}
+            {MOB_GEM_TIER_ODDS.mob.lv3}% / {MOB_GEM_TIER_ODDS.mob.lv4}% Lv I–IV) · Bosses (
+            {MOB_GEM_TIER_ODDS.boss.lv1}% / {MOB_GEM_TIER_ODDS.boss.lv2}% /{' '}
+            {MOB_GEM_TIER_ODDS.boss.lv3}% / {MOB_GEM_TIER_ODDS.boss.lv4}%)
           </span>
+        </div>
+        <div className="px-4 py-1.5 bg-[#121622] border-b border-fuchsia-500/15 text-[11px] text-stone-300 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <span>
+            <strong className="text-fuchsia-300">Tip:</strong> Forge{' '}
+            <strong className="text-stone-100">Rings, Bracelets, &amp; Necklaces</strong> (start at
+            Veteran) and socket Enchantment Gems to stack any RPG stat.
+          </span>
+          <span className="font-mono text-[10px] text-amber-300">2 Identical Gems → +1 Level</span>
         </div>
 
         {feedback && (

@@ -44,14 +44,14 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
   },
   {
     id: 'dict_three_tier_xp',
-    term: 'Three-Tier Experience',
+    term: 'Three-Tier Experience & Research Exp Points (RP)',
     category: 'Forging & Risk',
-    shortTag: 'Main · Type · Blueprint',
+    shortTag: 'Main > Type > Blueprint',
     definition:
-      'Your smithing mastery grows across three independent pools: Main XP (global forge intuition, cap 200), Type XP (21 separate weapon, armor, pickaxe, and tool tracks, cap 200 each), and Blueprint XP (muscle memory on one exact pattern, cap 150). Advancing all three shrinks Slag risk and unlocks higher Quality tiers.',
+      'Your smithing mastery grows across three independent tracks with escalating leveling difficulty: Main Level (global forge intuition, hardest to level, cap 200), Type Level (24 separate weapon, armor, accessory, pickaxe, and tool tracks, medium difficulty, cap 200), and Blueprint Level (muscle memory on one pattern, fastest to level, cap 150). Every level-up also grants Research Experience Points (RP) scaled by difficulty: Main +12 RP, Type +5 RP, and Blueprint +2 RP.',
     formulaOrRule:
-      'Type XP weighs heaviest (0.75×) in Readiness, while Blueprint XP directly boosts Trait Awakening odds.',
-    relatedTerms: ['Readiness Delta', 'Blueprint Research', 'Ruined / Slag'],
+      'XP Req Next Lv: Main (120+24×Lv) > Type (45+11×Lv) > Blueprint (16+5×Lv) · Level-Up Grant: +12 / +5 / +2 RP.',
+    relatedTerms: ['Readiness Delta', 'Research Workstation, Queue & Tech Tree', 'Ruined / Slag'],
   },
   {
     id: 'dict_uncertainty',
@@ -145,12 +145,12 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     id: 'dict_research',
     term: 'Research Workstation, Queue & Tech Tree',
     category: 'Forging & Risk',
-    shortTag: '21 Branches × 6 Tiers',
+    shortTag: '24 Branches × Gold & RP',
     definition:
-      'You begin with 5 Starter Blueprints and can unlock the full hand-crafted blueprint tree across 21 equipment branches through the interactive Research Workstation Tech Tree (inside the 3D Drafting Desk or Blueprints view). Each branch maps Starter → Apprentice → Journeyman → Veteran → Master → Mythic prerequisites gated by Main XP, Type XP, and forging parent tiers at Rare+/Epic+. Starting research pays Gold up front and fills Effort day-by-day without instant time-skips.',
+      'You begin with 5 Starter Blueprints and unlock the full blueprint tree across 24 equipment branches (including Veteran+ Rings, Bracelets & Necklaces) through the Research Workstation Tech Tree (3D Drafting Desk or Blueprints view). Non-starter nodes require Main/Type Levels, parent Rare+/Epic+ mastery, Gold, and Research Experience Points (RP: 4 RP Apprentice → 42 RP Mythic) earned by leveling up. Effort advances day-by-day without instant time-skips.',
     formulaOrRule:
-      'Effort/Day = (18 × DeskFocus) + Blacksmith Staff Effort + (Crimson Arcanum Standing × 0.2) · Cancel refunds 50% (Active) / 80% (Queued).',
-    relatedTerms: ['Workshop Floor Layout', 'Daily Upkeep', 'Five Guilds'],
+      'Effort/Day = (18 × DeskFocus) + Blacksmith Effort + (Arcanum × 0.2) · Cancel refunds 50% Gold & RP (Active) / 80% (Queued).',
+    relatedTerms: ['Three-Tier Experience & Research Exp Points (RP)', 'Workshop Floor Layout', 'Daily Upkeep'],
   },
   {
     id: 'dict_workshop_synergies',
@@ -288,6 +288,17 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
       'Density ≤ 0.72 = Speed & Crit bonus · Density ≥ 1.10 = Durability & Armor Pen bonus.',
     relatedTerms: ['Physical Item Weight', 'Crucible Alloy Smelting', 'Buyer-Fit Pricing'],
   },
+  {
+    id: 'dict_enchantment_gems',
+    term: 'Enchantment Gems (Lv I–IV) & Gemcutting Altar',
+    category: 'Materials & Effects',
+    shortTag: '25 RPG Stats · Mob Drops Only',
+    definition:
+      'Every RPG stat has a dedicated Enchantment Gem across 4 upgradeable levels (Lv I–IV), never sold in town shops. Slaying biome mobs and bosses can rarely drop gems directly at Lv I–IV—higher tiers are dramatically rarer (Mobs: 91% Lv I, 7.5% Lv II, 1.3% Lv III, 0.2% Lv IV; Bosses: 74% Lv I, 20% Lv II, 5% Lv III, 1% Lv IV). Place the Arcane Gemcutting & Socketing Altar from Borin’s Furniture Shop to merge 2 identical gems (+1 Lv) and socket Veteran (2), Master (4), or Mythic (6) crafted gear.',
+    formulaOrRule:
+      'Socket Caps: Veteran = 2 · Master = 4 · Mythic = 6 · Merge Cost = 2 Identical Gems of Level N → 1 Gem of Level N+1.',
+    relatedTerms: ['Rings, Bracelets & Necklaces (Veteran+ Gem Vessels)', 'Player Loadout, 16 Biomes & Biome Travel Store', 'Classic RPG Item Stats (6 Categories)'],
+  },
 
   // =========================================================================
   // COMBAT & WEIGHT
@@ -298,76 +309,32 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'Combat & Weight',
     shortTag: 'Intuitive Itemization',
     definition:
-      'Every forged piece rolls clear RPG stats matching its category: Weapons (Attack Power, Attack Speed, Crit %, Crit Dmg %, Armor Pen, Range); Magic Focuses (Magic Power, Cast Speed, Mana Cap & Regen); Armor (Defense, Magic Resist, Max HP, Dodge/Move %); Shields (Defense, Block % & Block Power); Pickaxes (Mining Power, Gather Yield %, Rare Drop %); Forge Hammers (Crafting Speed %, Quality Bonus %).',
+      'Every forged piece rolls clear RPG stats matching its category: Weapons (Attack Power, Attack Speed, Crit %, Crit Dmg %, Armor Pen, Range); Magic Focuses (Magic Power, Cast Speed, Mana Cap & Regen); Armor (Defense, Magic Resist, Max HP, Dodge/Move %); Shields (Defense, Block % & Block Power); Pickaxes (Mining Power, Gather Yield %, Rare Drop %); Forge Hammers (Crafting Speed %, Quality Bonus %). Veteran+ gear and Rings/Bracelets/Necklaces can also socket any of the 25 Enchantment Gems.',
     formulaOrRule:
-      'Weapon DPS = AttackPower × AttackSpeed × CritFactor · Pickaxes & Hammers power crew productivity.',
-    relatedTerms: ['Physical Item Weight', 'Mining Pickaxes', 'Forge Hammers'],
+      'Weapon DPS = AttackPower × AttackSpeed × CritFactor · Socketed Gems directly augment any matching stat & gold value.',
+    relatedTerms: ['Enchantment Gems (Lv I–IV) & Gemcutting Altar', 'Rings, Bracelets & Necklaces (Veteran+ Gem Vessels)', 'Physical Item Weight'],
   },
   {
-    id: 'dict_weight',
-    term: 'Physical Item Weight (kg)',
+    id: 'dict_gem_accessories',
+    term: 'Rings, Bracelets & Necklaces (Veteran+ Gem Vessels)',
     category: 'Combat & Weight',
-    shortTag: 'Density × Geometry',
+    shortTag: '3 Equippable Accessory Slots',
     definition:
-      'Every item’s Weight equals its slotted material densities × blueprint unit quantities × blueprint volume (shifted further by Thin-Edge). Light builds swing faster, cast quicker, boost Light Armor Dodge %, and win Shadow Syndicate / Rogue contracts; heavy builds pack poise and durability.',
+      'Rings, Bracelets, and Necklaces are dedicated stat-customization vessels whose blueprints begin strictly at Veteran tier (2 gem slots), ascending through Master (4 slots) and Mythic (6 slots). When forged, they roll minimal innate baseline stats (3–16 Magic Power) so their true power comes from socketing Enchantment Gems at the Gemcutting Altar. You can wear a Ring, Bracelet, and Necklace simultaneously in your 7-slot Player Loadout.',
     formulaOrRule:
-      'Weight alters Weapon Speed (±0.45/s), Cast Speed, Armor Dodge %, and Rogue vs Warrior buyer bonuses.',
-    relatedTerms: ['Featherweight Balance', 'Buyer-Fit Pricing', 'Guild Contracts'],
-  },
-  {
-    id: 'dict_durability_repair',
-    term: 'Gear Durability & Workshop Repair',
-    category: 'Combat & Weight',
-    shortTag: 'Maintenance Loop',
-    definition:
-      'Equipment spawns at full Durability (scaled by Difficulty, dense materials, and Quality tier). Paid Worker Expeditions (-8 Cautious / -14 Deep), Biome runs, and Blacksmith Hammer crafting (-4 per forge) wear gear down. Any item at 0 Durability loses all worker and combat stats until repaired in the Vault or Crew Roster.',
-    formulaOrRule:
-      'Repair Cost = max(5g, round(MissingDurability × 0.45 + MaterialCost × 0.12)).',
-    relatedTerms: ['Paid Worker Expeditions', 'Gear Feedback Loop', 'Finished Gear Vault'],
-  },
-  {
-    id: 'dict_forge_hammer',
-    term: 'Forge Hammers & Blacksmith Tools',
-    category: 'Combat & Weight',
-    shortTag: 'Equippable Craft Tools',
-    definition:
-      'One of the 21 craftable equipment types. Forging higher-tier Hammers raises your personal Hammer Tier (+4.5 Readiness and +3.2 Quality Score per tier) AND lets you equip crafted Hammers onto hired Blacksmiths to grant Crafting Speed %, Quality Bonus %, and bonus daily Research Effort.',
-    formulaOrRule:
-      'Each Blacksmith Hammer adds +20% of its Crafting Speed % directly to daily Blueprint Research Effort.',
-    relatedTerms: ['Readiness Delta', 'Four Employee Classes', 'Gear Feedback Loop'],
-  },
-  {
-    id: 'dict_pickaxes',
-    term: 'Mining Pickaxes & Miner Gear',
-    category: 'Combat & Weight',
-    shortTag: '21st Equipment Track',
-    definition:
-      'A dedicated craftable tool category built specifically to equip your hired Miners. Pickaxes roll Mining Power (required to beat Vein Hardness thresholds), Gather Yield % (multiplies ore/coal/gem haul quantities), and Rare Drop Chance % (stacks directly with zone base odds and Tracking Pity).',
-    formulaOrRule:
-      'Miner Gear Score = Pickaxe Mining Power + (Equipped Armor Defense × 0.45).',
-    relatedTerms: ['Paid Worker Expeditions', '3-Factor Expedition Odds', 'Gear Durability'],
-  },
-  {
-    id: 'dict_sets',
-    term: 'Equipment Sets & Set Pedestals',
-    category: 'Combat & Weight',
-    shortTag: 'Combat + Collector Synergy',
-    definition:
-      'Veteran, Master, and Mythic blueprints can belong to 6 named Sets (Ashwarden’s Panoply, Frostbite Vanguard, Shadowstalker’s Regalia, Astral Sovereign Focus, Grand Artificer’s Harness, Abyssal Sovereign Arsenal). Wearing 2–5 pieces triggers combat bonuses; placing sets on Shop Set Pedestals attracts wealthy Guild collectors for +75% to +150% premiums.',
-    formulaOrRule:
-      'Set pieces belong to specific equipment types (e.g. Spears, Shields, Chestplates & Helmets for Ashwarden).',
-    relatedTerms: ['Workshop Floor Layout', 'Grand Forge Auction', 'Player Loadout & Biome Combat'],
+      'Unlocked at Veteran/Master/Mythic only · Equip Ring + Bracelet + Necklace together for Solo Biomes, Forge Luck & Combat Power.',
+    relatedTerms: ['Enchantment Gems (Lv I–IV) & Gemcutting Altar', 'Player Loadout, 16 Biomes & Biome Travel Store', 'Luck & Quality Breakthroughs'],
   },
   {
     id: 'dict_personal_combat',
     term: 'Player Loadout, 16 Biomes & Biome Travel Store',
     category: 'Combat & Weight',
-    shortTag: 'Wayfarer Portal & Raids',
+    shortTag: '7 Gear Slots · Wayfarer Portal',
     definition:
-      'Equip your own forged Weapon/Focus, Armor, Pickaxe, and Offhand/Trinket and visit the Wayfarer’s Biome Travel Gate ([J] or Town Plaza South-East) to personally raid any unlocked realm across all 16 Biomes (Tier I Borderlands through Tier IV Astral/World-Forge). Choose Hunting, Mining, or Balanced Raid focus, pack Hazard Counter-Supplies to avoid terrain penalties, and check your Atk/Def/Mining/Pen against biome thresholds before departure.',
+      'Equip your forged Weapon/Staff, Body Armor, Offhand, Legacy Trinket, plus Ring, Bracelet, and Necklace across 7 Player Loadout slots and visit the Wayfarer’s Biome Travel Gate ([J] or Town Plaza South-East) to raid all 16 Biomes (Guild Lv 1–44+). Slaying biome mobs and bosses awards Materials (across 6 Purity grades), Gold, Fame, Main XP, and scarce Lv I–IV Enchantment Gems.',
     formulaOrRule:
-      '16 Biomes (Guild Lv 1–44+) · Personal Raids award Materials, Gold, Fame, and Guild XP while wearing equipped Durability.',
-    relatedTerms: ['Classic RPG Item Stats (6 Categories)', '16 World Biomes & Hazard Counter-Supplies', 'Paid Worker Expeditions & Risk Stances'],
+      '7 Loadout Slots contribute Atk/Mag, Def, Armor Pen, Mining Power & Rare Drop % · Bosses have boosted Lv II–IV Gem drop weights.',
+    relatedTerms: ['Rings, Bracelets & Necklaces (Veteran+ Gem Vessels)', 'Enchantment Gems (Lv I–IV) & Gemcutting Altar', 'Paid Worker Expeditions'],
   },
 
   // =========================================================================

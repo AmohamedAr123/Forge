@@ -204,18 +204,39 @@ function buildMiniCraftedGearMesh(
   );
 
   const t = gear.typeId;
-  if (t === 'orbs' || t === 'staves' || t === 'jewelry') {
+  if (
+    t === 'orbs' ||
+    t === 'staves' ||
+    t === 'jewelry' ||
+    t === 'rings' ||
+    t === 'bracelets' ||
+    t === 'necklaces'
+  ) {
     if (t === 'staves') {
       const shaft = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.02, 0.024, 0.72, 8)), mats.timberMat);
       shaft.rotation.z = 0.25;
       const orb = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.09, 1)), accentMat);
       orb.position.set(-0.08, 0.34, 0);
       g.add(shaft, orb);
-    } else if (t === 'jewelry') {
-      const ring = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.11, 0.025, 8, 18)), mats.brassMat);
+    } else if (t === 'rings') {
+      const band = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.075, 0.02, 8, 18)), mats.brassMat);
+      band.position.y = 0.12;
+      band.rotation.x = Math.PI / 3;
+      const crown = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.042, 0)), accentMat);
+      crown.position.y = 0.19;
+      g.add(band, crown);
+    } else if (t === 'bracelets') {
+      const cuff = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.115, 0.115, 0.07, 16, 1, true)), mats.brassMat);
+      cuff.position.y = 0.13;
+      const gem = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.045, 0)), accentMat);
+      gem.position.set(0, 0.13, 0.12);
+      g.add(cuff, gem);
+    } else if (t === 'jewelry' || t === 'necklaces') {
+      const ring = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.125, 0.022, 8, 18)), mats.brassMat);
+      ring.position.y = 0.16;
       ring.rotation.x = Math.PI / 3;
-      const gem = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.055, 0)), accentMat);
-      gem.position.y = 0.1;
+      const gem = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.058, 0)), accentMat);
+      gem.position.set(0, 0.08, 0.06);
       g.add(ring, gem);
     } else {
       const orb = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.14, 1)), accentMat);

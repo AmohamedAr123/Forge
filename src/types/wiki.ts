@@ -29,6 +29,9 @@ export type EquipmentTypeId =
   | 'greaves'
   | 'cloaks'
   | 'jewelry'
+  | 'rings'
+  | 'bracelets'
+  | 'necklaces'
   | 'forge_hammers'
   | 'pickaxes';
 
@@ -101,6 +104,7 @@ export interface ResearchCost {
   effort: number;
   days: number;
   gold: number;
+  xpPoints: number;
   prerequisiteName: string | null;
 }
 

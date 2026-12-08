@@ -162,6 +162,10 @@ export function ResearchTechTree({
                 ) · Upkeep:{' '}
                 <span className="font-mono text-amber-300">
                   {dailyWageTotal + dailyHearthUpkeep.goldCost}g/d
+                </span>{' '}
+                · Research Exp Pool:{' '}
+                <span className="font-mono text-fuchsia-300 font-semibold">
+                  {state.xp.researchPoints} RP
                 </span>
               </p>
             </div>
@@ -197,7 +201,7 @@ export function ResearchTechTree({
                 <button
                   onClick={() => {
                     cancelResearch(state.activeResearch!.blueprintId);
-                    setFeedback('Cancelled active study (50% gold refunded).');
+                    setFeedback('Cancelled active study (50% Gold & Research Exp refunded).');
                   }}
                   className="px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-200 text-[11px] hover:bg-rose-500/25 cursor-pointer"
                 >
@@ -245,7 +249,7 @@ export function ResearchTechTree({
         )}
       </div>
 
-      {/* Equipment Branch Selector (21 Tech Branches) */}
+      {/* Equipment Branch Selector (24 Tech Branches) */}
       <div className="flex gap-1.5 overflow-x-auto pb-1">
         {EQUIPMENT_TYPES.map((t) => {
           const cnt = branchCounts[t.id] ?? { total: 8, unlocked: 0 };
@@ -353,7 +357,7 @@ export function ResearchTechTree({
                               <span className="text-sky-400">Queued #{st.queueIdx + 1}</span>
                             ) : st.prereqMet ? (
                               <span className="text-amber-300">
-                                {st.goldCost}g · {st.estDays}d
+                                {st.goldCost}g · {st.prereqStatus.requiredResearchXp} RP · {st.estDays}d
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1 text-stone-500 truncate">
@@ -462,6 +466,16 @@ export function ResearchTechTree({
                   {selectedBp.typeName} XP {selectedStatus.prereqStatus.currentTypeXp}/
                   {selectedStatus.prereqStatus.requiredTypeXp}
                 </span>
+                <span
+                  className={`px-1.5 py-0.5 rounded border ${
+                    selectedStatus.prereqStatus.researchXpOk
+                      ? 'border-fuchsia-500/40 bg-fuchsia-500/10 text-fuchsia-300'
+                      : 'border-rose-500/35 bg-rose-500/10 text-rose-300'
+                  }`}
+                >
+                  Research Exp {selectedStatus.prereqStatus.currentResearchXp}/
+                  {selectedStatus.prereqStatus.requiredResearchXp} RP
+                </span>
                 {prereqBlueprint && (
                   <button
                     onClick={() => setSelectedBpId(prereqBlueprint.id)}
@@ -520,7 +534,11 @@ export function ResearchTechTree({
             </button>
           ) : (
             <button
-              disabled={!selectedStatus.prereqMet || state.gold < selectedStatus.goldCost}
+              disabled={
+                !selectedStatus.prereqMet ||
+                state.gold < selectedStatus.goldCost ||
+                state.xp.researchPoints < selectedStatus.prereqStatus.requiredResearchXp
+              }
               onClick={() => {
                 const res = startResearch(selectedBp.id);
                 setFeedback(res.message);
@@ -532,8 +550,8 @@ export function ResearchTechTree({
                 {!selectedStatus.prereqMet
                   ? 'Prerequisites Unmet'
                   : state.activeResearch
-                  ? `Queue (${selectedStatus.goldCost}g · ~${selectedStatus.estDays}d)`
-                  : `Research (${selectedStatus.goldCost}g · ~${selectedStatus.estDays}d)`}
+                  ? `Queue (${selectedStatus.goldCost}g + ${selectedStatus.prereqStatus.requiredResearchXp} RP · ~${selectedStatus.estDays}d)`
+                  : `Research (${selectedStatus.goldCost}g + ${selectedStatus.prereqStatus.requiredResearchXp} RP · ~${selectedStatus.estDays}d)`}
               </span>
             </button>
           )}

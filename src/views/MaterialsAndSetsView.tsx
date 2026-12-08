@@ -24,6 +24,7 @@ import {
   GEM_LEVEL_ROMAN,
   GEM_SOURCE_MOBS_BY_GEM_ID,
   gemStorageKey,
+  MOB_GEM_TIER_ODDS,
 } from '../data/enchantmentGems';
 import { ALLOY_RECIPES, EQUIPMENT_SETS, MATERIALS } from '../data/materials';
 import { BIOMES, PURITY_TIERS, WORLD_ENTITIES } from '../data/systemsAndLore';
@@ -1029,6 +1030,24 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
                 {Object.values(state.gemInventory).reduce((s, n) => s + n, 0)}
               </div>
             </div>
+          </div>
+
+          <div className="rounded-xl border border-amber-500/20 bg-[#141720] px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2">
+            <span className="text-stone-300">
+              <strong className="text-fuchsia-300">Direct Drop Tier Odds:</strong> Regular Mobs:{' '}
+              <span className="font-mono text-stone-100">
+                Lv I {MOB_GEM_TIER_ODDS.mob.lv1}% · Lv II {MOB_GEM_TIER_ODDS.mob.lv2}% · Lv III{' '}
+                {MOB_GEM_TIER_ODDS.mob.lv3}% · Lv IV {MOB_GEM_TIER_ODDS.mob.lv4}%
+              </span>{' '}
+              | Bosses:{' '}
+              <span className="font-mono text-amber-300">
+                Lv I {MOB_GEM_TIER_ODDS.boss.lv1}% · Lv II {MOB_GEM_TIER_ODDS.boss.lv2}% · Lv III{' '}
+                {MOB_GEM_TIER_ODDS.boss.lv3}% · Lv IV {MOB_GEM_TIER_ODDS.boss.lv4}%
+              </span>
+            </span>
+            <span className="text-sky-300 font-mono text-[11px]">
+              Rings · Bracelets · Necklaces start at Veteran (2–6 Gem Slots)
+            </span>
           </div>
 
           <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">

@@ -214,6 +214,19 @@ export const BLUEPRINT_ICON_FILES: Record<EquipmentTypeId, readonly string[]> = 
     'mysterious_relic_talisman.png',
     'sovereign_crown_circlet.png',
   ],
+  rings: [
+    'copper_signet_ring.png',
+    'sovereign_crown_circlet.png',
+  ],
+  bracelets: [
+    'guild_core_brooch.png',
+    'sovereign_crown_circlet.png',
+  ],
+  necklaces: [
+    'arcanum_rune_medallion.png',
+    'bloodstone_chain_amulet.png',
+    'mysterious_relic_talisman.png',
+  ],
   light_armor: [
     'arcanum_scholar_robe.png',
     'hunter_gambeson.png',
@@ -338,6 +351,15 @@ const DEFAULT_BLUEPRINT_FILE: Record<EquipmentTypeId, string> = {
   greaves: 'heavy_sabaton_greaves.png',
   cloaks: 'royal_banner_cape.png',
   jewelry: 'sovereign_crown_circlet.png',
+  rings: 'copper_signet_ring.png',
+  bracelets: 'guild_core_brooch.png',
+  necklaces: 'arcanum_rune_medallion.png',
+};
+
+const ICON_FOLDER_ALIAS: Partial<Record<EquipmentTypeId, string>> = {
+  rings: 'jewelry',
+  bracelets: 'jewelry',
+  necklaces: 'jewelry',
 };
 
 const QUALITY_PREFIX_RE =
@@ -367,13 +389,14 @@ export function getBlueprintIconUrl(
   name?: string,
   silhouette?: string
 ): string {
+  const folder = ICON_FOLDER_ALIAS[typeId] ?? typeId;
   const files = BLUEPRINT_ICON_FILES[typeId] ?? [];
   const cleanName = (name ?? '').trim().replace(QUALITY_PREFIX_RE, '').trim();
 
   if (cleanName) {
     const exactFile = `${slugifyName(cleanName)}.png`;
     if (files.includes(exactFile)) {
-      return joinBase(`assets/Icons/blueprint-icons/${typeId}/${exactFile}`);
+      return joinBase(`assets/Icons/blueprint-icons/${folder}/${exactFile}`);
     }
   }
 
@@ -412,10 +435,10 @@ export function getBlueprintIconUrl(
     }
 
     if (bestFile) {
-      return joinBase(`assets/Icons/blueprint-icons/${typeId}/${bestFile}`);
+      return joinBase(`assets/Icons/blueprint-icons/${folder}/${bestFile}`);
     }
   }
 
   const fallback = DEFAULT_BLUEPRINT_FILE[typeId] ?? files[0] ?? 'abyssal_shadowfang.png';
-  return joinBase(`assets/Icons/blueprint-icons/${typeId}/${fallback}`);
+  return joinBase(`assets/Icons/blueprint-icons/${folder}/${fallback}`);
 }

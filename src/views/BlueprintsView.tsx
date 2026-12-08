@@ -162,7 +162,8 @@ export function BlueprintsView({
             <ScrollText className="w-4 h-4" />
             <span>
               {EQUIPMENT_TYPES.length} Craftable Types · {ALL_BLUEPRINTS.length.toLocaleString()}{' '}
-              Total · {state.unlockedBlueprintIds.length} Unlocked
+              Total · {state.unlockedBlueprintIds.length} Unlocked ·{' '}
+              <span className="text-fuchsia-300">{state.xp.researchPoints} RP</span>
             </span>
           </div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#F3EFE6]">
@@ -687,7 +688,9 @@ export function BlueprintsView({
           <div className="space-y-2.5 pt-2 border-t border-slate-400/15">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-stone-200">Research &amp; Unlock Rules</span>
-              <span className="font-mono text-amber-300">Gold: {state.gold}g</span>
+              <span className="font-mono text-amber-300">
+                {state.gold}g · <span className="text-fuchsia-300">{state.xp.researchPoints} RP</span>
+              </span>
             </div>
             {selectedBlueprint.isStarter ? (
               <p className="text-xs text-emerald-400">
@@ -716,6 +719,16 @@ export function BlueprintsView({
                         {selectedBlueprint.researchCost.gold}g
                       </span>
                     )}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-stone-400">Research Experience Points</span>
+                  <span
+                    className={`font-mono tabular-nums ${
+                      prereqStatus.researchXpOk ? 'text-fuchsia-300' : 'text-rose-400'
+                    }`}
+                  >
+                    {prereqStatus.requiredResearchXp} RP (Have {prereqStatus.currentResearchXp} RP)
                   </span>
                 </div>
                 {prereqName && (
@@ -774,7 +787,8 @@ export function BlueprintsView({
                   !prereqMet ||
                   isActivelyResearching ||
                   isQueuedForResearch ||
-                  state.gold < adjustedResearchGold
+                  state.gold < adjustedResearchGold ||
+                  state.xp.researchPoints < prereqStatus.requiredResearchXp
                 }
                 className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-amber-500/50 bg-[#181C24] hover:bg-amber-500/15 disabled:opacity-45 text-amber-300 font-semibold text-sm transition-colors cursor-pointer"
               >
@@ -786,7 +800,7 @@ export function BlueprintsView({
                     ? 'In Research Queue'
                     : !prereqMet
                     ? 'Prerequisites Unmet'
-                    : `${state.activeResearch ? 'Queue Research' : 'Start Research'} (${adjustedResearchGold}g · ~${estimatedResearchDays}d)`}
+                    : `${state.activeResearch ? 'Queue Research' : 'Start Research'} (${adjustedResearchGold}g + ${prereqStatus.requiredResearchXp} RP · ~${estimatedResearchDays}d)`}
                 </span>
               </button>
             )}

@@ -100,6 +100,7 @@ import type {
   QualityClassId,
 } from '../types/wiki';
 import { QUALITY_CEILING_BREAKTHROUGH, QUALITY_VALUE_MULT } from '../utils/forgeSimulator';
+import { getMainXpRequiredForNextLevel } from '../utils/progressionXp';
 
 export type ShopRouteTarget =
   | 'shop'
@@ -827,6 +828,32 @@ export function FirstPersonShopView({
         {/* Left Group: Gold/Time/Customer/Ledger/Vault/TechTree/Move/Shops */}
         <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
           <div className="rounded-lg border border-slate-400/20 bg-[#12151C] px-2.5 min-h-[34px] flex items-center gap-2 text-[11px] shadow-lg">
+            <div
+              className="flex items-center gap-1.5 pr-1 border-r border-slate-400/15"
+              title={`Main Level ${state.xp.mainXp} (${state.xp.mainProgress}/${getMainXpRequiredForNextLevel(state.xp.mainXp)} XP) · Research Exp Pool: ${state.xp.researchPoints} RP`}
+            >
+              <span className="font-mono font-bold text-sky-300 tabular-nums">
+                Lv {state.xp.mainXp}
+              </span>
+              <span className="hidden sm:inline-block w-10 h-1.5 rounded-full bg-[#0B0D11] overflow-hidden border border-slate-500/30">
+                <span
+                  className="block h-full bg-gradient-to-r from-sky-400 to-amber-300"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round(
+                        (state.xp.mainProgress /
+                          Math.max(1, getMainXpRequiredForNextLevel(state.xp.mainXp))) *
+                          100
+                      )
+                    )}%`,
+                  }}
+                />
+              </span>
+              <span className="font-mono font-semibold text-fuchsia-300 tabular-nums">
+                {state.xp.researchPoints} RP
+              </span>
+            </div>
             <div className="flex items-center gap-1">
               <Coins className="w-3.5 h-3.5 text-amber-400" />
               <span className="font-mono font-bold text-amber-300 tabular-nums">{gold}g</span>
@@ -2934,6 +2961,11 @@ export function FirstPersonShopView({
         );
         const equippedWeapon = vaultGear.find((g) => g.id === state.playerLoadout.weaponId) ?? null;
         const equippedOffhand = vaultGear.find((g) => g.id === state.playerLoadout.offhandId) ?? null;
+        const equippedArmor = vaultGear.find((g) => g.id === state.playerLoadout.armorId) ?? null;
+        const equippedTrinket = vaultGear.find((g) => g.id === state.playerLoadout.trinketId) ?? null;
+        const equippedRing = vaultGear.find((g) => g.id === state.playerLoadout.ringId) ?? null;
+        const equippedBracelet = vaultGear.find((g) => g.id === state.playerLoadout.braceletId) ?? null;
+        const equippedNecklace = vaultGear.find((g) => g.id === state.playerLoadout.necklaceId) ?? null;
         const equippedPick =
           vaultGear.find(
             (g) =>
@@ -2946,22 +2978,43 @@ export function FirstPersonShopView({
             .filter((g) => g.typeId === 'pickaxes')
             .sort((a, b) => (b.rpgStats.miningPower ?? b.power) - (a.rpgStats.miningPower ?? a.power))[0] ??
           null;
-        const equippedArmor = vaultGear.find((g) => g.id === state.playerLoadout.armorId) ?? null;
+        const accessoryList = [equippedTrinket, equippedRing, equippedBracelet, equippedNecklace].filter(
+          (g): g is VaultGearItem => g !== null && g.durability > 0
+        );
+        const accAttack = accessoryList.reduce(
+          (sum, g) => sum + (g.rpgStats.attackPower ?? 0) + (g.rpgStats.magicPower ?? 0) * 0.6,
+          0
+        );
+        const accDefense = accessoryList.reduce((sum, g) => sum + (g.rpgStats.defense ?? 0), 0);
+        const accArmorPen = accessoryList.reduce((sum, g) => sum + (g.rpgStats.armorPen ?? 0), 0);
+        const accMining = accessoryList.reduce((sum, g) => sum + (g.rpgStats.miningPower ?? 0), 0);
+        const accRare = accessoryList.reduce((sum, g) => sum + (g.rpgStats.rareDropChancePct ?? 0), 0);
+
         const playerAttack =
           12 +
           (equippedWeapon?.rpgStats.attackPower ?? equippedWeapon?.power ?? 0) +
-          (equippedWeapon?.rpgStats.magicPower ?? 0) * 0.6;
-        const playerArmorPen = equippedWeapon?.rpgStats.armorPen ?? 0;
+          (equippedWeapon?.rpgStats.magicPower ?? 0) * 0.6 +
+          accAttack;
+        const playerArmorPen = (equippedWeapon?.rpgStats.armorPen ?? 0) + accArmorPen;
         const playerDefense =
           8 +
           (equippedArmor?.rpgStats.defense ?? equippedArmor?.power ?? 0) +
-          (equippedOffhand?.rpgStats.defense ?? 0);
-        const playerMining = 10 + (equippedPick?.rpgStats.miningPower ?? equippedPick?.power ?? 0);
+          (equippedOffhand?.rpgStats.defense ?? 0) +
+          accDefense;
+        const playerMining =
+          10 + (equippedPick?.rpgStats.miningPower ?? equippedPick?.power ?? 0) + accMining;
         const playerRareBonus =
           (equippedWeapon?.rpgStats.rareDropChancePct ?? 0) +
-          (equippedPick?.rpgStats.rareDropChancePct ?? 0);
+          (equippedPick?.rpgStats.rareDropChancePct ?? 0) +
+          accRare;
         const { toolScore: soloToolScore, bestToolLabel: soloBestToolLabel } = computeToolQualityScore(
-          [equippedPick, equippedWeapon, equippedOffhand, equippedArmor].map((g) =>
+          [
+            equippedPick,
+            equippedWeapon,
+            equippedOffhand,
+            equippedArmor,
+            ...accessoryList,
+          ].map((g) =>
             g
               ? {
                   name: g.name,

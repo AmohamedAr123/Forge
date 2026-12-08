@@ -77,7 +77,15 @@ const ARMOR_TYPES = new Set([
 function isPrimaryCompatible(role: WorkerRole, item: VaultGearItem): boolean {
   if (role === 'miner') return item.typeId === 'pickaxes';
   if (role === 'blacksmith') return item.typeId === 'forge_hammers';
-  if (role === 'merchant') return item.typeId === 'jewelry' || item.typeId === 'cloaks';
+  if (role === 'merchant') {
+    return (
+      item.typeId === 'jewelry' ||
+      item.typeId === 'rings' ||
+      item.typeId === 'bracelets' ||
+      item.typeId === 'necklaces' ||
+      item.typeId === 'cloaks'
+    );
+  }
   // hunter
   return (
     item.rpgStats.category === 'weapon' ||
@@ -188,6 +196,9 @@ export function NpcsWorldView() {
       armor: get(state.playerLoadout.armorId),
       offhand: get(state.playerLoadout.offhandId),
       trinket: get(state.playerLoadout.trinketId),
+      ring: get(state.playerLoadout.ringId),
+      bracelet: get(state.playerLoadout.braceletId),
+      necklace: get(state.playerLoadout.necklaceId),
     };
   }, [state.playerLoadout, state.gearVault]);
 
@@ -212,16 +223,18 @@ export function NpcsWorldView() {
       if (s.category === 'weapon') {
         attackOrMagic += s.attackPower ?? 10;
         attackSpeed = s.attackSpeed ?? attackSpeed;
-        critChance += s.critChance ?? 0;
       } else if (s.category === 'magic') {
-        attackOrMagic += s.magicPower ?? 12;
-        critChance += Math.round((s.castSpeed ?? 10) * 0.4);
+        attackOrMagic += (s.magicPower ?? 0) + (s.attackPower ?? 0);
       } else {
-        defense += s.defense ?? 0;
-        magicResist += s.magicResist ?? 0;
-        maxHealth += s.maxHealth ?? 0;
-        dodgePct += s.dodgeMoveSpeed ?? 0;
+        attackOrMagic += (s.attackPower ?? 0) + (s.magicPower ?? 0);
       }
+      critChance +=
+        (s.critChance ?? 0) +
+        (s.category === 'magic' ? Math.round((s.castSpeed ?? 0) * 0.4) : 0);
+      defense += s.defense ?? 0;
+      magicResist += s.magicResist ?? 0;
+      maxHealth += s.maxHealth ?? 0;
+      dodgePct += s.dodgeMoveSpeed ?? 0;
       if (s.elementalDamage) elemDmg += s.elementalDamage.amount;
       lifesteal += s.lifestealPct ?? 0;
     });
@@ -257,6 +270,9 @@ export function NpcsWorldView() {
       loadoutItems.offhand,
       loadoutItems.armor,
       loadoutItems.trinket,
+      loadoutItems.ring,
+      loadoutItems.bracelet,
+      loadoutItems.necklace,
       bestPick,
     ];
     const rareBonus = pieces.reduce((s, g) => s + (g?.rpgStats.rareDropChancePct ?? 0), 0);
@@ -1040,8 +1056,23 @@ export function NpcsWorldView() {
                   },
                   {
                     slot: 'trinketId' as keyof PlayerLoadout,
-                    label: 'Ring / Amulet',
+                    label: 'Legacy Jewelry / Amulet',
                     filter: (g: VaultGearItem) => g.typeId === 'jewelry',
+                  },
+                  {
+                    slot: 'ringId' as keyof PlayerLoadout,
+                    label: 'Ring (Veteran+ Gem Vessel)',
+                    filter: (g: VaultGearItem) => g.typeId === 'rings',
+                  },
+                  {
+                    slot: 'braceletId' as keyof PlayerLoadout,
+                    label: 'Bracelet (Veteran+ Gem Vessel)',
+                    filter: (g: VaultGearItem) => g.typeId === 'bracelets',
+                  },
+                  {
+                    slot: 'necklaceId' as keyof PlayerLoadout,
+                    label: 'Necklace (Veteran+ Gem Vessel)',
+                    filter: (g: VaultGearItem) => g.typeId === 'necklaces',
                   },
                 ] as const
               ).map((cfg) => (

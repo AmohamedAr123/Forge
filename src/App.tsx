@@ -11,6 +11,7 @@ import {
   type VaultGearItem,
 } from './context/GameStateContext';
 import type { Blueprint, BlueprintTier, EquipmentTypeId, QualityClassId } from './types/wiki';
+import { getMainXpRequiredForNextLevel } from './utils/progressionXp';
 import { BlueprintsView } from './views/BlueprintsView';
 import { CoreSystemsView } from './views/CoreSystemsView';
 import { FirstPersonShopView, type ShopRouteTarget } from './views/FirstPersonShopView';
@@ -223,6 +224,13 @@ function AppShell() {
                 <span className="font-mono text-stone-200 tabular-nums">
                   Day {state.day} ·{' '}
                   <span className="text-amber-300">{formatShopClock(state.shopClockMinutes)}</span>
+                </span>
+                <span
+                  className="hidden md:inline-flex items-center gap-1 border-l border-slate-400/15 pl-2 font-mono text-[11px] text-sky-300 tabular-nums"
+                  title={`Main Level XP: ${state.xp.mainProgress}/${getMainXpRequiredForNextLevel(state.xp.mainXp)}`}
+                >
+                  Lv {state.xp.mainXp}
+                  <span className="text-fuchsia-300">· {state.xp.researchPoints} RP</span>
                 </span>
                 <div className="flex items-center gap-0.5 border-l border-slate-400/15 pl-2">
                   {[

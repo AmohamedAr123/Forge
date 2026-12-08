@@ -679,10 +679,35 @@ export function getGemGoldValue(gemId: string, level: GemLevel): number {
 }
 
 /**
- * Rolls rare gem drops for a slain mob/boss. Always returns Level 1 uncut/raw enchanted gems
- * (players merge 2 identical gems at the Gem Altar to reach Lv 2..4; high-tier bosses have a
- * slim 12% upgrade chance to drop Lv 2 directly).
+ * Rolls rare gem drops for a slain mob/boss. Higher-tier gems (Lv 2–4) can drop directly,
+ * though at steeply lower odds than Lv 1 (players can also merge 2 identical gems at the Gem Altar).
  */
+export const MOB_GEM_TIER_ODDS = {
+  mob: { lv1: 91.0, lv2: 7.5, lv3: 1.3, lv4: 0.2 },
+  boss: { lv1: 74.0, lv2: 20.0, lv3: 5.0, lv4: 1.0 },
+} as const;
+
+export function rollGemDropTier(isBoss: boolean, rareBonusPct = 0): GemLevel {
+  const luckShift = Math.min(0.4, Math.max(0, rareBonusPct) / 250); // slight shift for high rare-drop gear
+  const p = Math.random();
+  if (isBoss) {
+    const lv4Cutoff = 0.01 * (1 + luckShift);
+    const lv3Cutoff = lv4Cutoff + 0.05 * (1 + luckShift * 0.75);
+    const lv2Cutoff = lv3Cutoff + 0.20 * (1 + luckShift * 0.5);
+    if (p < lv4Cutoff) return 4;
+    if (p < lv3Cutoff) return 3;
+    if (p < lv2Cutoff) return 2;
+    return 1;
+  }
+  const lv4Cutoff = 0.002 * (1 + luckShift);
+  const lv3Cutoff = lv4Cutoff + 0.013 * (1 + luckShift * 0.75);
+  const lv2Cutoff = lv3Cutoff + 0.075 * (1 + luckShift * 0.5);
+  if (p < lv4Cutoff) return 4;
+  if (p < lv3Cutoff) return 3;
+  if (p < lv2Cutoff) return 2;
+  return 1;
+}
+
 export function rollMobGemDrops(
   mobId: string,
   rareBonusPct = 0,
@@ -699,7 +724,7 @@ export function rollMobGemDrops(
     const chance = Math.min(18, entry.dropChancePct * rareMult);
     if (Math.random() * 100 <= chance) {
       const isBoss = isBossOverride || mobId.startsWith('boss_');
-      const level: GemLevel = isBoss && Math.random() < 0.12 ? 2 : 1;
+      const level = rollGemDropTier(isBoss, rareBonusPct);
       dropped.push({ gemId: entry.gemId, level, qty: 1 });
     }
   }

@@ -271,10 +271,23 @@ export function getQualityTierOrder(id: QualityClassId): number {
   return QUALITY_CLASSES.find((q) => q.id === id)?.tierOrder ?? 1;
 }
 
+export function isGemVesselAccessory(typeId: EquipmentTypeId): boolean {
+  return typeId === 'rings' || typeId === 'bracelets' || typeId === 'necklaces';
+}
+
 export function getRpgCategory(typeId: EquipmentTypeId): RpgItemStats['category'] {
   if (typeId === 'pickaxes') return 'pickaxe';
   if (typeId === 'forge_hammers') return 'hammer';
-  if (typeId === 'orbs' || typeId === 'staves' || typeId === 'jewelry') return 'magic';
+  if (
+    typeId === 'orbs' ||
+    typeId === 'staves' ||
+    typeId === 'jewelry' ||
+    typeId === 'rings' ||
+    typeId === 'bracelets' ||
+    typeId === 'necklaces'
+  ) {
+    return 'magic';
+  }
   if (typeId === 'shields') return 'shield';
   if (
     typeId === 'helmets' ||
@@ -1079,6 +1092,8 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
   const projectedSecondarySummary =
     category === 'weapon'
       ? `Atk Speed ~${speedPreview.toFixed(2)}/s · Reach ${blueprint.statProfile.rangeOverride ?? baseSpeedSpec.range}m · Cap ${statCeilingValue} Atk`
+      : isGemVesselAccessory(blueprint.typeId)
+      ? `Gem Vessel (Cap ${statCeilingValue} Base) · Minimal innate stats; customize via Altar Gems`
       : category === 'magic'
       ? `Magic Power (Cap ${statCeilingValue}) · Cast Speed +${blueprint.statProfile.castSpeedBonus ?? 0}% · Mana Regen`
       : category === 'pickaxe'
@@ -1482,43 +1497,66 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
       lifestealPct: derived.lifestealPct,
     };
   } else if (category === 'magic') {
-    const rawMagic = Math.round(rolledPower + derived.magicBonus * 0.42);
-    const magicPower = Math.max(
-      6,
-      Math.min(
-        Math.round((blueprint.statCeilings.magicPowerMax ?? blueprint.statCeilings.primaryStatMax) * qcCeilingMult),
-        rawMagic
-      )
-    );
-    const castSpeed = Math.max(
-      4,
-      Math.round(
-        10 +
-          (prof.castSpeedBonus ?? 0) +
-          (1.6 - Math.min(2.0, rolledWeight)) * 10 +
-          derived.castSpeedSocketBonus +
-          Math.pow(classSpec.tierOrder, 1.3) * 3.5
-      )
-    );
-    const manaCapacity = Math.round(25 + blueprint.difficulty * 0.8 + derived.magicBonus * 0.7 + classSpec.tierOrder * 14);
-    const manaRegen = Number(
-      (2.2 + blueprint.difficulty * 0.05 + (prof.manaRegenBonus ?? 0) * 0.4 + classSpec.tierOrder * 1.1).toFixed(1)
-    );
+    if (isGemVesselAccessory(blueprint.typeId)) {
+      const vesselCeiling = Math.max(
+        4,
+        Math.round((blueprint.statCeilings.magicPowerMax ?? blueprint.statCeilings.primaryStatMax) * Math.min(1.5, qcCeilingMult))
+      );
+      const magicPower = Math.max(
+        3,
+        Math.min(vesselCeiling, Math.round(rolledPower * 0.45 + derived.magicBonus * 0.1))
+      );
+      const castSpeed = Math.max(2, Math.min(8, Math.round(2 + classSpec.tierOrder * 0.65)));
+      const manaCapacity = Math.round(8 + classSpec.tierOrder * 3);
+      const manaRegen = Number((0.4 + classSpec.tierOrder * 0.2).toFixed(1));
+      rpgStats = {
+        category: 'magic',
+        magicPower,
+        castSpeed,
+        manaCapacity,
+        manaRegen,
+        elementalDamage: derived.elementalDamage,
+        lifestealPct: derived.lifestealPct ? Math.min(4, derived.lifestealPct) : undefined,
+      };
+    } else {
+      const rawMagic = Math.round(rolledPower + derived.magicBonus * 0.42);
+      const magicPower = Math.max(
+        6,
+        Math.min(
+          Math.round((blueprint.statCeilings.magicPowerMax ?? blueprint.statCeilings.primaryStatMax) * qcCeilingMult),
+          rawMagic
+        )
+      );
+      const castSpeed = Math.max(
+        4,
+        Math.round(
+          10 +
+            (prof.castSpeedBonus ?? 0) +
+            (1.6 - Math.min(2.0, rolledWeight)) * 10 +
+            derived.castSpeedSocketBonus +
+            Math.pow(classSpec.tierOrder, 1.3) * 3.5
+        )
+      );
+      const manaCapacity = Math.round(25 + blueprint.difficulty * 0.8 + derived.magicBonus * 0.7 + classSpec.tierOrder * 14);
+      const manaRegen = Number(
+        (2.2 + blueprint.difficulty * 0.05 + (prof.manaRegenBonus ?? 0) * 0.4 + classSpec.tierOrder * 1.1).toFixed(1)
+      );
 
-    rpgStats = {
-      category: 'magic',
-      magicPower,
-      castSpeed,
-      manaCapacity,
-      manaRegen,
-      elementalDamage: derived.elementalDamage,
-      lifestealPct: derived.lifestealPct,
-      rareDropChancePct:
-        (prof.rareDropBonus ?? 0) + derived.rareDropSocketBonus > 0
-          ? Math.min(45, (prof.rareDropBonus ?? 0) + derived.rareDropSocketBonus)
-          : undefined,
-      qualityBonusPct: prof.qualityBonus ? prof.qualityBonus : undefined,
-    };
+      rpgStats = {
+        category: 'magic',
+        magicPower,
+        castSpeed,
+        manaCapacity,
+        manaRegen,
+        elementalDamage: derived.elementalDamage,
+        lifestealPct: derived.lifestealPct,
+        rareDropChancePct:
+          (prof.rareDropBonus ?? 0) + derived.rareDropSocketBonus > 0
+            ? Math.min(45, (prof.rareDropBonus ?? 0) + derived.rareDropSocketBonus)
+            : undefined,
+        qualityBonusPct: prof.qualityBonus ? prof.qualityBonus : undefined,
+      };
+    }
   } else if (category === 'shield') {
     const blockChance = Math.min(72, Math.round(18 + blueprint.difficulty * 0.22 + classSpec.tierOrder * 4));
     const blockPower = Math.round(rolledPower * 1.15);
