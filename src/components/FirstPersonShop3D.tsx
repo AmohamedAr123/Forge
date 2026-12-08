@@ -808,14 +808,19 @@ export function FirstPersonShop3D({
       if (furn) {
         const count = furn.displayedGearIds.filter(Boolean).length;
         const isShowcase = furn.slotCapacity > 0;
+        const isGemAltar = furn.stationType === 'gem_altar';
         return {
           id,
           title: furn.name,
-          subtitle: isShowcase
+          subtitle: isGemAltar
+            ? 'Merge 2 identical gems (+1 Lv) & socket Veteran (2) / Master (4) / Mythic (6) gear.'
+            : isShowcase
             ? `Showcasing ${count}/${furn.slotCapacity} crafted items (+${count * 6}% Shop Traffic)`
             : 'Purchased workshop station synced with Isometric Floor Layout.',
           actionLabel: moveModeRef.current
             ? 'Select to Move'
+            : isGemAltar
+            ? 'Open Gem Altar'
             : isShowcase
             ? 'Manage Displayed Gear'
             : 'Open Workshop Planner',

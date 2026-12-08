@@ -20,6 +20,13 @@ import {
   type PlayerLoadout,
   type VaultGearItem,
 } from '../context/GameStateContext';
+import {
+  ENCHANTMENT_GEM_BY_ID,
+  GEM_LEVEL_ROMAN,
+  getMaxGemSlotsForTier,
+  PERSONAL_BIOME_MOB_POOLS,
+  rollMobGemDrops,
+} from '../data/enchantmentGems';
 import { MATERIALS } from '../data/materials';
 import {
   generateRandomNpc,
@@ -39,7 +46,14 @@ import {
   WORLD_ENTITIES,
 } from '../data/systemsAndLore';
 import { getEmployeeRank } from '../engine/expeditionEngine';
-import type { MaterialPurityId, WorkerRole } from '../types/wiki';
+import {
+  ALL_PURITY_IDS,
+  computeGatheredPurityDistribution,
+  computeToolQualityScore,
+  PURITY_GRADE_SPECS,
+  rollGatheredMaterialPurity,
+} from '../utils/materialPurity';
+import type { GemLevel, MaterialPurityId, WorkerRole } from '../types/wiki';
 
 const NPC_ROLES: NpcRole[] = [
   'Customer / Adventurer',
@@ -232,6 +246,53 @@ export function NpcsWorldView() {
     };
   }, [loadoutItems]);
 
+  const personalPurityInfo = useMemo(() => {
+    const bestPick =
+      state.gearVault
+        .filter((g) => g.typeId === 'pickaxes')
+        .sort((a, b) => (b.rpgStats.miningPower ?? b.power) - (a.rpgStats.miningPower ?? a.power))[0] ??
+      null;
+    const pieces = [
+      loadoutItems.weapon,
+      loadoutItems.offhand,
+      loadoutItems.armor,
+      loadoutItems.trinket,
+      bestPick,
+    ];
+    const rareBonus = pieces.reduce((s, g) => s + (g?.rpgStats.rareDropChancePct ?? 0), 0);
+    const { toolScore, bestToolLabel } = computeToolQualityScore(
+      pieces.map((g) =>
+        g
+          ? {
+              name: g.name,
+              tier: g.tier,
+              qualityClass: g.qualityClass,
+              power: g.power,
+              miningPower: g.rpgStats.miningPower,
+              rareDropChancePct: g.rpgStats.rareDropChancePct,
+              durability: g.durability,
+            }
+          : null
+      )
+    );
+    const biomeTier: 'I' | 'II' | 'III' | 'IV' =
+      selectedBiomeId === 'endless_abyss' || selectedBiomeId === 'sunken_vault'
+        ? 'IV'
+        : selectedBiomeId === 'cinder_rift'
+        ? 'III'
+        : selectedBiomeId === 'frostpeak'
+        ? 'II'
+        : 'I';
+    const dist = computeGatheredPurityDistribution({
+      guildLevel: state.guildLevel,
+      toolScore,
+      rareBonusPct: rareBonus,
+      biomeTier,
+      endlessDepth: selectedBiomeId === 'endless_abyss' ? state.endlessDepthUnlocked : 0,
+    });
+    return { toolScore, bestToolLabel, rareBonus, biomeTier, dist };
+  }, [loadoutItems, state.gearVault, state.guildLevel, selectedBiomeId, state.endlessDepthUnlocked]);
+
   const handleRunPersonalBiome = () => {
     const biome = BIOMES.find((b) => b.id === selectedBiomeId) ?? BIOMES[0];
     const isEndless = biome.id === 'endless_abyss';
@@ -269,6 +330,7 @@ export function NpcsWorldView() {
 
     const pool = biomeDrops[biome.id] ?? ['bog_iron'];
     const lootMaterials: { materialId: string; qty: number; purity: MaterialPurityId }[] = [];
+    const lootGems: { gemId: string; level: GemLevel; qty: number }[] = [];
 
     if (victory) {
       const m1 = pool[Math.floor(Math.random() * Math.max(1, pool.length - 1))];
@@ -276,14 +338,37 @@ export function NpcsWorldView() {
       lootMaterials.push({
         materialId: m1,
         qty: 2 + Math.floor(Math.random() * 2),
-        purity: Math.random() < 0.35 ? 'Pure' : 'Standard',
+        purity: rollGatheredMaterialPurity({
+          guildLevel: state.guildLevel,
+          toolScore: personalPurityInfo.toolScore,
+          rareBonusPct: personalPurityInfo.rareBonus,
+          biomeTier: personalPurityInfo.biomeTier,
+          endlessDepth: isEndless ? state.endlessDepthUnlocked : 0,
+        }),
       });
       if (Math.random() < 0.55 || isEndless) {
         lootMaterials.push({
           materialId: bossMat,
           qty: 1,
-          purity: isEndless && state.endlessDepthUnlocked >= 3 ? 'Radiant' : 'Pure',
+          purity: rollGatheredMaterialPurity({
+            guildLevel: state.guildLevel,
+            toolScore: personalPurityInfo.toolScore,
+            rareBonusPct: personalPurityInfo.rareBonus,
+            biomeTier: personalPurityInfo.biomeTier,
+            isBoss: true,
+            endlessDepth: isEndless ? state.endlessDepthUnlocked : 0,
+          }),
         });
+      }
+
+      const mobPool = PERSONAL_BIOME_MOB_POOLS[biome.id] ?? ['mob_forest_wolf'];
+      const chosenMobs = mobPool.slice(0, 2);
+      if (mobPool.length > 2) chosenMobs.push(mobPool[mobPool.length - 1]);
+      for (const mobId of chosenMobs) {
+        const drops = rollMobGemDrops(mobId, personalPurityInfo.rareBonus);
+        for (const d of drops) {
+          lootGems.push(d);
+        }
       }
     }
 
@@ -298,6 +383,7 @@ export function NpcsWorldView() {
       goldReward,
       fameReward,
       lootMaterials,
+      lootGems: lootGems.length > 0 ? lootGems : undefined,
       durabilityLoss,
       advanceEndless: victory && isEndless,
     });
@@ -309,8 +395,19 @@ export function NpcsWorldView() {
           return `${d.qty}× ${mat?.name ?? d.materialId} (${d.purity})`;
         })
         .join(', ');
+      const gemNames =
+        lootGems.length > 0
+          ? ` + Rare Gem(s): ${lootGems
+              .map(
+                (g) =>
+                  `${g.qty}× ${ENCHANTMENT_GEM_BY_ID[g.gemId]?.name ?? g.gemId} (Lv ${
+                    GEM_LEVEL_ROMAN[g.level]
+                  })`
+              )
+              .join(', ')}`
+          : '';
       setBiomeLog(
-        `Victory in ${biome.name}${isEndless ? ` (Depth ${state.endlessDepthUnlocked})` : ''}! Earned ${goldReward}g, +${fameReward} Fame, and looted ${dropNames}. (-${durabilityLoss} Dur)`
+        `Victory in ${biome.name}${isEndless ? ` (Depth ${state.endlessDepthUnlocked})` : ''}! Earned ${goldReward}g, +${fameReward} Fame, and looted ${dropNames}${gemNames}. (-${durabilityLoss} Dur)`
       );
     } else {
       setBiomeLog(
@@ -662,6 +759,12 @@ export function NpcsWorldView() {
                       <div className="flex items-center justify-between text-[11px] text-stone-400">
                         <span>
                           Durability: {primaryGear.durability}/{primaryGear.maxDurability}
+                          {getMaxGemSlotsForTier(primaryGear.tier) > 0 && (
+                            <span className="ml-2 text-fuchsia-300 font-mono">
+                              · Gems {(primaryGear.socketedGems ?? []).filter(Boolean).length}/
+                              {getMaxGemSlotsForTier(primaryGear.tier)}
+                            </span>
+                          )}
                         </span>
                         {primaryGear.durability < primaryGear.maxDurability && (
                           <button
@@ -1052,6 +1155,33 @@ export function NpcsWorldView() {
                   </div>
                 );
               })()}
+            </div>
+
+            <div className="rounded-lg bg-[#181C24] border border-emerald-500/20 p-3 space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-mono text-[10px] uppercase tracking-wider text-emerald-300 font-semibold">
+                  Harvest Material Quality (Guild Lv {state.guildLevel} · Tools {personalPurityInfo.toolScore}/100)
+                </span>
+                <span className="text-[10px] font-mono text-stone-400 truncate">
+                  {personalPurityInfo.bestToolLabel}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                {ALL_PURITY_IDS.map((pId) => {
+                  const spec = PURITY_GRADE_SPECS[pId];
+                  return (
+                    <div
+                      key={pId}
+                      className={`rounded border px-1.5 py-1 text-center font-mono ${spec.badgeClass}`}
+                    >
+                      <div className="text-[9px] truncate">{spec.shortLabel}</div>
+                      <div className="text-[11px] font-bold">
+                        {personalPurityInfo.dist.probabilities[pId]}%
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
             {biomeLog && (

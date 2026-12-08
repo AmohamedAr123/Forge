@@ -11,7 +11,8 @@ export type StationType =
   | 'shelf'
   | 'pedestal'
   | 'silo'
-  | 'crucible';
+  | 'crucible'
+  | 'gem_altar';
 
 export interface PlacedStation {
   id: string;
@@ -85,6 +86,13 @@ export const STATION_CATALOG: StationCatalogItem[] = [
     costGold: 140,
     category: 'Storage',
     synergyHint: 'Place near Furnace/Crucible to cut Employee ore hauling delays.',
+  },
+  {
+    type: 'gem_altar',
+    name: 'Arcane Gemcutting & Socketing Altar',
+    costGold: 260,
+    category: 'Research & Shop',
+    synergyHint: 'Buyable from Borin’s Town Shop: merge 2 identical gems (+1 Lv) & socket Veteran+ gear.',
   },
 ];
 
@@ -280,6 +288,25 @@ function buildStationGroup(type: StationType): THREE.Group {
     const crystalOre = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.46, 5), crystalMat);
     crystalOre.position.set(0.38, 0.88, -0.24);
     group.add(pallet, crateA, crateB, bandA, ingot1, ingot2, crystalOre);
+  } else if (type === 'gem_altar') {
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.76, 0.28, 8), stoneMat);
+    plinth.position.y = 0.14;
+    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.54, 0.62, 8), oakMat);
+    ped.position.y = 0.59;
+    const velvetTray = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.1, 0.68), velvetMat);
+    velvetTray.position.y = 0.94;
+    const brassTrim = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.035, 8, 20), brassMat);
+    brassTrim.rotation.x = Math.PI / 2;
+    brassTrim.position.y = 0.92;
+    const focusGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), crystalMat);
+    focusGem.position.set(0, 1.38, 0);
+    focusGem.userData.isFloating = true;
+    const loupeRing = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.02, 8, 20), brassMat);
+    loupeRing.position.set(0, 1.38, 0);
+    loupeRing.rotation.x = Math.PI / 3;
+    const anvilInset = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.08, 0.2), polishedSteelMat);
+    anvilInset.position.set(-0.24, 1.03, 0.16);
+    group.add(plinth, ped, velvetTray, brassTrim, focusGem, loupeRing, anvilInset);
   } else {
     // Crucible Alloy Smelter
     const base = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.74, 0.75, 14), stoneMat);

@@ -11,6 +11,7 @@ import type {
   QualityClassId,
   RpgItemStats,
 } from '../types/wiki';
+import { PURITY_GRADE_SPECS } from './materialPurity';
 
 export interface SlotSelection {
   material: Material;
@@ -63,6 +64,8 @@ export interface QualityDriversBreakdown {
   luckScore: number; // 0 - 100 (Player/Workshop Luck)
   masteryIndex: number; // Combined Craft Mastery Index
   luckMultiplier: number; // Applied rare breakthrough multiplier
+  avgPurityGrade: number; // 1.0 - 6.0 (Cracked -> Primordial)
+  purityClassMultiplier: number; // 0.40x - 3.40x Quality Class boost
 }
 
 export interface ForgeProjection {
@@ -145,12 +148,12 @@ const PURITY_RISK_DELTA: Record<MaterialPurityId, number> = {
 };
 
 const PURITY_MASTERY_BONUS: Record<MaterialPurityId, number> = {
-  Cracked: -6,
-  Impure: -3,
+  Cracked: -10,
+  Impure: -4,
   Standard: 0,
-  Pure: 3.5,
-  Radiant: 7,
-  Primordial: 11,
+  Pure: 8,
+  Radiant: 16,
+  Primordial: 25,
 };
 
 const QUALITY_EXEC_MULT: Record<QualityClassId, [number, number]> = {
@@ -1007,6 +1010,29 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
   );
   const avgPurityMastery =
     slots.reduce((acc, s, idx) => acc + PURITY_MASTERY_BONUS[s.purity] * (blueprint.slotQuantities[idx] ?? 1), 0) / denom;
+  const avgPurityGrade = Number(
+    (
+      slots.reduce(
+        (acc, s, idx) => acc + PURITY_GRADE_SPECS[s.purity].grade * (blueprint.slotQuantities[idx] ?? 1),
+        0
+      ) / denom
+    ).toFixed(2)
+  );
+  const purityClassMultiplier = Number(
+    (
+      slots.reduce(
+        (acc, s, idx) =>
+          acc + PURITY_GRADE_SPECS[s.purity].classBreakthroughMult * (blueprint.slotQuantities[idx] ?? 1),
+        0
+      ) / denom
+    ).toFixed(2)
+  );
+  const purityBellShift =
+    slots.reduce(
+      (acc, s, idx) =>
+        acc + PURITY_GRADE_SPECS[s.purity].bellCurveShift * (blueprint.slotQuantities[idx] ?? 1),
+      0
+    ) / denom;
   const avgMaterialTier =
     slots.reduce((acc, s, idx) => acc + s.material.tier * (blueprint.slotQuantities[idx] ?? 1), 0) / denom;
   const riskScore = Math.max(
@@ -1015,8 +1041,8 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
       32,
       Number(
         (
-          Math.min(19, riskCeiling * 0.38) +
-          Math.max(-6, Math.min(10, avgPurityMastery)) +
+          Math.min(18, riskCeiling * 0.36) +
+          Math.max(-6, Math.min(14, avgPurityMastery * 0.56)) +
           Math.min(4, avgMaterialTier * 0.65) +
           (fuel.id === 'world_soul_coal' ? 3 : 0)
         ).toFixed(1)
@@ -1024,7 +1050,9 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     )
   );
 
-  const masteryIndex = Number((xpScore * 0.7 + toolsScore + temperScore + riskScore).toFixed(1));
+  const masteryIndex = Number(
+    Math.max(0, xpScore * 0.68 + toolsScore + temperScore + riskScore + avgPurityMastery * 0.45).toFixed(1)
+  );
   const luckMultiplier = Number((0.2 + Math.pow(luckScore / 100, 1.2) * 1.9).toFixed(2));
 
   const tempDerived = deriveElementAndStatusFromSlots(slots, blueprint, projectedPowerMax, 1.0);
@@ -1108,31 +1136,46 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
   );
   const nonSlagPool = Math.max(1, 100 - adjustedSlagThreshold);
 
+  const epicMasteryGate = avgPurityGrade >= 4 ? 34 : 44;
   const epicBase =
-    masteryIndex < 44 ? 0 : Math.min(11.5, Math.pow((masteryIndex - 44) / 120, 1.15) * 11.5);
+    masteryIndex < epicMasteryGate
+      ? 0
+      : Math.min(12.5, Math.pow((masteryIndex - epicMasteryGate) / 115, 1.1) * 12.5);
   let epicShare =
     effectiveMaxQualityOrder >= getQualityTierOrder('Epic')
-      ? Math.min(nonSlagPool * 0.22, epicBase * (0.22 + Math.pow(luckScore / 100, 1.1) * 1.48))
+      ? Math.min(
+          nonSlagPool * 0.34,
+          epicBase * (0.24 + Math.pow(luckScore / 100, 1.1) * 1.48) * purityClassMultiplier
+        )
       : 0;
 
+  const uniqueMasteryGate = avgPurityGrade >= 5 ? 60 : 72;
   const uniqueBase =
-    masteryIndex < 72 ? 0 : Math.min(3.8, Math.pow((masteryIndex - 72) / 96, 1.25) * 3.8);
+    masteryIndex < uniqueMasteryGate
+      ? 0
+      : Math.min(4.2, Math.pow((masteryIndex - uniqueMasteryGate) / 96, 1.2) * 4.2);
   let uniqueShare =
     effectiveMaxQualityOrder >= getQualityTierOrder('Unique')
-      ? Math.min(nonSlagPool * 0.075, uniqueBase * (0.15 + Math.pow(luckScore / 100, 1.25) * 1.5))
+      ? Math.min(
+          nonSlagPool * 0.14,
+          uniqueBase * (0.16 + Math.pow(luckScore / 100, 1.25) * 1.5) * purityClassMultiplier
+        )
       : 0;
 
   const legendaryUnlocked =
     effectiveMaxQualityOrder >= getQualityTierOrder('Legendary') &&
-    masteryIndex >= 96 &&
+    masteryIndex >= (avgPurityGrade >= 5.2 ? 84 : 96) &&
     hammerTier >= 6 &&
     temperScore >= 18;
+  const legendaryGate = avgPurityGrade >= 5.2 ? 84 : 96;
   const legendaryBase = !legendaryUnlocked
     ? 0
-    : Math.min(0.85, Math.pow((masteryIndex - 96) / 74, 1.35) * 0.85);
+    : Math.min(0.95, Math.pow((masteryIndex - legendaryGate) / 74, 1.32) * 0.95);
   let legendaryShare = Math.min(
-    1.55,
-    legendaryBase * (0.08 + Math.pow(luckScore / 100, 1.45) * 1.65)
+    3.4,
+    legendaryBase *
+      (0.1 + Math.pow(luckScore / 100, 1.45) * 1.65) *
+      (0.65 + purityClassMultiplier * 0.45)
   );
 
   const hasMysteriousCatalyst =
@@ -1140,26 +1183,28 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     slots.some((s) => s.purity === 'Primordial') ||
     quench?.id === 'star_tallow' ||
     quench?.id === 'glacial_amber';
+  const mysteriousGate = avgPurityGrade >= 5.5 ? 102 : 114;
   const mysteriousUnlocked =
     effectiveMaxQualityOrder >= getQualityTierOrder('Mysterious') &&
-    masteryIndex >= 114 &&
+    masteryIndex >= mysteriousGate &&
     hammerTier >= 7 &&
     temperScore >= 21 &&
     hasMysteriousCatalyst;
   const mysteriousBase = !mysteriousUnlocked
     ? 0
-    : Math.min(0.22, Math.pow((masteryIndex - 114) / 56, 1.5) * 0.22);
+    : Math.min(0.28, Math.pow((masteryIndex - mysteriousGate) / 56, 1.45) * 0.28);
   let mysteriousShare = Math.min(
-    0.4,
-    mysteriousBase * (0.05 + Math.pow(luckScore / 100, 1.6) * 1.75)
+    1.1,
+    mysteriousBase *
+      (0.06 + Math.pow(luckScore / 100, 1.6) * 1.75) *
+      (0.55 + purityClassMultiplier * 0.55)
   );
 
-  if (effectiveMaxQualityOrder < 6) {
-    epicShare = 0;
-    uniqueShare = 0;
-    legendaryShare = 0;
-    mysteriousShare = 0;
-  }
+  // Enforce exact tierOrder bounds (Epic = 5, Unique = 6, Legendary = 7, Mysterious = 8)
+  if (effectiveMaxQualityOrder < 5) epicShare = 0;
+  if (effectiveMaxQualityOrder < 6) uniqueShare = 0;
+  if (effectiveMaxQualityOrder < 7) legendaryShare = 0;
+  if (effectiveMaxQualityOrder < 8) mysteriousShare = 0;
 
   const highTierTotal = epicShare + uniqueShare + legendaryShare + mysteriousShare;
   const standardPool = Math.max(0, nonSlagPool - highTierTotal);
@@ -1177,7 +1222,7 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
   };
 
   const samples = 48;
-  const baseCenter = masteryIndex * 0.62 + luckScore * 0.14;
+  const baseCenter = masteryIndex * 0.6 + luckScore * 0.14 + purityBellShift;
   for (let i = 0; i < samples; i++) {
     const u = (i + 0.5) / samples;
     const bellBias = (u - 0.5) * 38;
@@ -1311,6 +1356,8 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
       luckScore,
       masteryIndex,
       luckMultiplier,
+      avgPurityGrade,
+      purityClassMultiplier,
     },
     classForecasts,
     traitOdds,

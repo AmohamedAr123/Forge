@@ -49,6 +49,8 @@ import {
   type ShopInteractableId,
   type ShopInteractableInfo,
 } from '../components/FirstPersonShop3D';
+import { GemAltarModal } from '../components/GemAltarModal';
+import { GemIconSvg } from '../components/GemIconSvg';
 import { MaterialIconSvg } from '../components/MaterialIconSvg';
 import { NpcPortraitSvg } from '../components/NpcPortraitSvg';
 import { ResearchTechTree } from '../components/ResearchTechTree';
@@ -62,6 +64,13 @@ import {
 import { WORLD_BIOMES, getWorldBiomeById } from '../data/biomes';
 import { ALL_BLUEPRINTS } from '../data/blueprints';
 import { GAME_DICTIONARY, type DictionaryCategory } from '../data/dictionary';
+import {
+  ENCHANTMENT_GEM_BY_ID,
+  formatGemBonus,
+  GEM_LEVEL_ROMAN,
+  MOB_GEM_DROPS,
+  rollMobGemDrops,
+} from '../data/enchantmentGems';
 import { EQUIPMENT_SETS, MATERIALS } from '../data/materials';
 import { getRelationshipTierLabel, type GeneratedNpc } from '../data/npcParts';
 import {
@@ -70,13 +79,23 @@ import {
   type CoreStationId,
 } from '../data/shopFurnitureCatalog';
 import { getGuildXpProgress } from '../engine/expeditionEngine';
+import {
+  ALL_PURITY_IDS,
+  computeGatheredPurityDistribution,
+  computeToolQualityScore,
+  PURITY_GRADE_SPECS,
+  rollGatheredMaterialPurity,
+  type ShopMaterialPurityId,
+} from '../utils/materialPurity';
 import type {
   BiomeEncounterNode,
   BiomeTierRoman,
   Blueprint,
+  EnchantmentGemDropSummary,
   EquipmentSet,
   EquipmentTypeId,
   ExpeditionFocus,
+  GemLevel,
   MaterialPurityId,
   QualityClassId,
 } from '../types/wiki';
@@ -97,7 +116,13 @@ interface FirstPersonShopViewProps {
   day: number;
   ownedMaterials: Record<string, number>;
   externalModalOpen?: boolean;
-  onBuyMaterial: (materialId: string, qty: number, totalCost: number) => boolean;
+  onBuyMaterial: (
+    materialId: string,
+    qty: number,
+    totalCost: number,
+    isRareShop?: boolean,
+    purity?: ShopMaterialPurityId
+  ) => boolean;
   onBuyGear: (item: Omit<PurchasedGearItem, 'boughtDay'>) => boolean;
   onAdjustStats: (deltaGold: number, deltaFame: number, advanceDay?: boolean) => void;
   onNavigateView: (target: ShopRouteTarget) => void;
@@ -235,6 +260,7 @@ export function FirstPersonShopView({
   const [outsideStoreOpen, setOutsideStoreOpen] = useState(false);
   const [storeTab, setStoreTab] = useState<'materials' | 'gear' | 'satchel'>('materials');
   const [storeSearch, setStoreSearch] = useState('');
+  const [selectedShopPurity, setSelectedShopPurity] = useState<ShopMaterialPurityId>('Impure');
   const [storeFeedback, setStoreFeedback] = useState<string | null>(null);
 
   // Walking Town NPC Encounter
@@ -252,6 +278,7 @@ export function FirstPersonShopView({
   const [furnitureShopTab, setFurnitureShopTab] = useState<'display' | 'workstations' | 'expand'>('display');
   const [furnitureFeedback, setFurnitureFeedback] = useState<string | null>(null);
   const [activeShelfId, setActiveShelfId] = useState<string | null>(null);
+  const [gemAltarOpen, setGemAltarOpen] = useState(false);
   const [recruitShopOpen, setRecruitShopOpen] = useState(false);
   const [recruitFeedback, setRecruitFeedback] = useState<string | null>(null);
 
@@ -271,6 +298,7 @@ export function FirstPersonShopView({
     durabilityLost: number;
     summary: string;
     loot: { materialId: string; name: string; qty: number; purity: MaterialPurityId }[];
+    gems?: EnchantmentGemDropSummary[];
   } | null>(null);
 
   const activeCustomer = state.activeCustomer;
@@ -293,6 +321,7 @@ export function FirstPersonShopView({
     researchModalOpen ||
     furnitureShopOpen ||
     activeShelfId !== null ||
+    gemAltarOpen ||
     recruitShopOpen ||
     biomeTravelOpen ||
     externalModalOpen;
@@ -390,6 +419,7 @@ export function FirstPersonShopView({
     const q = storeSearch.trim().toLowerCase();
     const rareSet = new Set(state.activeMarketEvent.rareShopMaterialIds);
     const taxFactor = 1 - guildTaxDiscountPct / 100;
+    const purityCostMult = PURITY_GRADE_SPECS[selectedShopPurity].shopPriceMult;
 
     return MATERIALS.filter((m) => {
       if (q && !m.name.toLowerCase().includes(q) && !m.family.toLowerCase().includes(q)) {
@@ -401,11 +431,13 @@ export function FirstPersonShopView({
     }).map((m) => {
       const eventMatMult = activeMarketEventSpec.materialMultipliers[m.id] ?? 1.0;
       const eventFamMult = activeMarketEventSpec.familyMultipliers[m.family] ?? 1.0;
-      // Tier 1 has 3.4x markup; Tier 2 has 3.8x markup so expeditions remain primary
+      // Tier 1 has 3.4x markup; Tier 2 has 3.8x markup so self-gathering remains primary
       const tierMarkup = m.shopTier === 1 ? 3.4 : m.shopTier === 2 ? 3.8 : 4.5;
       const unitPrice = Math.max(
-        6,
-        Math.round(m.baseMarketCost * tierMarkup * eventMatMult * eventFamMult * taxFactor)
+        5,
+        Math.round(
+          m.baseMarketCost * tierMarkup * purityCostMult * eventMatMult * eventFamMult * taxFactor
+        )
       );
       const rareStock =
         m.shopTier === 2 ? state.activeMarketEvent.rareShopStock[m.id] ?? 0 : null;
@@ -413,6 +445,7 @@ export function FirstPersonShopView({
     });
   }, [
     storeSearch,
+    selectedShopPurity,
     state.activeMarketEvent.rareShopMaterialIds,
     state.activeMarketEvent.rareShopStock,
     activeMarketEventSpec,
@@ -488,6 +521,7 @@ export function FirstPersonShopView({
     setResearchModalOpen(false);
     setFurnitureShopOpen(false);
     setActiveShelfId(null);
+    setGemAltarOpen(false);
     setRecruitShopOpen(false);
     setBiomeTravelOpen(false);
     relockRef.current?.();
@@ -530,7 +564,9 @@ export function FirstPersonShopView({
       setBiomeTravelOpen(true);
     } else if (id.startsWith('furn_')) {
       const furn = state.shopFurniture.find((f) => f.id === id);
-      if (furn && furn.slotCapacity > 0) {
+      if (furn?.stationType === 'gem_altar') {
+        setGemAltarOpen(true);
+      } else if (furn && furn.slotCapacity > 0) {
         setActiveShelfId(furn.id);
       } else {
         onNavigateView('planner');
@@ -1342,11 +1378,45 @@ export function FirstPersonShopView({
                     </span>
                   </div>
 
+                  {/* Shop 2-Grade Quality Limit Banner + Selector */}
+                  <div className="rounded-lg border border-sky-500/25 bg-[#0D1017] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                    <div className="space-y-0.5">
+                      <div className="font-semibold text-sky-300">
+                        Town Shop Stock Quality Limit: Grade 1 &amp; Grade 2 Only
+                      </div>
+                      <p className="text-[11px] text-stone-400">
+                        Shops only sell <strong className="text-stone-200">Q1 Cracked</strong> or{' '}
+                        <strong className="text-amber-200">Q2 Impure</strong> grades. Gather in Biomes or send
+                        geared Guild Expeditions to obtain <strong className="text-emerald-300">Q3 Standard → Q6 Primordial</strong> yourself.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {(['Cracked', 'Impure'] as ShopMaterialPurityId[]).map((qId) => {
+                        const active = selectedShopPurity === qId;
+                        const spec = PURITY_GRADE_SPECS[qId];
+                        return (
+                          <button
+                            key={qId}
+                            onClick={() => setSelectedShopPurity(qId)}
+                            className={`px-3 min-h-[34px] rounded-md border text-xs font-semibold cursor-pointer transition-colors ${
+                              active
+                                ? 'border-amber-400 bg-amber-500 text-[#0B0D11]'
+                                : 'border-slate-400/20 bg-[#181C24] text-stone-300 hover:border-amber-500/40'
+                            }`}
+                          >
+                            {spec.shortLabel} ({Math.round(spec.shopPriceMult * 100)}%)
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
                     {storeMaterials.map(({ material, unitPrice, rareStock }) => {
                       const owned = ownedMaterials[material.id] ?? 0;
                       const isBlocked = !material.shopAvailable || material.shopTier === 3;
                       const outOfRareStock = rareStock !== null && rareStock <= 0;
+                      const chosenSpec = PURITY_GRADE_SPECS[selectedShopPurity];
                       return (
                         <div
                           key={material.id}
@@ -1355,17 +1425,24 @@ export function FirstPersonShopView({
                           <div className="flex items-start gap-3">
                             <MaterialIconSvg material={material} className="w-12 h-12" />
                             <div className="min-w-0 flex-1">
-                              <div className="text-xs font-semibold text-[#F3EFE6] truncate">
-                                {material.name}
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="text-xs font-semibold text-[#F3EFE6] truncate">
+                                  {material.name}
+                                </span>
+                                {!isBlocked && (
+                                  <span className={`px-1.5 py-0.5 rounded border text-[9px] font-mono shrink-0 ${chosenSpec.badgeClass}`}>
+                                    {chosenSpec.shortLabel}
+                                  </span>
+                                )}
                               </div>
                               <div className="text-[11px] text-stone-400">
                                 {material.shopTier === 1
-                                  ? 'Tier 1 · 3.4× Shop Markup'
+                                  ? 'Tier 1 · Shop Stock (Q1/Q2)'
                                   : material.shopTier === 2
                                   ? `Tier 2 · Rare Stock: ${rareStock ?? 0}`
                                   : material.isAlloy
                                   ? 'Crucible Smelt Only'
-                                  : 'Expedition / Boss Only'}
+                                  : 'Expedition / Biome Gather Only'}
                               </div>
                               <div className="text-[11px] font-mono text-amber-300 mt-0.5">
                                 {isBlocked ? 'Not Sold Here' : `${unitPrice}g / unit`} · Owned: {owned}
@@ -1377,7 +1454,7 @@ export function FirstPersonShopView({
                             <div className="text-[11px] text-rose-300/90 bg-[#0B0D11] rounded px-2.5 py-1.5 text-center border border-rose-500/20">
                               {material.isAlloy
                                 ? 'Smelt in Workshop Crucible'
-                                : 'Earn via Miner/Hunter Expeditions'}
+                                : 'Earn via Self-Gather / Guild Expeditions'}
                             </div>
                           ) : (
                             <div className="flex items-center gap-2">
@@ -1387,11 +1464,12 @@ export function FirstPersonShopView({
                                     material.id,
                                     1,
                                     unitPrice,
-                                    material.shopTier === 2
+                                    material.shopTier === 2,
+                                    selectedShopPurity
                                   );
                                   setStoreFeedback(
                                     ok
-                                      ? `Bought 1× ${material.name} for ${unitPrice}g.`
+                                      ? `Bought 1× ${material.name} [${chosenSpec.shortLabel}] for ${unitPrice}g.`
                                       : `Not enough gold (need ${unitPrice}g).`
                                   );
                                 }}
@@ -1404,10 +1482,16 @@ export function FirstPersonShopView({
                                 <button
                                   onClick={() => {
                                     const bundle = unitPrice * 5;
-                                    const ok = onBuyMaterial(material.id, 5, bundle);
+                                    const ok = onBuyMaterial(
+                                      material.id,
+                                      5,
+                                      bundle,
+                                      false,
+                                      selectedShopPurity
+                                    );
                                     setStoreFeedback(
                                       ok
-                                        ? `Bought 5× ${material.name} for ${bundle}g.`
+                                        ? `Bought 5× ${material.name} [${chosenSpec.shortLabel}] for ${bundle}g.`
                                         : `Not enough gold (need ${bundle}g).`
                                     );
                                   }}
@@ -2399,6 +2483,9 @@ export function FirstPersonShopView({
         </div>
       )}
 
+      {/* IN-SHOP MODAL: ARCANE GEMCUTTING & SOCKETING ALTAR */}
+      {gemAltarOpen && <GemAltarModal onClose={() => setGemAltarOpen(false)} />}
+
       {/* IN-WORLD MODAL: BORIN'S JOINERY & WORKSHOP OUTFITTER [B] */}
       {furnitureShopOpen && (
         <div className="absolute inset-0 z-30 bg-[#07090D]/88 flex items-center justify-center p-2 sm:p-4">
@@ -2490,16 +2577,29 @@ export function FirstPersonShopView({
                           </div>
                           <p className="text-xs text-stone-300 leading-relaxed">{item.description}</p>
                         </div>
-                        <button
-                          onClick={() => {
-                            const res = buyShopFurniture(item.id);
-                            setFurnitureFeedback(res.message);
-                          }}
-                          disabled={gold < item.costGold}
-                          className="w-full min-h-[36px] rounded-md bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#0B0D11] text-xs font-semibold cursor-pointer"
-                        >
-                          Buy &amp; Place in Shop ({item.costGold}g)
-                        </button>
+                        <div className="flex flex-col gap-1.5">
+                          <button
+                            onClick={() => {
+                              const res = buyShopFurniture(item.id);
+                              setFurnitureFeedback(res.message);
+                            }}
+                            disabled={gold < item.costGold}
+                            className="w-full min-h-[36px] rounded-md bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#0B0D11] text-xs font-semibold cursor-pointer"
+                          >
+                            Buy &amp; Place in Shop ({item.costGold}g)
+                          </button>
+                          {item.stationType === 'gem_altar' && ownedCount > 0 && (
+                            <button
+                              onClick={() => {
+                                setFurnitureShopOpen(false);
+                                setGemAltarOpen(true);
+                              }}
+                              className="w-full min-h-[32px] rounded-md bg-fuchsia-500/20 border border-fuchsia-500/45 hover:bg-fuchsia-500/30 text-fuchsia-200 text-xs font-semibold cursor-pointer"
+                            >
+                              Open Placed Gem Altar
+                            </button>
+                          )}
+                        </div>
                       </div>
                     );
                   })}
@@ -2860,6 +2960,27 @@ export function FirstPersonShopView({
         const playerRareBonus =
           (equippedWeapon?.rpgStats.rareDropChancePct ?? 0) +
           (equippedPick?.rpgStats.rareDropChancePct ?? 0);
+        const { toolScore: soloToolScore, bestToolLabel: soloBestToolLabel } = computeToolQualityScore(
+          [equippedPick, equippedWeapon, equippedOffhand, equippedArmor].map((g) =>
+            g
+              ? {
+                  name: g.name,
+                  tier: g.tier,
+                  qualityClass: g.qualityClass,
+                  power: g.power,
+                  miningPower: g.rpgStats.miningPower,
+                  rareDropChancePct: g.rpgStats.rareDropChancePct,
+                  durability: g.durability,
+                }
+              : null
+          )
+        );
+        const soloPurityDist = computeGatheredPurityDistribution({
+          guildLevel: guildProgress.level,
+          toolScore: soloToolScore,
+          rareBonusPct: playerRareBonus,
+          biomeTier: selectedBiome.tier,
+        });
 
         const baseTravelFee = 14 + selectedBiome.requiredGuildLevel * 6;
         const hazardFee = packHazardSupplies ? selectedBiome.hazard.consumableCostGold : 0;
@@ -2908,6 +3029,7 @@ export function FirstPersonShopView({
             string,
             { materialId: string; name: string; qty: number; purity: MaterialPurityId }
           >();
+          const gemLootMap = new Map<string, EnchantmentGemDropSummary>();
           let goldGained = Math.round(12 + selectedBiome.requiredGuildLevel * 4);
           let bossSlain = false;
           const hazardPenalty =
@@ -2943,17 +3065,19 @@ export function FirstPersonShopView({
               if (Math.random() * 100 <= effChance) {
                 const qty =
                   d.minQty + Math.floor(Math.random() * Math.max(1, d.maxQty - d.minQty + 1));
-                const purity: MaterialPurityId =
-                  picked.kind === 'boss' || selectedBiome.tier === 'IV'
-                    ? 'Pure'
-                    : selectedBiome.tier === 'III'
-                    ? 'Radiant'
-                    : 'Standard';
-                const prev = lootMap.get(d.itemId);
+                const purity = rollGatheredMaterialPurity({
+                  guildLevel: guildProgress.level,
+                  toolScore: soloToolScore,
+                  rareBonusPct: playerRareBonus,
+                  biomeTier: selectedBiome.tier,
+                  isBoss: picked.kind === 'boss',
+                });
+                const lootKey = `${d.itemId}::${purity}`;
+                const prev = lootMap.get(lootKey);
                 if (prev) {
                   prev.qty += qty;
                 } else {
-                  lootMap.set(d.itemId, {
+                  lootMap.set(lootKey, {
                     materialId: d.itemId,
                     name: d.itemName,
                     qty,
@@ -2962,9 +3086,32 @@ export function FirstPersonShopView({
                 }
               }
             }
+
+            if (picked.kind === 'mob' || picked.kind === 'boss') {
+              const mobGems = rollMobGemDrops(
+                picked.id,
+                playerRareBonus,
+                picked.kind === 'boss'
+              );
+              for (const mg of mobGems) {
+                const gk = `${mg.gemId}::${mg.level}`;
+                const prevG = gemLootMap.get(gk);
+                if (prevG) {
+                  prevG.qty += mg.qty;
+                } else {
+                  gemLootMap.set(gk, {
+                    gemId: mg.gemId,
+                    gemName: ENCHANTMENT_GEM_BY_ID[mg.gemId]?.name ?? mg.gemId,
+                    level: mg.level,
+                    qty: mg.qty,
+                  });
+                }
+              }
+            }
           }
 
           const loot = Array.from(lootMap.values());
+          const gemsLooted = Array.from(gemLootMap.values());
           const fameGained =
             selectedBiome.tier === 'IV'
               ? 28
@@ -2982,7 +3129,11 @@ export function FirstPersonShopView({
           );
           const summary = `Raided ${selectedBiome.name} (${cycles} encounters${
             bossSlain ? ', Boss encountered!' : ''
-          }) and hauled ${loot.reduce((s, l) => s + l.qty, 0)} materials + ${goldGained}g.`;
+          }) and hauled ${loot.reduce((s, l) => s + l.qty, 0)} materials${
+            gemsLooted.length > 0
+              ? ` + ${gemsLooted.reduce((s, g) => s + g.qty, 0)} Rare Gem(s)`
+              : ''
+          } + ${goldGained}g.`;
 
           dispatch({
             type: 'COMPLETE_BIOME_RUN',
@@ -2997,9 +3148,13 @@ export function FirstPersonShopView({
               qty: l.qty,
               purity: l.purity,
             })),
+            lootGems: gemsLooted.map((g) => ({
+              gemId: g.gemId,
+              level: g.level,
+              qty: g.qty,
+            })),
             durabilityLoss: durabilityLost,
           });
-
           setLastTravelHaul({
             biomeName: selectedBiome.name,
             goldGained,
@@ -3009,6 +3164,7 @@ export function FirstPersonShopView({
             durabilityLost,
             summary,
             loot,
+            gems: gemsLooted,
           });
           setTravelFeedback(summary);
         };
@@ -3212,6 +3368,33 @@ export function FirstPersonShopView({
                       </div>
                     </div>
 
+                    {/* Guild + Tools -> Material Quality Harvest Forecast */}
+                    <div className="rounded-lg bg-[#0D1017] border border-emerald-500/25 p-3 space-y-2 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-mono text-[10px] uppercase tracking-wider text-emerald-300 font-semibold">
+                          Harvest Material Quality (Guild Lv {guildProgress.level} · Tools {soloToolScore}/100)
+                        </span>
+                        <span className="text-[10px] font-mono text-stone-400 truncate">
+                          Best Tool: {soloBestToolLabel}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                        {ALL_PURITY_IDS.map((pId) => {
+                          const spec = PURITY_GRADE_SPECS[pId];
+                          const pct = soloPurityDist.probabilities[pId];
+                          return (
+                            <div
+                              key={pId}
+                              className={`rounded border px-2 py-1 text-center font-mono ${spec.badgeClass}`}
+                            >
+                              <div className="text-[9px] truncate">{spec.shortLabel}</div>
+                              <div className="text-[11px] font-bold">{pct}%</div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
                     {/* Focus + Launch Action */}
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <div className="flex items-center gap-1.5">
@@ -3261,9 +3444,10 @@ export function FirstPersonShopView({
                           </span>
                           {lastTravelHaul.loot.map((l) => {
                             const matSpec = MATERIALS.find((m) => m.id === l.materialId);
+                            const pSpec = PURITY_GRADE_SPECS[l.purity];
                             return (
                               <span
-                                key={l.materialId}
+                                key={`${l.materialId}::${l.purity}`}
                                 className="inline-flex items-center gap-1.5 rounded bg-[#0B0D11] px-2 py-1 border border-slate-400/20 text-[11px]"
                               >
                                 {matSpec && (
@@ -3275,9 +3459,24 @@ export function FirstPersonShopView({
                                 <span className="text-[#F3EFE6]">
                                   {l.qty}× {l.name}
                                 </span>
+                                <span className={`px-1 py-0.2 rounded border text-[9px] font-mono ${pSpec.badgeClass}`}>
+                                  {pSpec.shortLabel}
+                                </span>
                               </span>
                             );
                           })}
+                          {lastTravelHaul.gems &&
+                            lastTravelHaul.gems.map((g) => (
+                              <span
+                                key={`${g.gemId}::${g.level}`}
+                                className="inline-flex items-center gap-1.5 rounded bg-[#191224] px-2 py-1 border border-fuchsia-400/45 text-[11px]"
+                              >
+                                <GemIconSvg gemId={g.gemId} level={g.level} className="w-4 h-4" />
+                                <span className="text-fuchsia-200 font-semibold">
+                                  {g.qty}× {g.gemName} (Lv {GEM_LEVEL_ROMAN[g.level]})
+                                </span>
+                              </span>
+                            ))}
                         </div>
                       )}
                     </div>
@@ -3291,40 +3490,61 @@ export function FirstPersonShopView({
                         <span>Hunting Mobs &amp; Bosses</span>
                       </div>
                       <div className="space-y-2">
-                        {selectedBiome.huntingPool.map((node) => (
-                          <div
-                            key={node.id}
-                            className="rounded-lg bg-[#0D1017] p-2.5 flex items-start gap-2.5"
-                          >
-                            <EncounterIconSvg
-                              name={node.name}
-                              kind={node.kind === 'boss' ? 'boss' : 'mob'}
-                              tier={selectedBiome.tier}
-                              rarity={node.rarity}
-                              className="w-11 h-11 shrink-0"
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center justify-between gap-1.5">
-                                <span className="text-xs font-semibold text-[#F3EFE6] truncate">
-                                  {node.name}
-                                </span>
-                                <span className="font-mono text-[10px] text-amber-300 shrink-0">
-                                  Lv {node.level} · {node.spawnWeightPercent}%
-                                </span>
-                              </div>
-                              <div className="text-[10px] text-stone-400 mt-1 space-y-0.5">
-                                {node.drops.map((d) => (
-                                  <div key={d.itemId} className="flex justify-between gap-2">
-                                    <span className="truncate">{d.itemName}</span>
-                                    <span className="font-mono text-emerald-300 shrink-0">
-                                      {d.dropChancePercent}% ({d.minQty}-{d.maxQty})
-                                    </span>
-                                  </div>
-                                ))}
+                        {selectedBiome.huntingPool.map((node) => {
+                          const linkedGems = MOB_GEM_DROPS[node.id] ?? [];
+                          return (
+                            <div
+                              key={node.id}
+                              className="rounded-lg bg-[#0D1017] p-2.5 flex items-start gap-2.5"
+                            >
+                              <EncounterIconSvg
+                                name={node.name}
+                                kind={node.kind === 'boss' ? 'boss' : 'mob'}
+                                tier={selectedBiome.tier}
+                                rarity={node.rarity}
+                                className="w-11 h-11 shrink-0"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <span className="text-xs font-semibold text-[#F3EFE6] truncate">
+                                    {node.name}
+                                  </span>
+                                  <span className="font-mono text-[10px] text-amber-300 shrink-0">
+                                    Lv {node.level} · {node.spawnWeightPercent}%
+                                  </span>
+                                </div>
+                                <div className="text-[10px] text-stone-400 mt-1 space-y-0.5">
+                                  {node.drops.map((d) => (
+                                    <div key={d.itemId} className="flex justify-between gap-2">
+                                      <span className="truncate">{d.itemName}</span>
+                                      <span className="font-mono text-emerald-300 shrink-0">
+                                        {d.dropChancePercent}% ({d.minQty}-{d.maxQty})
+                                      </span>
+                                    </div>
+                                  ))}
+                                  {linkedGems.map((lg) => {
+                                    const gSpec = ENCHANTMENT_GEM_BY_ID[lg.gemId];
+                                    if (!gSpec) return null;
+                                    return (
+                                      <div
+                                        key={lg.gemId}
+                                        className="flex justify-between gap-2 text-fuchsia-300"
+                                        title={formatGemBonus(lg.gemId, 1)}
+                                      >
+                                        <span className="truncate">
+                                          ★ {gSpec.name} ({gSpec.statLabel})
+                                        </span>
+                                        <span className="font-mono shrink-0">
+                                          {lg.dropChancePct}% Rare
+                                        </span>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
                               </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
 

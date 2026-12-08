@@ -1,6 +1,14 @@
 import { createContext, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react';
 import type { PlacedStation, StationType } from '../components/IsometricWorkshop3D';
 import { ALL_BLUEPRINTS, STARTER_BLUEPRINTS } from '../data/blueprints';
+import {
+  applyGemsToStatsAndPower,
+  ENCHANTMENT_GEM_BY_ID,
+  gemStorageKey,
+  getMaxGemSlotsForTier,
+  parseGemStorageKey,
+  rollMobGemDrops,
+} from '../data/enchantmentGems';
 import { ALLOY_RECIPES, MATERIALS } from '../data/materials';
 import { generateRandomNpc, type GeneratedNpc, type NpcTraits } from '../data/npcParts';
 import {
@@ -13,13 +21,19 @@ import {
 import type {
   Blueprint,
   BlueprintTier,
+  DetailedExpeditionReport,
   ElementType,
+  EnchantmentGemDropSummary,
   EquipmentTypeId,
+  ExpeditionFocus,
   ExpeditionZoneSpec,
+  GemLevel,
   MarketEventSpec,
   MaterialPurityId,
+  ProvisionTierId,
   QualityClassId,
   RpgItemStats,
+  SocketedGemEntry,
   WorkerRole,
 } from '../types/wiki';
 import {
@@ -36,11 +50,6 @@ import {
   getQualityTierOrder,
   getRpgCategory,
 } from '../utils/forgeSimulator';
-import type {
-  DetailedExpeditionReport,
-  ExpeditionFocus,
-  ProvisionTierId,
-} from '../types/wiki';
 import {
   getEmployeeRank,
   getGuildLevelFromXp,
@@ -49,6 +58,12 @@ import {
   simulateSquadExpedition,
 } from '../engine/expeditionEngine';
 import { getProvisionTierById, getWorldBiomeById } from '../data/biomes';
+import {
+  clampShopPurity,
+  computeToolQualityScore,
+  rollGatheredMaterialPurity,
+  type ShopMaterialPurityId,
+} from '../utils/materialPurity';
 
 export type TextureQuality = 'high' | 'performance';
 export type TimeSpeed = 0 | 1 | 2;
@@ -110,6 +125,10 @@ export interface VaultGearItem {
   durability: number;
   maxDurability: number;
   rpgStats: RpgItemStats;
+  baseRpgStats?: RpgItemStats;
+  basePower?: number;
+  baseEstimatedValue?: number;
+  socketedGems?: SocketedGemEntry[];
   emergedTraits: string[];
   slotColors?: string[];
   materialCost: number;
@@ -203,6 +222,7 @@ export interface ExpeditionResultReport {
   rareDropped: boolean;
   rareItemName: string | null;
   gainedMaterials: { materialId: string; name: string; qty: number; purity: MaterialPurityId }[];
+  gainedGems?: EnchantmentGemDropSummary[];
   durabilityLost: number;
   xpGained: number;
   leveledUp: boolean;
@@ -276,6 +296,7 @@ export interface GameState {
   xp: PlayerXpState;
   materials: Record<string, number>;
   materialPurities: Record<string, PurityBuckets>;
+  gemInventory: Record<string, number>;
   unlockedBlueprintIds: string[];
   forgedBlueprintMaxQuality: Record<string, number>;
   activeResearch: ActiveResearchProject | null;
@@ -338,6 +359,35 @@ export function emptyPurityBuckets(): PurityBuckets {
   };
 }
 
+function addGemUnits(
+  gemInventory: Record<string, number>,
+  gemId: string,
+  level: GemLevel,
+  qty: number
+) {
+  if (qty <= 0 || !ENCHANTMENT_GEM_BY_ID[gemId]) return;
+  const key = gemStorageKey(gemId, level);
+  gemInventory[key] = (gemInventory[key] ?? 0) + qty;
+}
+
+function consumeGemUnits(
+  gemInventory: Record<string, number>,
+  gemId: string,
+  level: GemLevel,
+  qty: number
+): boolean {
+  const key = gemStorageKey(gemId, level);
+  const owned = gemInventory[key] ?? 0;
+  if (owned < qty) return false;
+  const next = owned - qty;
+  if (next <= 0) {
+    delete gemInventory[key];
+  } else {
+    gemInventory[key] = next;
+  }
+  return true;
+}
+
 export const DEFAULT_WORKSHOP_STATIONS: PlacedStation[] = [
   { id: 'bg-1', type: 'furnace', gx: 1, gz: 1, rotation: 0 },
   { id: 'bg-2', type: 'anvil', gx: 2, gz: 1, rotation: 0 },
@@ -351,11 +401,11 @@ export const DEFAULT_WORKSHOP_STATIONS: PlacedStation[] = [
 ];
 
 const DEFAULT_STARTER_PURITIES: Record<string, Partial<PurityBuckets>> = {
-  bog_iron: { Impure: 5, Standard: 9 },
-  bronze: { Impure: 3, Standard: 7 },
-  ashwood: { Standard: 8, Pure: 2 },
-  boarhide: { Standard: 8 },
-  carbon_steel: { Standard: 5, Pure: 1 },
+  bog_iron: { Cracked: 4, Impure: 6, Standard: 4 },
+  bronze: { Impure: 5, Standard: 5 },
+  ashwood: { Impure: 4, Standard: 6 },
+  boarhide: { Impure: 3, Standard: 5 },
+  carbon_steel: { Impure: 3, Standard: 3 },
   ironbark: { Standard: 4 },
   wood_charcoal: { Standard: 12 },
   deep_coal: { Standard: 5 },
@@ -544,6 +594,11 @@ function hydrateVaultItem(raw: Partial<VaultGearItem> & { id: string; name: stri
     durability: dur,
     maxDurability: maxDur,
     rpgStats: raw.rpgStats ?? synth.rpgStats,
+    baseRpgStats: raw.baseRpgStats,
+    basePower: typeof raw.basePower === 'number' ? raw.basePower : undefined,
+    baseEstimatedValue:
+      typeof raw.baseEstimatedValue === 'number' ? raw.baseEstimatedValue : undefined,
+    socketedGems: Array.isArray(raw.socketedGems) ? raw.socketedGems : undefined,
     emergedTraits: Array.isArray(raw.emergedTraits) ? raw.emergedTraits : ['Workshop Temper'],
     slotColors: Array.isArray(raw.slotColors) ? raw.slotColors : undefined,
     materialCost: typeof raw.materialCost === 'number' ? raw.materialCost : 25,
@@ -1269,6 +1324,7 @@ function loadInitialGameState(): GameState {
     },
     materials,
     materialPurities,
+    gemInventory: {},
     unlockedBlueprintIds: [...STARTER_IDS],
     forgedBlueprintMaxQuality: {},
     activeResearch: null,
@@ -1413,6 +1469,19 @@ function loadInitialGameState(): GameState {
           },
           materials: loadedMaterials,
           materialPurities: loadedPurities,
+          gemInventory: (() => {
+            const raw = parsed.gemInventory;
+            const out: Record<string, number> = {};
+            if (raw && typeof raw === 'object') {
+              for (const [k, v] of Object.entries(raw)) {
+                const parsedKey = parseGemStorageKey(k);
+                if (parsedKey && ENCHANTMENT_GEM_BY_ID[parsedKey.gemId] && typeof v === 'number' && v > 0) {
+                  out[k] = Math.floor(v);
+                }
+              }
+            }
+            return out;
+          })(),
           unlockedBlueprintIds: mergedUnlocked,
           forgedBlueprintMaxQuality: forgedMax,
           activeResearch: parsedActiveResearch,
@@ -1511,7 +1580,7 @@ function loadInitialGameState(): GameState {
 export type GameAction =
   | { type: 'ADJUST_STATS'; deltaGold: number; deltaFame: number; advanceDay?: boolean }
   | { type: 'ADVANCE_DAY' }
-  | { type: 'BUY_MATERIAL'; materialId: string; qty: number; totalCost: number; isRareShop?: boolean }
+  | { type: 'BUY_MATERIAL'; materialId: string; qty: number; totalCost: number; isRareShop?: boolean; purity?: ShopMaterialPurityId }
   | { type: 'SELL_MATERIAL'; materialId: string; qty: number; goldEarned: number }
   | { type: 'BUY_GEAR'; item: Omit<VaultGearItem, 'createdDay' | 'source'> }
   | {
@@ -1590,6 +1659,7 @@ export type GameAction =
       fameReward: number;
       guildXpGain?: number;
       lootMaterials: { materialId: string; qty: number; purity: MaterialPurityId }[];
+      lootGems?: { gemId: string; level: GemLevel; qty: number }[];
       durabilityLoss: number;
       advanceEndless?: boolean;
     }
@@ -1612,7 +1682,10 @@ export type GameAction =
   | { type: 'BUY_SHOP_FURNITURE'; catalogId: string }
   | { type: 'UPGRADE_SHOP_EXPANSION'; targetLevel: 1 | 2 }
   | { type: 'ASSIGN_SHELF_GEAR'; furnitureId: string; slotIndex: number; gearId: string | null }
-  | { type: 'REFRESH_HIRE_POOL'; costGold: number };
+  | { type: 'REFRESH_HIRE_POOL'; costGold: number }
+  | { type: 'MERGE_ENCHANTMENT_GEMS'; gemId: string; level: 1 | 2 | 3 }
+  | { type: 'SOCKET_GEAR_GEM'; gearId: string; slotIndex: number; gemId: string; level: GemLevel }
+  | { type: 'REMOVE_GEAR_GEM'; gearId: string; slotIndex: number };
 
 function computeResearchEffortPerDay(state: GameState, synergies: WorkshopSynergies): number {
   const baseEffort = 18;
@@ -1884,7 +1957,9 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       if (state.gold < action.totalCost) return state;
       const nextMaterials = { ...state.materials };
       const nextPurities = { ...state.materialPurities };
-      addMaterialUnits(nextMaterials, nextPurities, action.materialId, action.qty, 'Standard');
+      // Materials shop strictly sells only Q1 (Cracked) or Q2 (Impure) grades
+      const boughtPurity = clampShopPurity(action.purity);
+      addMaterialUnits(nextMaterials, nextPurities, action.materialId, action.qty, boughtPurity);
 
       const nextMarket = { ...state.activeMarketEvent };
       if (action.isRareShop && nextMarket.rareShopStock[action.materialId] !== undefined) {
@@ -2321,6 +2396,47 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         return g;
       });
 
+      const armorGear = worker.equippedArmorId
+        ? state.gearVault.find((g) => g.id === worker.equippedArmorId)
+        : null;
+      const { toolScore: workerToolScore } = computeToolQualityScore([
+        primaryGear
+          ? {
+              name: primaryGear.name,
+              tier: primaryGear.tier,
+              qualityClass: primaryGear.qualityClass,
+              power: primaryGear.power,
+              miningPower: primaryGear.rpgStats.miningPower,
+              rareDropChancePct: primaryGear.rpgStats.rareDropChancePct,
+              durability: primaryGear.durability,
+            }
+          : null,
+        armorGear
+          ? {
+              name: armorGear.name,
+              tier: armorGear.tier,
+              qualityClass: armorGear.qualityClass,
+              power: armorGear.power,
+              durability: armorGear.durability,
+            }
+          : null,
+      ]);
+      const zoneBiomeTier =
+        zone.difficulty >= 75
+          ? 'IV'
+          : zone.difficulty >= 50
+          ? 'III'
+          : zone.difficulty >= 28
+          ? 'II'
+          : 'I';
+      const workerPurityParams = {
+        guildLevel: state.guildLevel,
+        toolScore: workerToolScore,
+        rareBonusPct: forecast.rareDropChance,
+        biomeTier: zoneBiomeTier as 'I' | 'II' | 'III' | 'IV',
+        stanceBonus: action.stance === 'deep' ? 8 : -3,
+      };
+
       let rareItemName: string | null = null;
       if (rollSuccess) {
         const secondaryCount = Math.max(
@@ -2332,8 +2448,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
             zone.secondaryDropIds[(Math.floor(Math.random() * zone.secondaryDropIds.length))];
           const mat = MATERIALS.find((m) => m.id === matId);
           const qty = i === 0 ? secondaryCount : Math.max(1, Math.floor(secondaryCount / 2));
-          const purity: MaterialPurityId =
-            Math.random() < 0.22 ? 'Pure' : Math.random() < 0.7 ? 'Standard' : 'Impure';
+          const purity = rollGatheredMaterialPurity(workerPurityParams);
           addMaterialUnits(nextMaterials, nextPurities, matId, qty, purity);
           gainedMaterials.push({
             materialId: matId,
@@ -2346,7 +2461,10 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         if (rollRare) {
           const rareMat = MATERIALS.find((m) => m.id === zone.rareDropTargetId);
           const rareQty = action.stance === 'deep' && Math.random() < 0.3 ? 2 : 1;
-          const rarePurity: MaterialPurityId = Math.random() < 0.35 ? 'Pure' : 'Standard';
+          const rarePurity = rollGatheredMaterialPurity({
+            ...workerPurityParams,
+            isBoss: true,
+          });
           addMaterialUnits(nextMaterials, nextPurities, zone.rareDropTargetId, rareQty, rarePurity);
           rareItemName = rareMat?.name ?? zone.rareDropTargetId;
           gainedMaterials.unshift({
@@ -2359,12 +2477,13 @@ function gameReducer(state: GameState, action: GameAction): GameState {
           // Softening consolation drop on rare miss
           const bonusMatId = zone.secondaryDropIds[0];
           const bonusMat = MATERIALS.find((m) => m.id === bonusMatId);
-          addMaterialUnits(nextMaterials, nextPurities, bonusMatId, 2, 'Standard');
+          const consolationPurity = rollGatheredMaterialPurity(workerPurityParams);
+          addMaterialUnits(nextMaterials, nextPurities, bonusMatId, 2, consolationPurity);
           gainedMaterials.push({
             materialId: bonusMatId,
             name: bonusMat?.name ?? bonusMatId,
             qty: 2,
-            purity: 'Standard',
+            purity: consolationPurity,
           });
         }
       } else {
@@ -2379,6 +2498,23 @@ function gameReducer(state: GameState, action: GameAction): GameState {
             qty: 1,
             purity: 'Cracked',
           });
+        }
+      }
+
+      const nextGemInventory = { ...state.gemInventory };
+      const gainedGems: EnchantmentGemDropSummary[] = [];
+      if (rollSuccess && zone.workerRole === 'hunter' && zone.entityIds.length > 0) {
+        for (const entId of zone.entityIds) {
+          const drops = rollMobGemDrops(entId, forecast.rareDropChance);
+          for (const d of drops) {
+            addGemUnits(nextGemInventory, d.gemId, d.level, d.qty);
+            gainedGems.push({
+              gemId: d.gemId,
+              gemName: ENCHANTMENT_GEM_BY_ID[d.gemId]?.name ?? d.gemId,
+              level: d.level,
+              qty: d.qty,
+            });
+          }
         }
       }
 
@@ -2413,6 +2549,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         guildLevel: getGuildLevelFromXp(nextGuildXp),
         materials: nextMaterials,
         materialPurities: nextPurities,
+        gemInventory: nextGemInventory,
         gearVault: nextVault,
         workers: nextWorkers,
         expeditionPity: { ...state.expeditionPity, [zone.id]: newPityBonus },
@@ -2426,6 +2563,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
           rareDropped: rollRare,
           rareItemName,
           gainedMaterials,
+          gainedGems: gainedGems.length > 0 ? gainedGems : undefined,
           durabilityLost,
           xpGained,
           leveledUp,
@@ -2473,6 +2611,12 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         for (const drop of report.totalLoot) {
           addMaterialUnits(nextMaterials, nextPurities, drop.materialId, drop.qty, drop.purity);
         }
+        const nextGemInventory = { ...state.gemInventory };
+        if (report.totalGems) {
+          for (const gDrop of report.totalGems) {
+            addGemUnits(nextGemInventory, gDrop.gemId, gDrop.level, gDrop.qty);
+          }
+        }
 
         const squadGearIds = new Set<string>();
         squad.forEach((w) => {
@@ -2518,6 +2662,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
           guildLevel: getGuildLevelFromXp(nextGuildXp),
           materials: nextMaterials,
           materialPurities: nextPurities,
+          gemInventory: nextGemInventory,
           gearVault: nextVault,
           workers: nextWorkers,
           lastDetailedExpeditionReport: report,
@@ -2575,6 +2720,12 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       for (const drop of report.totalLoot) {
         addMaterialUnits(nextMaterials, nextPurities, drop.materialId, drop.qty, drop.purity);
       }
+      const nextGemInventory = { ...state.gemInventory };
+      if (report.totalGems) {
+        for (const gDrop of report.totalGems) {
+          addGemUnits(nextGemInventory, gDrop.gemId, gDrop.level, gDrop.qty);
+        }
+      }
 
       const squadGearIds = new Set<string>();
       squad.forEach((w) => {
@@ -2619,6 +2770,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         guildLevel: getGuildLevelFromXp(nextGuildXp),
         materials: nextMaterials,
         materialPurities: nextPurities,
+        gemInventory: nextGemInventory,
         gearVault: nextVault,
         workers: nextWorkers,
         activeExpeditions: state.activeExpeditions.filter((e) => e.id !== exp.id),
@@ -2707,9 +2859,15 @@ function gameReducer(state: GameState, action: GameAction): GameState {
 
       const nextMaterials = { ...state.materials };
       const nextPurities = { ...state.materialPurities };
+      const nextGemInventory = { ...state.gemInventory };
       if (action.victory) {
         for (const drop of action.lootMaterials) {
           addMaterialUnits(nextMaterials, nextPurities, drop.materialId, drop.qty, drop.purity);
+        }
+        if (action.lootGems) {
+          for (const gDrop of action.lootGems) {
+            addGemUnits(nextGemInventory, gDrop.gemId, gDrop.level, gDrop.qty);
+          }
         }
       }
 
@@ -2731,6 +2889,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         guildLevel: getGuildLevelFromXp(nextGuildXp),
         materials: nextMaterials,
         materialPurities: nextPurities,
+        gemInventory: nextGemInventory,
         gearVault: nextVault,
         endlessDepthUnlocked: action.advanceEndless
           ? state.endlessDepthUnlocked + 1
@@ -3160,6 +3319,130 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       };
     }
 
+    case 'MERGE_ENCHANTMENT_GEMS': {
+      const hasAltar = state.shopFurniture.some((f) => f.stationType === 'gem_altar');
+      if (!hasAltar || !ENCHANTMENT_GEM_BY_ID[action.gemId]) return state;
+      if (action.level < 1 || action.level > 3) return state;
+      const nextGemInventory = { ...state.gemInventory };
+      if (!consumeGemUnits(nextGemInventory, action.gemId, action.level, 2)) {
+        return state;
+      }
+      addGemUnits(nextGemInventory, action.gemId, (action.level + 1) as GemLevel, 1);
+      return {
+        ...state,
+        gemInventory: nextGemInventory,
+      };
+    }
+
+    case 'SOCKET_GEAR_GEM': {
+      const hasAltar = state.shopFurniture.some((f) => f.stationType === 'gem_altar');
+      if (!hasAltar || !ENCHANTMENT_GEM_BY_ID[action.gemId]) return state;
+      const item = state.gearVault.find((g) => g.id === action.gearId);
+      if (!item) return state;
+      const maxSlots = getMaxGemSlotsForTier(item.tier);
+      if (maxSlots <= 0 || action.slotIndex < 0 || action.slotIndex >= maxSlots) return state;
+
+      const nextGemInventory = { ...state.gemInventory };
+      if (!consumeGemUnits(nextGemInventory, action.gemId, action.level, 1)) {
+        return state;
+      }
+
+      const baseRpgStats = item.baseRpgStats ?? item.rpgStats;
+      const basePower = item.basePower ?? item.power;
+      const baseEstimatedValue = item.baseEstimatedValue ?? item.estimatedValue;
+      const currentSockets: (SocketedGemEntry | null)[] = Array.from(
+        { length: maxSlots },
+        (_, idx) => item.socketedGems?.[idx] ?? null
+      );
+
+      const previousGem = currentSockets[action.slotIndex];
+      if (previousGem) {
+        addGemUnits(nextGemInventory, previousGem.gemId, previousGem.level, 1);
+      }
+
+      currentSockets[action.slotIndex] = { gemId: action.gemId, level: action.level };
+      const compactOrOrdered = currentSockets.filter((s): s is SocketedGemEntry => Boolean(s));
+      // Preserve slot positions accurately when storing sparse slots by keeping array indexed up to last filled or compacting?
+      // Better: keep exact slotIndex mapping if we filter only when computing stats!
+      const applied = applyGemsToStatsAndPower({
+        baseRpgStats,
+        basePower,
+        baseEstimatedValue,
+        primaryStatLabel: item.primaryStatLabel,
+        socketedGems: compactOrOrdered,
+      });
+
+      return {
+        ...state,
+        gemInventory: nextGemInventory,
+        gearVault: state.gearVault.map((g) =>
+          g.id === item.id
+            ? {
+                ...g,
+                baseRpgStats,
+                basePower,
+                baseEstimatedValue,
+                socketedGems: currentSockets.map((s) => s as SocketedGemEntry),
+                rpgStats: applied.rpgStats,
+                power: applied.power,
+                estimatedValue: applied.estimatedValue,
+              }
+            : g
+        ),
+      };
+    }
+
+    case 'REMOVE_GEAR_GEM': {
+      const hasAltar = state.shopFurniture.some((f) => f.stationType === 'gem_altar');
+      if (!hasAltar) return state;
+      const item = state.gearVault.find((g) => g.id === action.gearId);
+      if (!item) return state;
+      const maxSlots = getMaxGemSlotsForTier(item.tier);
+      if (action.slotIndex < 0 || action.slotIndex >= maxSlots) return state;
+
+      const currentSockets: (SocketedGemEntry | null)[] = Array.from(
+        { length: maxSlots },
+        (_, idx) => item.socketedGems?.[idx] ?? null
+      );
+      const removed = currentSockets[action.slotIndex];
+      if (!removed) return state;
+
+      const nextGemInventory = { ...state.gemInventory };
+      addGemUnits(nextGemInventory, removed.gemId, removed.level, 1);
+      currentSockets[action.slotIndex] = null;
+
+      const baseRpgStats = item.baseRpgStats ?? item.rpgStats;
+      const basePower = item.basePower ?? item.power;
+      const baseEstimatedValue = item.baseEstimatedValue ?? item.estimatedValue;
+      const activeSockets = currentSockets.filter((s): s is SocketedGemEntry => Boolean(s));
+      const applied = applyGemsToStatsAndPower({
+        baseRpgStats,
+        basePower,
+        baseEstimatedValue,
+        primaryStatLabel: item.primaryStatLabel,
+        socketedGems: activeSockets,
+      });
+
+      return {
+        ...state,
+        gemInventory: nextGemInventory,
+        gearVault: state.gearVault.map((g) =>
+          g.id === item.id
+            ? {
+                ...g,
+                baseRpgStats,
+                basePower,
+                baseEstimatedValue,
+                socketedGems: currentSockets.map((s) => s as SocketedGemEntry),
+                rpgStats: applied.rpgStats,
+                power: applied.power,
+                estimatedValue: applied.estimatedValue,
+              }
+            : g
+        ),
+      };
+    }
+
     default:
       return state;
   }
@@ -3177,7 +3460,13 @@ interface GameStateContextValue {
   setTimeSpeed: (speed: TimeSpeed) => void;
   adjustStats: (deltaGold: number, deltaFame: number, advanceDay?: boolean) => void;
   advanceDay: () => void;
-  buyMaterial: (materialId: string, qty: number, totalCost: number, isRareShop?: boolean) => boolean;
+  buyMaterial: (
+    materialId: string,
+    qty: number,
+    totalCost: number,
+    isRareShop?: boolean,
+    purity?: ShopMaterialPurityId
+  ) => boolean;
   sellMaterial: (materialId: string, qty: number, goldEarned: number) => boolean;
   buyGear: (item: Omit<VaultGearItem, 'createdDay' | 'source'>) => boolean;
   startResearch: (blueprintId: string) => { ok: boolean; message: string };
@@ -3198,6 +3487,14 @@ interface GameStateContextValue {
   upgradeShopExpansion: (targetLevel: 1 | 2) => { ok: boolean; message: string };
   assignShelfGear: (furnitureId: string, slotIndex: number, gearId: string | null) => void;
   refreshHirePool: (costGold?: number) => boolean;
+  mergeEnchantmentGems: (gemId: string, level: 1 | 2 | 3) => { ok: boolean; message: string };
+  socketGearGem: (
+    gearId: string,
+    slotIndex: number,
+    gemId: string,
+    level: GemLevel
+  ) => { ok: boolean; message: string };
+  removeGearGem: (gearId: string, slotIndex: number) => { ok: boolean; message: string };
 }
 
 const GameStateContext = createContext<GameStateContextValue | null>(null);
@@ -3272,9 +3569,9 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
       adjustStats: (deltaGold, deltaFame, advanceDayFlag) =>
         dispatch({ type: 'ADJUST_STATS', deltaGold, deltaFame, advanceDay: advanceDayFlag }),
       advanceDay: () => dispatch({ type: 'ADVANCE_DAY' }),
-      buyMaterial: (materialId, qty, totalCost, isRareShop) => {
+      buyMaterial: (materialId, qty, totalCost, isRareShop, purity) => {
         if (state.gold < totalCost) return false;
-        dispatch({ type: 'BUY_MATERIAL', materialId, qty, totalCost, isRareShop });
+        dispatch({ type: 'BUY_MATERIAL', materialId, qty, totalCost, isRareShop, purity });
         return true;
       },
       sellMaterial: (materialId, qty, goldEarned) => {
@@ -3440,6 +3737,85 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
         if (state.gold < costGold) return false;
         dispatch({ type: 'REFRESH_HIRE_POOL', costGold });
         return true;
+      },
+      mergeEnchantmentGems: (gemId, level) => {
+        const hasAltar = state.shopFurniture.some((f) => f.stationType === 'gem_altar');
+        if (!hasAltar) {
+          return {
+            ok: false,
+            message:
+              'Buy and place the Arcane Gemcutting & Socketing Altar from Borin’s Town Furniture Shop first.',
+          };
+        }
+        const gem = ENCHANTMENT_GEM_BY_ID[gemId];
+        if (!gem) return { ok: false, message: 'Unknown Enchantment Gem.' };
+        if (level < 1 || level > 3) {
+          return { ok: false, message: 'Lv IV is already the maximum gem tier.' };
+        }
+        const owned = state.gemInventory[gemStorageKey(gemId, level)] ?? 0;
+        if (owned < 2) {
+          return {
+            ok: false,
+            message: `Need 2× identical Lv ${level} ${gem.name} to merge into Lv ${level + 1}.`,
+          };
+        }
+        dispatch({ type: 'MERGE_ENCHANTMENT_GEMS', gemId, level });
+        return {
+          ok: true,
+          message: `Merged 2× Lv ${level} ${gem.name} → 1× Lv ${level + 1}!`,
+        };
+      },
+      socketGearGem: (gearId, slotIndex, gemId, level) => {
+        const hasAltar = state.shopFurniture.some((f) => f.stationType === 'gem_altar');
+        if (!hasAltar) {
+          return {
+            ok: false,
+            message:
+              'Buy and place the Arcane Gemcutting & Socketing Altar from Borin’s Town Furniture Shop first.',
+          };
+        }
+        const item = state.gearVault.find((g) => g.id === gearId);
+        if (!item) return { ok: false, message: 'Gear item not found in Vault.' };
+        const maxSlots = getMaxGemSlotsForTier(item.tier);
+        if (maxSlots <= 0) {
+          return {
+            ok: false,
+            message: `Only Veteran (2), Master (4), or Mythic (6) blueprints accept Enchantment Gems.`,
+          };
+        }
+        if (slotIndex < 0 || slotIndex >= maxSlots) {
+          return { ok: false, message: 'Invalid gem socket slot.' };
+        }
+        const gem = ENCHANTMENT_GEM_BY_ID[gemId];
+        if (!gem) return { ok: false, message: 'Unknown Enchantment Gem.' };
+        if ((state.gemInventory[gemStorageKey(gemId, level)] ?? 0) < 1) {
+          return { ok: false, message: `You do not own a Lv ${level} ${gem.name}.` };
+        }
+        dispatch({ type: 'SOCKET_GEAR_GEM', gearId, slotIndex, gemId, level });
+        return {
+          ok: true,
+          message: `Socketed Lv ${level} ${gem.name} into Slot #${slotIndex + 1} of ${item.name}!`,
+        };
+      },
+      removeGearGem: (gearId, slotIndex) => {
+        const hasAltar = state.shopFurniture.some((f) => f.stationType === 'gem_altar');
+        if (!hasAltar) {
+          return {
+            ok: false,
+            message: 'Requires the Arcane Gemcutting & Socketing Altar in your shop.',
+          };
+        }
+        const item = state.gearVault.find((g) => g.id === gearId);
+        if (!item || !item.socketedGems?.[slotIndex]) {
+          return { ok: false, message: 'No gem fitted in that socket.' };
+        }
+        const removed = item.socketedGems[slotIndex];
+        const gemName = ENCHANTMENT_GEM_BY_ID[removed.gemId]?.name ?? removed.gemId;
+        dispatch({ type: 'REMOVE_GEAR_GEM', gearId, slotIndex });
+        return {
+          ok: true,
+          message: `Extracted Lv ${removed.level} ${gemName} from ${item.name} back into your gem satchel.`,
+        };
       },
     };
   }, [

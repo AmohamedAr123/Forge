@@ -14,12 +14,21 @@ import {
 } from 'lucide-react';
 import { DictionaryIcon } from '../components/DictionaryIcon';
 import { EncounterIconSvg } from '../components/EncounterIconSvg';
+import { GemIconSvg } from '../components/GemIconSvg';
 import { MaterialIconSvg } from '../components/MaterialIconSvg';
 import { PURITY_ORDER, useGameState } from '../context/GameStateContext';
 import { GAME_DICTIONARY, type DictionaryCategory } from '../data/dictionary';
+import {
+  ENCHANTMENT_GEMS,
+  formatMobDisplayName,
+  GEM_LEVEL_ROMAN,
+  GEM_SOURCE_MOBS_BY_GEM_ID,
+  gemStorageKey,
+} from '../data/enchantmentGems';
 import { ALLOY_RECIPES, EQUIPMENT_SETS, MATERIALS } from '../data/materials';
 import { BIOMES, PURITY_TIERS, WORLD_ENTITIES } from '../data/systemsAndLore';
 import type {
+  GemLevel,
   MaterialFamily,
   MaterialPurityId,
   MaterialRarityLabel,
@@ -74,12 +83,12 @@ function rarityBadgeStyle(r: MaterialRarityLabel): string {
 }
 
 interface MaterialsAndSetsViewProps {
-  initialSection?: 'dictionary' | 'materials' | 'sets' | 'entities';
+  initialSection?: 'dictionary' | 'materials' | 'sets' | 'entities' | 'gems';
 }
 
 export function MaterialsAndSetsView({ initialSection = 'dictionary' }: MaterialsAndSetsViewProps) {
   const { state, smeltAlloy, startRefiningJob, advanceDay } = useGameState();
-  const [section, setSection] = useState<'dictionary' | 'materials' | 'sets' | 'entities'>(
+  const [section, setSection] = useState<'dictionary' | 'materials' | 'sets' | 'entities' | 'gems'>(
     initialSection
   );
 
@@ -219,6 +228,7 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
             {[
               { id: 'dictionary', label: `Dictionary (${GAME_DICTIONARY.length})` },
               { id: 'materials', label: `Materials & Alloys (${MATERIALS.length})` },
+              { id: 'gems', label: `Enchantment Gems (${ENCHANTMENT_GEMS.length})` },
               { id: 'entities', label: `Entities & Veins (${WORLD_ENTITIES.length})` },
               { id: 'sets', label: `Sets (${EQUIPMENT_SETS.length})` },
             ].map((tab) => (
@@ -483,11 +493,24 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
 
                 <div className="divide-y divide-slate-400/10 pt-2 border-t border-slate-400/10">
                   {PURITY_TIERS.map((p) => (
-                    <div key={p.id} className="py-2 space-y-0.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold text-[#F3EFE6]">{p.id}</span>
+                    <div key={p.id} className="py-2 space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-[#F3EFE6]">
+                            Q{p.grade} · {p.id}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded border text-[9px] font-mono ${
+                              p.grade <= 2
+                                ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
+                                : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                            }`}
+                          >
+                            {p.sourceRule}
+                          </span>
+                        </div>
                         <span className="font-mono tabular-nums text-amber-400">
-                          {p.statMod} · {p.riskShift} · {p.traitBonus}
+                          {p.statMod} · {p.classOddsBoost} · {p.riskShift}
                         </span>
                       </div>
                       <p className="text-[11px] text-stone-400">{p.summary}</p>
@@ -974,6 +997,110 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
                 </div>
               </div>
             ))}
+          </div>
+        </section>
+      )}
+
+      {/* SECTION 4: ENCHANTMENT GEMS (ALL 25 RPG STATS · LEVELS I-IV · MOB-ONLY RARE DROPS) */}
+      {section === 'gems' && (
+        <section className="space-y-5">
+          <div className="rounded-xl border border-fuchsia-500/25 bg-[#12151C] p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1.5 max-w-3xl">
+              <div className="flex items-center gap-2 text-xs font-mono text-fuchsia-300 uppercase tracking-wider">
+                <Sparkles className="w-4 h-4" />
+                <span>Rare Mob-Only Enchantments · Never Sold in Town Shops</span>
+              </div>
+              <h2 className="font-display text-2xl font-bold text-[#F3EFE6]">
+                Enchantment Gems ({ENCHANTMENT_GEMS.length} RPG Stats · Levels I–IV)
+              </h2>
+              <p className="text-sm text-stone-300 leading-relaxed">
+                Every RPG stat has a dedicated Enchantment Gem dropped at rare odds exclusively by
+                slaying biome mobs and bosses. Buy &amp; place the{' '}
+                <strong className="text-amber-300">Arcane Gemcutting &amp; Socketing Altar</strong>{' '}
+                from Borin&apos;s Town Furniture Shop to merge 2 identical gems (+1 Level) and
+                socket <strong className="text-sky-300">Veteran (2 slots)</strong>,{' '}
+                <strong className="text-fuchsia-300">Master (4 slots)</strong>, or{' '}
+                <strong className="text-amber-300">Mythic (6 slots)</strong> crafted gear.
+              </p>
+            </div>
+            <div className="rounded-lg border border-fuchsia-500/30 bg-[#0B0D11] px-4 py-2.5 text-xs font-mono shrink-0">
+              <div className="text-stone-400">Satchel Gems Owned</div>
+              <div className="text-lg font-bold text-fuchsia-300">
+                {Object.values(state.gemInventory).reduce((s, n) => s + n, 0)}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {ENCHANTMENT_GEMS.map((gem) => {
+              const sources = GEM_SOURCE_MOBS_BY_GEM_ID[gem.id] ?? [];
+              const counts = ([1, 2, 3, 4] as GemLevel[]).map(
+                (lv) => state.gemInventory[gemStorageKey(gem.id, lv)] ?? 0
+              );
+              const totalOwned = counts.reduce((s, c) => s + c, 0);
+
+              return (
+                <div
+                  key={gem.id}
+                  className="rounded-xl border border-fuchsia-500/20 bg-[#12151C] p-4 flex flex-col justify-between gap-3"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <GemIconSvg gemId={gem.id} level={1} className="w-11 h-11" />
+                        <div className="min-w-0">
+                          <h3 className="font-display text-base font-semibold text-[#F3EFE6] truncate">
+                            {gem.name}
+                          </h3>
+                          <div className="text-xs font-mono text-fuchsia-300">
+                            {gem.categoryGroup} · +{gem.statLabel}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="font-mono text-xs text-amber-300 shrink-0">
+                        Own {totalOwned}
+                      </span>
+                    </div>
+
+                    <p className="text-xs text-stone-300 leading-relaxed">{gem.lore}</p>
+
+                    <div className="grid grid-cols-4 gap-1.5 text-center font-mono text-[10px]">
+                      {([1, 2, 3, 4] as GemLevel[]).map((lv) => (
+                        <div
+                          key={lv}
+                          className="rounded-lg bg-[#0B0D11] border border-slate-400/15 py-1.5 px-1"
+                        >
+                          <div className="text-stone-400">Lv {GEM_LEVEL_ROMAN[lv]}</div>
+                          <div className="text-emerald-300 font-bold">
+                            +{gem.levelValues[lv - 1]}
+                            {gem.unitSuffix}
+                          </div>
+                          {counts[lv - 1] > 0 && (
+                            <div className="text-amber-300 mt-0.5">×{counts[lv - 1]}</div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="pt-2.5 border-t border-slate-400/10 text-[11px] text-stone-400">
+                    <span className="font-mono uppercase text-[10px] text-rose-300 block mb-1">
+                      Linked Mob Drops (Rare Only):
+                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      {sources.map((src) => (
+                        <span
+                          key={src.mobId}
+                          className="px-1.5 py-0.5 rounded bg-[#181C24] border border-slate-400/15 text-[10px] font-mono text-stone-200"
+                        >
+                          {formatMobDisplayName(src.mobId)} ({src.dropChancePct}%)
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </section>
       )}

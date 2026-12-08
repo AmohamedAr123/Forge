@@ -20,6 +20,7 @@ import {
   useGameState,
 } from '../context/GameStateContext';
 import { ALL_BLUEPRINTS, EQUIPMENT_TYPES } from '../data/blueprints';
+import { getMaxGemSlotsForTier } from '../data/enchantmentGems';
 import { EQUIPMENT_SETS } from '../data/materials';
 import type { Blueprint, BlueprintTier, EquipmentTypeId } from '../types/wiki';
 import { getSlotSocketBadge, isSpecializedSocket } from '../utils/forgeSimulator';
@@ -506,6 +507,14 @@ export function BlueprintsView({
                                 <span className="text-amber-400">Set</span>
                               </>
                             )}
+                            {getMaxGemSlotsForTier(bp.tier) > 0 && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-fuchsia-300 font-mono">
+                                  {getMaxGemSlotsForTier(bp.tier)} Gem Slots
+                                </span>
+                              </>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -571,6 +580,15 @@ export function BlueprintsView({
               </h2>
               <div className="text-xs text-stone-400">
                 Pattern: {selectedBlueprint.silhouette}
+                {getMaxGemSlotsForTier(selectedBlueprint.tier) > 0 ? (
+                  <span className="ml-2 px-1.5 py-0.5 rounded bg-fuchsia-500/15 border border-fuchsia-500/35 text-fuchsia-300 font-mono text-[10px]">
+                    {getMaxGemSlotsForTier(selectedBlueprint.tier)} Enchantment Gem Slots
+                  </span>
+                ) : (
+                  <span className="ml-2 text-stone-500 font-mono text-[10px]">
+                    · 0 Gem Slots (Veteran+ unlocks sockets)
+                  </span>
+                )}
               </div>
             </div>
           </div>

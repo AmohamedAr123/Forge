@@ -20,6 +20,7 @@ import {
   type VaultGearItem,
 } from '../context/GameStateContext';
 import { ALL_BLUEPRINTS, EQUIPMENT_TYPES } from '../data/blueprints';
+import { getMaxGemSlotsForTier } from '../data/enchantmentGems';
 import { ALLOY_RECIPES, MATERIALS } from '../data/materials';
 import { PURITY_TIERS, QUALITY_CLASSES, RISK_MODIFIERS } from '../data/systemsAndLore';
 import type { Blueprint, EquipmentTypeId, MaterialPurityId } from '../types/wiki';
@@ -33,6 +34,7 @@ import {
   type SimulatedForgeOutcome,
   type SlotSelection,
 } from '../utils/forgeSimulator';
+import { PURITY_GRADE_SPECS } from '../utils/materialPurity';
 
 interface ForgeSandboxViewProps {
   initialBlueprint?: Blueprint | null;
@@ -555,6 +557,11 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                 <span className="text-amber-400">
                   · Diff {blueprint.difficulty} · {blueprint.maxMaterialSlots} Slots
                 </span>
+                {getMaxGemSlotsForTier(blueprint.tier) > 0 && (
+                  <span className="px-2 py-0.5 rounded bg-fuchsia-500/15 border border-fuchsia-500/35 text-fuchsia-300">
+                    {getMaxGemSlotsForTier(blueprint.tier)} Gem Slots
+                  </span>
+                )}
               </div>
             </div>
 
@@ -732,9 +739,10 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                       >
                         {PURITY_TIERS.map((p) => {
                           const pCnt = state.materialPurities[slot.material.id]?.[p.id] ?? 0;
+                          const gSpec = PURITY_GRADE_SPECS[p.id];
                           return (
                             <option key={p.id} value={p.id}>
-                              {p.id} ({p.statMod}){!freeTestMode && pCnt > 0 ? ` · Own ${pCnt}` : ''}
+                              Q{p.grade} {p.id} ({p.statMod} · {gSpec.classBreakthroughMult}× Odds){!freeTestMode && pCnt > 0 ? ` · Own ${pCnt}` : ''}
                             </option>
                           );
                         })}
@@ -1159,6 +1167,23 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                   <div className="text-emerald-300">Luck</div>
                   <div className="font-mono font-semibold text-emerald-400">{projection.qualityDrivers.luckScore}/100</div>
                 </div>
+              </div>
+
+              <div className="rounded-md bg-[#12151C] border border-sky-500/20 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                <span className="text-sky-300">
+                  Material Quality Avg: Grade {projection.qualityDrivers.avgPurityGrade}/6
+                </span>
+                <span
+                  className={
+                    projection.qualityDrivers.purityClassMultiplier >= 1.4
+                      ? 'text-emerald-300 font-semibold'
+                      : projection.qualityDrivers.purityClassMultiplier < 0.9
+                      ? 'text-rose-300'
+                      : 'text-amber-300'
+                  }
+                >
+                  {projection.qualityDrivers.purityClassMultiplier}× Higher Class Odds
+                </span>
               </div>
 
               <div className="border-t border-slate-400/10 pt-2.5 space-y-1">

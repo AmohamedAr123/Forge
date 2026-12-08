@@ -133,52 +133,73 @@ export const QUALITY_CLASSES: QualityClassSpec[] = [
 
 export const PURITY_TIERS: {
   id: MaterialPurityId;
+  grade: 1 | 2 | 3 | 4 | 5 | 6;
   statMod: string;
   riskShift: string;
   traitBonus: string;
+  classOddsBoost: string;
+  sourceRule: string;
   summary: string;
 }[] = [
   {
     id: 'Cracked',
+    grade: 1,
     statMod: '-20%',
     riskShift: '+22% Slag Risk',
     traitBonus: '0',
-    summary: 'Raw fractured ore or scarred hide; cheap on the market, dangerous in complex blueprints.',
+    classOddsBoost: '0.40× Epic+ Odds',
+    sourceRule: 'Material Shop (Q1) · Low Harvest',
+    summary: 'Quality 1 raw fractured ore or scarred hide; stocked cheaply in town shops, high slag risk.',
   },
   {
     id: 'Impure',
+    grade: 2,
     statMod: '-10%',
     riskShift: '+10% Slag Risk',
     traitBonus: '0',
-    summary: 'Contains slag veins or moisture; Blacksmith employees can refine Impure stock into Standard.',
+    classOddsBoost: '0.70× Epic+ Odds',
+    sourceRule: 'Material Shop (Q2) · Basic Harvest',
+    summary: 'Quality 2 shop-grade stock with slag veins; highest grade sold in town—refine or forage for better.',
   },
   {
     id: 'Standard',
+    grade: 3,
     statMod: 'Baseline',
     riskShift: '0%',
     traitBonus: 'Base Odds',
-    summary: 'Clean, workshop-ready material with predictable density and thermal window.',
+    classOddsBoost: '1.00× Baseline',
+    sourceRule: 'Self-Harvest / Workshop Refine',
+    summary: 'Quality 3 clean workshop-ready material; not sold in town shops—must be gathered or refined.',
   },
   {
     id: 'Pure',
+    grade: 4,
     statMod: '+15%',
     riskShift: '-6% Slag Risk',
     traitBonus: '+15% Trait Awaken',
-    summary: 'Carefully refined or harvested from deep veins; widens the anvil strike sweet-spot.',
+    classOddsBoost: '1.48× Epic+ (+Rare/VR)',
+    sourceRule: 'Guild & Tool Harvest / Refine',
+    summary: 'Quality 4 high-grade material harvested with solid Guild rank & tools; noticeably lifts Rare–Epic rolls.',
   },
   {
     id: 'Radiant',
+    grade: 5,
     statMod: '+35%',
     riskShift: '-10% Slag Risk',
     traitBonus: '+1 Bonus Affix Roll',
-    summary: 'Luminous high-density crystal or ingot that resonates strongly during quench.',
+    classOddsBoost: '2.25× Epic+ (+Unique/Leg)',
+    sourceRule: 'High Guild & Gear Harvest',
+    summary: 'Quality 5 luminous crystal or ingot obtained from geared expeditions; surges Rare–Legendary forge classes.',
   },
   {
     id: 'Primordial',
+    grade: 6,
     statMod: '+60%',
     riskShift: '+8% Volatility',
     traitBonus: '+2 Affix Rolls + Mysterious Key',
-    summary: 'Endless Abyss relic material; immense potency paired with wild furnace energy.',
+    classOddsBoost: '3.40× Epic+ (Mysterious Key)',
+    sourceRule: 'Peak Guild & Mythic Tools',
+    summary: 'Quality 6 apex relic material; unmatched stat scaling and strongest catalyst for Legendary & Mysterious classes.',
   },
 ];
 

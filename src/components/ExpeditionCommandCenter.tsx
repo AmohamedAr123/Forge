@@ -22,6 +22,12 @@ import {
 import { useGameState } from '../context/GameStateContext';
 import { getWorldBiomeById, PROVISION_TIERS, WORLD_BIOMES } from '../data/biomes';
 import {
+  ENCHANTMENT_GEM_BY_ID,
+  formatGemBonus,
+  GEM_LEVEL_ROMAN,
+  MOB_GEM_DROPS,
+} from '../data/enchantmentGems';
+import {
   evaluateSquadExpeditionForecast,
   getEmployeeRank,
   getGuildXpProgress,
@@ -34,6 +40,8 @@ import type {
   ProvisionTierId,
 } from '../types/wiki';
 import { EncounterIconSvg } from './EncounterIconSvg';
+import { GemIconSvg } from './GemIconSvg';
+import { ALL_PURITY_IDS, PURITY_GRADE_SPECS } from '../utils/materialPurity';
 
 const TIER_FILTERS: Array<{ id: 'all' | BiomeTierRoman; label: string }> = [
   { id: 'all', label: 'All 16 Biomes' },
@@ -449,6 +457,20 @@ export function ExpeditionCommandCenter() {
                         {d.itemName}: {d.dropChancePercent}% ({d.minQty}–{d.maxQty})
                       </span>
                     ))}
+                    {(node.kind === 'mob' || node.kind === 'boss') &&
+                      (MOB_GEM_DROPS[node.id] ?? []).map((lg) => {
+                        const gSpec = ENCHANTMENT_GEM_BY_ID[lg.gemId];
+                        if (!gSpec) return null;
+                        return (
+                          <span
+                            key={lg.gemId}
+                            className="px-2 py-0.5 rounded bg-[#191224] border border-fuchsia-500/35 text-[10px] font-mono text-fuchsia-300"
+                            title={formatGemBonus(lg.gemId, 1)}
+                          >
+                            ★ {gSpec.name}: {lg.dropChancePct}%
+                          </span>
+                        );
+                      })}
                   </div>
                 </div>
               )
@@ -699,6 +721,32 @@ export function ExpeditionCommandCenter() {
             </div>
           </div>
 
+          {/* Guild + Tools -> Material Quality Harvest Forecast */}
+          <div className="rounded-lg bg-[#0B0D11] border border-emerald-500/20 p-2.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+              <span className="text-emerald-300 font-semibold uppercase tracking-wider">
+                Harvest Purity Odds (Guild + Squad Tools)
+              </span>
+              <span className="text-stone-400 truncate">{forecast.guildToolPuritySummary}</span>
+            </div>
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-1">
+              {ALL_PURITY_IDS.map((pId) => {
+                const spec = PURITY_GRADE_SPECS[pId];
+                return (
+                  <div
+                    key={pId}
+                    className={`rounded border px-1.5 py-1 text-center font-mono ${spec.badgeClass}`}
+                  >
+                    <div className="text-[9px] truncate">{spec.shortLabel}</div>
+                    <div className="text-[11px] font-bold">
+                      {forecast.expectedPurityOdds[pId]}%
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Risk Factor Pills */}
           <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
             {forecast.levelDeficitPenaltyPct > 0 && (
@@ -873,22 +921,46 @@ export function ExpeditionCommandCenter() {
             )}
           </div>
 
-          {/* Total Rolled Loot */}
-          {activeReport.totalLoot.length > 0 && (
-            <div className="rounded-lg bg-[#12151C] border border-emerald-500/20 p-3 space-y-1.5">
-              <div className="text-[11px] font-mono uppercase text-emerald-300 flex items-center gap-1.5">
-                <Package className="w-3.5 h-3.5" /> Recovered Materials Deposited to Silo
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {activeReport.totalLoot.map((item, idx) => (
-                  <span
-                    key={`${item.materialId}_${idx}`}
-                    className="px-2 py-0.5 rounded bg-[#181C24] border border-slate-400/15 text-[11px] font-mono text-stone-200"
-                  >
-                    {item.qty}× {item.name} ({item.purity})
-                  </span>
-                ))}
-              </div>
+          {/* Total Rolled Loot & Rare Enchantment Gems */}
+          {(activeReport.totalLoot.length > 0 || (activeReport.totalGems?.length ?? 0) > 0) && (
+            <div className="rounded-lg bg-[#12151C] border border-emerald-500/20 p-3 space-y-2">
+              {activeReport.totalLoot.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-mono uppercase text-emerald-300 flex items-center gap-1.5">
+                    <Package className="w-3.5 h-3.5" /> Recovered Materials Deposited to Silo
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {activeReport.totalLoot.map((item, idx) => (
+                      <span
+                        key={`${item.materialId}_${idx}`}
+                        className="px-2 py-0.5 rounded bg-[#181C24] border border-slate-400/15 text-[11px] font-mono text-stone-200"
+                      >
+                        {item.qty}× {item.name} ({item.purity})
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {activeReport.totalGems && activeReport.totalGems.length > 0 && (
+                <div className="space-y-1.5 pt-1 border-t border-slate-400/10">
+                  <div className="text-[11px] font-mono uppercase text-fuchsia-300 flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5" /> Rare Mob Enchantment Gems Recovered
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {activeReport.totalGems.map((g, idx) => (
+                      <span
+                        key={`${g.gemId}_${g.level}_${idx}`}
+                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#191224] border border-fuchsia-500/40 text-[11px] font-mono text-fuchsia-200"
+                      >
+                        <GemIconSvg gemId={g.gemId} level={g.level} className="w-4 h-4" />
+                        <span>
+                          {g.qty}× {g.gemName} (Lv {GEM_LEVEL_ROMAN[g.level]})
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -909,9 +981,14 @@ export function ExpeditionCommandCenter() {
                     </span>
                     <span className="text-stone-200">{ev.detail}</span>
                   </div>
-                  {ev.lootEarned.length > 0 && (
+                  {(ev.lootEarned.length > 0 || (ev.gemsEarned?.length ?? 0) > 0) && (
                     <span className="font-mono text-[10px] text-emerald-300 shrink-0">
-                      +{ev.lootEarned.map((l) => `${l.qty}× ${l.itemName}`).join(', ')}
+                      {ev.lootEarned.length > 0
+                        ? `+${ev.lootEarned.map((l) => `${l.qty}× ${l.itemName}`).join(', ')}`
+                        : ''}
+                      {ev.gemsEarned && ev.gemsEarned.length > 0
+                        ? ` ★ +${ev.gemsEarned.map((g) => `${g.qty}× ${g.gemName}`).join(', ')}`
+                        : ''}
                     </span>
                   )}
                 </div>

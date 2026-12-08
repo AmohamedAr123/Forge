@@ -543,6 +543,22 @@ export interface ExpeditionSquadForecast {
     gatherYieldPct: number;
     rareDropChancePct: number;
   };
+  expectedPurityOdds: Record<MaterialPurityId, number>;
+  guildToolPuritySummary: string;
+}
+
+export type GemLevel = 1 | 2 | 3 | 4;
+
+export interface SocketedGemEntry {
+  gemId: string;
+  level: GemLevel;
+}
+
+export interface EnchantmentGemDropSummary {
+  gemId: string;
+  gemName: string;
+  level: GemLevel;
+  qty: number;
 }
 
 export interface ExpeditionCycleEvent {
@@ -554,6 +570,7 @@ export interface ExpeditionCycleEvent {
   outcome: 'success' | 'glancing' | 'hazard_hit' | 'retreat';
   detail: string;
   lootEarned: { itemId: string; itemName: string; qty: number; purity: MaterialPurityId }[];
+  gemsEarned?: EnchantmentGemDropSummary[];
 }
 
 export interface DetailedExpeditionReport {
@@ -579,7 +596,9 @@ export interface DetailedExpeditionReport {
   leveledUpWorkerNames: string[];
   injuredWorkers: { workerId: string; workerName: string; daysLeft: number }[];
   totalLoot: { materialId: string; name: string; qty: number; purity: MaterialPurityId }[];
+  totalGems?: EnchantmentGemDropSummary[];
   cycleLogs: ExpeditionCycleEvent[];
   summary: string;
 }
+
 

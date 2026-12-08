@@ -181,6 +181,19 @@ export const SHOP_FURNITURE_CATALOG: ShopFurnitureCatalogItem[] = [
     description: 'Iron-banded ingot & ore storage crates feeding nearby furnaces to cut hauling delays.',
     footprintRadius: 0.85,
   },
+  {
+    id: 'ws_gem_altar',
+    name: 'Arcane Gemcutting & Socketing Altar',
+    kind: 'workstation',
+    category: 'Workstations',
+    costGold: 260,
+    slotCapacity: 0,
+    stationType: 'gem_altar',
+    trafficBonusPct: 4,
+    description:
+      'Dedicated jeweler’s altar: merge 2 identical Enchantment Gems to upgrade (+1 Lv) and socket Veteran (2), Master (4), or Mythic (6) gear.',
+    footprintRadius: 0.82,
+  },
 ];
 
 export type CoreStationId =

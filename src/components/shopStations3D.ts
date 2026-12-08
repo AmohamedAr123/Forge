@@ -489,6 +489,63 @@ export function buildPurchasedFurnitureGroup(
       const crystal = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.16, 0)), mats.crystalMat);
       crystal.position.set(0.22, 0.88, -0.05);
       group.add(crate1, ingot, crystal);
+    } else if (stType === 'gem_altar') {
+      const dais = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.62, 0.7, 0.24, 8)), mats.stoneTrimMat);
+      dais.position.y = 0.12;
+      const pedestal = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.42, 0.5, 0.62, 8)), mats.timberMat);
+      pedestal.position.y = 0.55;
+      const collar = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.44, 0.03, 8, 22)), mats.brassMat);
+      collar.rotation.x = Math.PI / 2;
+      collar.position.y = 0.86;
+      const tray = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.84, 0.09, 0.64)), mats.velvetMat);
+      tray.position.y = 0.91;
+      const socketAnvil = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 0.09, 0.18)), mats.steelMat);
+      socketAnvil.position.set(-0.24, 0.99, 0.14);
+      const sampleRubyMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0xf43f5e,
+          emissive: 0xbe123c,
+          emissiveIntensity: 0.75,
+          roughness: 0.18,
+          metalness: 0.25,
+        })
+      );
+      const sampleEmeraldMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0x10b981,
+          emissive: 0x047857,
+          emissiveIntensity: 0.75,
+          roughness: 0.18,
+          metalness: 0.25,
+        })
+      );
+      const smallGem1 = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.065, 0)), sampleRubyMat);
+      smallGem1.position.set(0.22, 1.0, 0.16);
+      const smallGem2 = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.065, 0)), sampleEmeraldMat);
+      smallGem2.position.set(0.32, 1.0, 0.02);
+      const centerPrism = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.19, 0)), mats.crystalMat);
+      centerPrism.position.set(0, 1.38, -0.02);
+      centerPrism.userData.isSpinning = true;
+      const lensRing1 = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.29, 0.02, 8, 24)), mats.brassMat);
+      lensRing1.position.set(0, 1.38, -0.02);
+      lensRing1.rotation.x = Math.PI / 3;
+      lensRing1.userData.isSpinning = true;
+      const lensRing2 = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.35, 0.015, 8, 24)), mats.brassMat);
+      lensRing2.position.set(0, 1.38, -0.02);
+      lensRing2.rotation.z = Math.PI / 4;
+      lensRing2.userData.isSpinning = true;
+      group.add(
+        dais,
+        pedestal,
+        collar,
+        tray,
+        socketAnvil,
+        smallGem1,
+        smallGem2,
+        centerPrism,
+        lensRing1,
+        lensRing2
+      );
     } else {
       // Master Steel Anvil
       const stump = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.36, 0.42, 0.56, 12)), mats.timberMat);

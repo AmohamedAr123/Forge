@@ -1,21 +1,34 @@
 import { getProvisionTierById, getWorldBiomeById } from '../data/biomes';
+import {
+  ENCHANTMENT_GEM_BY_ID,
+  getGemGoldValue,
+  rollMobGemDrops,
+} from '../data/enchantmentGems';
 import { MATERIALS } from '../data/materials';
 import type {
   BlueprintTier,
   DetailedExpeditionReport,
   EmployeeRankId,
   EmployeeRankSpec,
+  EnchantmentGemDropSummary,
   ExpeditionCycleEvent,
   ExpeditionFocus,
   ExpeditionMemberDiagnostic,
   ExpeditionOutcomeTier,
   ExpeditionSquadForecast,
+  GemLevel,
   MaterialPurityId,
   ProvisionTierId,
   QualityClassId,
   WorkerRole,
   WorldBiomeSpec,
 } from '../types/wiki';
+import {
+  computeGatheredPurityDistribution,
+  computeToolQualityScore,
+  PURITY_GRADE_SPECS,
+  rollGatheredMaterialPurity,
+} from '../utils/materialPurity';
 
 export interface SquadWorkerSnapshot {
   id: string;
@@ -511,7 +524,40 @@ export function evaluateSquadExpeditionForecast(params: {
 
   const successChancePercent = Math.max(4, 100 - failureRiskPercent);
 
-  const perCycleVal = estimateBiomeAverageLootValue(biome, params.focus);
+  const equippedSquadTools = params.squad.flatMap((w) => {
+    const primary = w.equippedPrimaryId
+      ? params.gearVault.find((g) => g.id === w.equippedPrimaryId)
+      : null;
+    const armor = w.equippedArmorId
+      ? params.gearVault.find((g) => g.id === w.equippedArmorId)
+      : null;
+    return [primary, armor]
+      .filter((g): g is SquadGearSnapshot => Boolean(g))
+      .map((g) => ({
+        name: g.name,
+        tier: g.tier,
+        qualityClass: g.qualityClass,
+        power: g.power,
+        miningPower: g.rpgStats.miningPower,
+        rareDropChancePct: g.rpgStats.rareDropChancePct,
+        durability: g.durability,
+      }));
+  });
+  const { toolScore, bestToolLabel } = computeToolQualityScore(equippedSquadTools);
+  const purityDist = computeGatheredPurityDistribution({
+    guildLevel: params.guildLevel,
+    toolScore,
+    rareBonusPct: combinedRarePct,
+    biomeTier: biome.tier,
+  });
+
+  const avgPurityValueMult = (Object.keys(purityDist.probabilities) as MaterialPurityId[]).reduce(
+    (sum, pId) =>
+      sum + (purityDist.probabilities[pId] / 100) * (PURITY_GRADE_SPECS[pId]?.lootValueMult ?? 1),
+    0
+  );
+
+  const perCycleVal = estimateBiomeAverageLootValue(biome, params.focus) * avgPurityValueMult;
   const expectedSuccessfulCycles =
     provision.cyclesCount * (1 - failureRiskPercent / 140);
   const estimatedExpectedValueGold = Math.round(
@@ -565,6 +611,8 @@ export function evaluateSquadExpeditionForecast(params: {
       gatherYieldPct: combinedYieldPct,
       rareDropChancePct: combinedRarePct,
     },
+    expectedPurityOdds: purityDist.probabilities,
+    guildToolPuritySummary: `Guild Lv ${params.guildLevel} + Tools (${toolScore}/100 · ${bestToolLabel}) -> ${purityDist.expectedBestNote}`,
   };
 }
 
@@ -605,26 +653,6 @@ function rollWeightedEncounter(
   return weighted[0].node;
 }
 
-function rollPurityForBiome(tier: WorldBiomeSpec['tier'], rareBonusPct: number): MaterialPurityId {
-  const roll = Math.random() * 100 + rareBonusPct * 0.35;
-  if (tier === 'IV') {
-    if (roll > 94) return 'Radiant';
-    if (roll > 55) return 'Pure';
-    return 'Standard';
-  }
-  if (tier === 'III') {
-    if (roll > 97) return 'Radiant';
-    if (roll > 66) return 'Pure';
-    return roll < 12 ? 'Impure' : 'Standard';
-  }
-  if (tier === 'II') {
-    if (roll > 78) return 'Pure';
-    return roll < 22 ? 'Impure' : 'Standard';
-  }
-  if (roll > 88) return 'Pure';
-  return roll < 32 ? 'Impure' : 'Standard';
-}
-
 export function simulateSquadExpedition(params: {
   day: number;
   biomeId: string;
@@ -639,6 +667,24 @@ export function simulateSquadExpedition(params: {
   const biome = getWorldBiomeById(params.biomeId);
   const provision = getProvisionTierById(params.provisionTierId);
   const forecast = evaluateSquadExpeditionForecast(params);
+  const { toolScore: squadToolScore } = computeToolQualityScore(
+    params.squad.flatMap((w) => [
+      w.equippedPrimaryId ? params.gearVault.find((g) => g.id === w.equippedPrimaryId) : null,
+      w.equippedArmorId ? params.gearVault.find((g) => g.id === w.equippedArmorId) : null,
+    ]).map((g) =>
+      g
+        ? {
+            name: g.name,
+            tier: g.tier,
+            qualityClass: g.qualityClass,
+            power: g.power,
+            miningPower: g.rpgStats.miningPower,
+            rareDropChancePct: g.rpgStats.rareDropChancePct,
+            durability: g.durability,
+          }
+        : null
+    )
+  );
 
   // Check Blighted Catacombs blunt/runic bonus
   const hasBluntOrRunic = params.squad.some((w) => {
@@ -669,6 +715,10 @@ export function simulateSquadExpedition(params: {
   const lootAccumulator = new Map<
     string,
     { materialId: string; name: string; qty: number; purity: MaterialPurityId }
+  >();
+  const gemAccumulator = new Map<
+    string,
+    { gemId: string; gemName: string; level: GemLevel; qty: number }
   >();
 
   let bossSlain = false;
@@ -732,7 +782,13 @@ export function simulateSquadExpedition(params: {
             provision.lootCarryCapacityMult *
             (enc.kind === 'vein' && highMiningDoubleOre ? 2 : 1);
           const finalQty = Math.max(1, Math.round(baseQty * yieldScale));
-          const purity = rollPurityForBiome(biome.tier, forecast.combinedStats.rareDropChancePct);
+          const purity = rollGatheredMaterialPurity({
+            guildLevel: params.guildLevel,
+            toolScore: squadToolScore,
+            rareBonusPct: forecast.combinedStats.rareDropChancePct,
+            biomeTier: biome.tier,
+            isBoss: enc.kind === 'boss',
+          });
 
           cycleLoot.push({
             itemId: drop.itemId,
@@ -751,6 +807,32 @@ export function simulateSquadExpedition(params: {
               name: drop.itemName,
               qty: finalQty,
               purity,
+            });
+          }
+        }
+      }
+
+      const cycleGems: EnchantmentGemDropSummary[] = [];
+      if (cycleWon && (enc.kind === 'mob' || enc.kind === 'boss')) {
+        const rolledGems = rollMobGemDrops(
+          enc.id,
+          forecast.combinedStats.rareDropChancePct,
+          enc.kind === 'boss'
+        );
+        for (const rg of rolledGems) {
+          const gemSpec = ENCHANTMENT_GEM_BY_ID[rg.gemId];
+          const gName = gemSpec?.name ?? rg.gemId;
+          cycleGems.push({ gemId: rg.gemId, gemName: gName, level: rg.level, qty: rg.qty });
+          const gKey = `${rg.gemId}::${rg.level}`;
+          const prevG = gemAccumulator.get(gKey);
+          if (prevG) {
+            prevG.qty += rg.qty;
+          } else {
+            gemAccumulator.set(gKey, {
+              gemId: rg.gemId,
+              gemName: gName,
+              level: rg.level,
+              qty: rg.qty,
             });
           }
         }
@@ -783,6 +865,7 @@ export function simulateSquadExpedition(params: {
             }. Squad HP ${squadHp}%.`
           : `Tough skirmish with ${enc.name} (Lv ${enc.level})—glancing clear (-${hpLoss + unmitigatedDrain} HP).`,
         lootEarned: cycleLoot,
+        gemsEarned: cycleGems.length > 0 ? cycleGems : undefined,
       });
     } else {
       // Failed encounter / hazard hit
@@ -844,6 +927,7 @@ export function simulateSquadExpedition(params: {
     outcomeTier = 'critical_failure';
     outcomeLabel = 'Critical Failure / Wipe';
     lootAccumulator.clear();
+    gemAccumulator.clear();
   } else if (earlyRetreatTriggered) {
     outcomeTier = 'early_retreat';
     outcomeLabel = 'Early Retreat (Partial Haul)';
@@ -853,12 +937,14 @@ export function simulateSquadExpedition(params: {
   }
 
   const totalLoot = Array.from(lootAccumulator.values());
-  const estimatedLootValueGold = totalLoot.reduce((sum, item) => {
-    const mat = MATERIALS.find((m) => m.id === item.materialId);
-    const mult =
-      item.purity === 'Radiant' ? 1.65 : item.purity === 'Pure' ? 1.25 : item.purity === 'Impure' ? 0.8 : 1.0;
-    return sum + Math.round((mat?.baseMarketCost ?? 18) * mult * item.qty);
-  }, 0);
+  const totalGems = Array.from(gemAccumulator.values());
+  const estimatedLootValueGold =
+    totalLoot.reduce((sum, item) => {
+      const mat = MATERIALS.find((m) => m.id === item.materialId);
+      const mult = PURITY_GRADE_SPECS[item.purity]?.lootValueMult ?? 1.0;
+      return sum + Math.round((mat?.baseMarketCost ?? 18) * mult * item.qty);
+    }, 0) +
+    totalGems.reduce((sum, g) => sum + getGemGoldValue(g.gemId, g.level) * g.qty, 0);
 
   const rawDurability =
     (6 + cyclesCompleted * 1.1) *
@@ -943,6 +1029,7 @@ export function simulateSquadExpedition(params: {
     leveledUpWorkerNames: [],
     injuredWorkers,
     totalLoot,
+    totalGems: totalGems.length > 0 ? totalGems : undefined,
     cycleLogs,
     summary,
   };
