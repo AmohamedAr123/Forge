@@ -586,9 +586,10 @@ export function FirstPersonShop3D({
         activeCustomerRig.cleanup();
         activeCustomerRig = null;
       }
-      const rig = buildShopCustomer3D(traits, hideNpcHelmetsRef.current);
+      const rig = buildShopCustomer3D(traits, hideNpcHelmetsRef.current, 'Customer / Adventurer');
       rig.group.position.set(0.05, 0, 1.12);
       rig.group.rotation.y = Math.PI;
+      rig.triggerGesture?.('greet');
       rig.group.traverse((child) => {
         if ((child as THREE.Mesh).isMesh) {
           child.castShadow = true;
@@ -1321,19 +1322,23 @@ export function FirstPersonShop3D({
 
       if (activeCustomerRig) {
         const cnt = coreTransformsRef.current.shop_counter;
-        activeCustomerRig.torsoPivot.position.y = 0.84 + Math.sin(elapsed * 2.1) * 0.01;
-        activeCustomerRig.armRightPivot.rotation.x = Math.sin(elapsed * 1.5) * 0.055;
-        activeCustomerRig.armLeftPivot.rotation.x = -Math.sin(elapsed * 1.5) * 0.035;
-
         const dx = playerState.x - (cnt.x + 0.05);
         const dz = cnt.z + 1.12 - playerState.z;
-        const desiredHeadYaw = THREE.MathUtils.clamp(Math.atan2(-dx, Math.max(0.4, dz)), -0.55, 0.55);
+        const desiredHeadYaw = THREE.MathUtils.clamp(Math.atan2(-dx, Math.max(0.4, dz)), -0.6, 0.6);
+        const desiredHeadPitch = THREE.MathUtils.clamp((1.55 - playerState.y) * 0.25, -0.22, 0.22);
         activeCustomerRig.headPivot.rotation.y = THREE.MathUtils.damp(
           activeCustomerRig.headPivot.rotation.y,
           desiredHeadYaw,
-          5,
+          6,
           delta
         );
+        activeCustomerRig.headPivot.rotation.x = THREE.MathUtils.damp(
+          activeCustomerRig.headPivot.rotation.x,
+          desiredHeadPitch,
+          6,
+          delta
+        );
+        activeCustomerRig.update('idle', elapsed, delta);
       }
 
       outside.update(elapsed, delta, playerState.x, playerState.z);

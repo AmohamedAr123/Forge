@@ -428,7 +428,7 @@ export function buildOutsideWorld(
     cloakOrPauldron: 5,
     hatOrHelm: 4,
     propItem: 3,
-  }, initialHideNpcHelmets);
+  }, initialHideNpcHelmets, 'Independent Merchant');
   merchantRig.group.position.set(0.15, 0.14, 0.0);
   storeGroup.add(
     stallDeck,
@@ -507,7 +507,7 @@ export function buildOutsideWorld(
     cloakOrPauldron: 2,
     hatOrHelm: 0,
     propItem: 1,
-  }, initialHideNpcHelmets);
+  }, initialHideNpcHelmets, 'Hired Employee');
   carpenterRig.group.position.set(-0.2, 0.14, 1.55);
 
   const furnitureShopHitbox = new THREE.Mesh(
@@ -577,7 +577,7 @@ export function buildOutsideWorld(
     cloakOrPauldron: 4,
     hatOrHelm: 3,
     propItem: 2,
-  }, initialHideNpcHelmets);
+  }, initialHideNpcHelmets, 'Guild Envoy');
   quartermasterRig.group.position.set(0, 0, 2.25);
 
   const recruitShopHitbox = new THREE.Mesh(
@@ -663,7 +663,8 @@ export function buildOutsideWorld(
       hatOrHelm: 4,
       propItem: 2,
     },
-    initialHideNpcHelmets
+    initialHideNpcHelmets,
+    'Hunter'
   );
   wayfarerRig.group.position.set(-1.05, 0, 0.25);
 
@@ -954,7 +955,7 @@ export function buildOutsideWorld(
 
   const walkingNpcs: WalkingNpcActor[] = npcConfigs.map((cfg, i) => {
     const data = generateRandomNpc(cfg.role);
-    const rig = buildShopCustomer3D(data.traits, initialHideNpcHelmets);
+    const rig = buildShopCustomer3D(data.traits, initialHideNpcHelmets, cfg.role);
     const [sx, sz] = cfg.waypoints[0];
     rig.group.position.set(sx, 0, sz);
 
@@ -1047,12 +1048,10 @@ export function buildOutsideWorld(
     }
     signBoard.rotation.x = Math.sin(elapsed * 1.6) * 0.04;
 
-    merchantRig.torsoPivot.position.y = 0.84 + Math.sin(elapsed * 2.0) * 0.008;
-    merchantRig.armRightPivot.rotation.x = Math.sin(elapsed * 1.4) * 0.05;
-    carpenterRig.torsoPivot.position.y = 0.84 + Math.sin(elapsed * 2.1 + 1.0) * 0.008;
-    quartermasterRig.torsoPivot.position.y = 0.84 + Math.sin(elapsed * 1.9 + 2.0) * 0.008;
-    wayfarerRig.torsoPivot.position.y = 0.84 + Math.sin(elapsed * 2.05 + 0.6) * 0.008;
-    wayfarerRig.armLeftPivot.rotation.x = Math.sin(elapsed * 1.3) * 0.04;
+    merchantRig.update('idle', elapsed, delta);
+    carpenterRig.update('idle', elapsed + 0.8, delta);
+    quartermasterRig.update('idle', elapsed + 1.6, delta);
+    wayfarerRig.update('idle', elapsed + 2.3, delta);
 
     for (let i = 0; i < walkingNpcs.length; i++) {
       const actor = walkingNpcs[i];
@@ -1064,12 +1063,8 @@ export function buildOutsideWorld(
         if (diff < -Math.PI) diff += Math.PI * 2;
         actor.yaw += diff * (1 - Math.exp(-5 * delta));
         actor.rig.group.rotation.y = actor.yaw;
-
-        actor.rig.legLeftPivot.rotation.x = THREE.MathUtils.damp(actor.rig.legLeftPivot.rotation.x, 0, 8, delta);
-        actor.rig.legRightPivot.rotation.x = THREE.MathUtils.damp(actor.rig.legRightPivot.rotation.x, 0, 8, delta);
-        actor.rig.armLeftPivot.rotation.x = THREE.MathUtils.damp(actor.rig.armLeftPivot.rotation.x, 0, 8, delta);
-        actor.rig.armRightPivot.rotation.x = THREE.MathUtils.damp(actor.rig.armRightPivot.rotation.x, 0.15, 8, delta);
-        actor.rig.torsoPivot.position.y = 0.84 + Math.sin(elapsed * 2.2 + i) * 0.008;
+        actor.rig.headPivot.rotation.y = THREE.MathUtils.clamp(diff * 0.4, -0.45, 0.45);
+        actor.rig.update('idle', elapsed, delta, actor.walkPhase);
       } else {
         const [tx, tz] = actor.waypoints[actor.wpIndex];
         const dx = tx - actor.x;
@@ -1078,8 +1073,8 @@ export function buildOutsideWorld(
 
         if (dist < 0.32) {
           actor.waitTimer += delta;
-          actor.rig.legLeftPivot.rotation.x = THREE.MathUtils.damp(actor.rig.legLeftPivot.rotation.x, 0, 8, delta);
-          actor.rig.legRightPivot.rotation.x = THREE.MathUtils.damp(actor.rig.legRightPivot.rotation.x, 0, 8, delta);
+          actor.rig.headPivot.rotation.y = 0;
+          actor.rig.update('idle', elapsed, delta, actor.walkPhase);
           if (actor.waitTimer > 1.4) {
             actor.waitTimer = 0;
             actor.wpIndex = (actor.wpIndex + 1) % actor.waypoints.length;
@@ -1096,16 +1091,9 @@ export function buildOutsideWorld(
           actor.rig.group.position.set(actor.x, 0, actor.z);
           actor.rig.group.rotation.y = actor.yaw;
 
-          actor.walkPhase += delta * actor.speed * 5.2;
-          const swing = Math.sin(actor.walkPhase) * 0.52;
-          actor.rig.legLeftPivot.rotation.x = swing;
-          actor.rig.legRightPivot.rotation.x = -swing;
-          actor.rig.armLeftPivot.rotation.x = -swing * 0.72;
-          actor.rig.armRightPivot.rotation.x = swing * 0.72;
-          actor.rig.torsoPivot.position.y = 0.84 + Math.abs(Math.cos(actor.walkPhase)) * 0.032;
-          if (actor.rig.capePivot) {
-            actor.rig.capePivot.rotation.x = 0.14 + Math.abs(Math.sin(actor.walkPhase)) * 0.08;
-          }
+          actor.walkPhase += delta * actor.speed * 4.8;
+          actor.rig.headPivot.rotation.y = THREE.MathUtils.clamp(diff * 0.3, -0.3, 0.3);
+          actor.rig.update('walk', elapsed, delta, actor.walkPhase);
         }
       }
     }
