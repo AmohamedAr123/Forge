@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import type { PlacedShopFurniture, VaultGearItem } from '../context/GameStateContext';
 import type { CoreStationId, StationTransform } from '../data/shopFurnitureCatalog';
-import type { ShopEnvironmentMaterials } from './shopEnvironment3D';
+import { mergeAndFreezeStaticGroup, type ShopEnvironmentMaterials } from './shopEnvironment3D';
+
+const _tmpStationBox = new THREE.Box3();
+const _tmpStationSize = new THREE.Vector3();
 
 function createCodexPageTexture(maxAniso: number): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -970,16 +973,40 @@ export function buildAllShopStations(
   pin2.position.set(-0.09, -0.1, 0.28);
   boardGroup.add(boardFrame, boardMap, pin1, pin2);
 
+  const stations: Array<{
+    id: CoreStationId;
+    group: THREE.Group;
+    hitSize: [number, number, number];
+    hitOffset: [number, number, number];
+    radius: number;
+  }> = [
+    { id: 'forge_anvil', group: forgeGroup, hitSize: [2.6, 2.4, 2.9], hitOffset: [0.2, 1.2, 0.0], radius: 1.35 },
+    { id: 'dictionary_tome', group: dictGroup, hitSize: [1.1, 1.6, 1.0], hitOffset: [0, 0.8, 0], radius: 0.65 },
+    { id: 'drafting_desk', group: deskGroup, hitSize: [1.9, 1.4, 1.2], hitOffset: [0, 0.7, 0], radius: 0.95 },
+    { id: 'material_chest', group: chestGroup, hitSize: [2.5, 1.4, 1.2], hitOffset: [0.3, 0.65, 0], radius: 1.1 },
+    { id: 'shop_counter', group: counterGroup, hitSize: [2.9, 2.3, 1.9], hitOffset: [0, 1.1, 0.4], radius: 1.3 },
+    { id: 'display_pedestal', group: pedGroup, hitSize: [1.5, 2.1, 1.5], hitOffset: [0, 1.0, 0], radius: 0.85 },
+    { id: 'layout_board', group: boardGroup, hitSize: [0.6, 1.4, 1.7], hitOffset: [-0.1, 0, 0], radius: 0.45 },
+  ];
+
+  for (let i = 0; i < stations.length; i++) {
+    const grp = stations[i].group;
+    grp.updateMatrixWorld(true);
+    grp.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        _tmpStationBox.setFromObject(child);
+        _tmpStationBox.getSize(_tmpStationSize);
+        const maxDim = Math.max(_tmpStationSize.x, _tmpStationSize.y, _tmpStationSize.z);
+        child.castShadow = maxDim >= 0.35;
+        child.receiveShadow = true;
+      }
+    });
+    mergeAndFreezeStaticGroup(grp, disposables, { keepRootDynamic: true });
+    grp.updateMatrixWorld(true);
+  }
+
   return {
-    stations: [
-      { id: 'forge_anvil', group: forgeGroup, hitSize: [2.6, 2.4, 2.9], hitOffset: [0.2, 1.2, 0.0], radius: 1.35 },
-      { id: 'dictionary_tome', group: dictGroup, hitSize: [1.1, 1.6, 1.0], hitOffset: [0, 0.8, 0], radius: 0.65 },
-      { id: 'drafting_desk', group: deskGroup, hitSize: [1.9, 1.4, 1.2], hitOffset: [0, 0.7, 0], radius: 0.95 },
-      { id: 'material_chest', group: chestGroup, hitSize: [2.5, 1.4, 1.2], hitOffset: [0.3, 0.65, 0], radius: 1.1 },
-      { id: 'shop_counter', group: counterGroup, hitSize: [2.9, 2.3, 1.9], hitOffset: [0, 1.1, 0.4], radius: 1.3 },
-      { id: 'display_pedestal', group: pedGroup, hitSize: [1.5, 2.1, 1.5], hitOffset: [0, 1.0, 0], radius: 0.85 },
-      { id: 'layout_board', group: boardGroup, hitSize: [0.6, 1.4, 1.7], hitOffset: [-0.1, 0, 0], radius: 0.45 },
-    ],
+    stations,
     cleanup: () => {
       disposables.forEach((d) => d.dispose());
     },

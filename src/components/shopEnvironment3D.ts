@@ -411,8 +411,9 @@ export function mergeAndFreezeStaticGroup(
     const mergedMesh = new THREE.Mesh(mergedGeo, bucket[0].mat);
     mergedMesh.castShadow = bucket[0].castShadow;
     mergedMesh.receiveShadow = bucket[0].receiveShadow;
+    mergedMesh.updateMatrix();
     mergedMesh.matrixAutoUpdate = false;
-    mergedMesh.matrixWorldAutoUpdate = false;
+    mergedMesh.matrixWorldAutoUpdate = keepRootDynamic;
     root.add(mergedMesh);
   });
 

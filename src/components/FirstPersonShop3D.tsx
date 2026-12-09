@@ -396,7 +396,7 @@ export function FirstPersonShop3D({
       powerPreference: 'high-performance',
     });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.25));
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.18;
@@ -494,16 +494,6 @@ export function FirstPersonShop3D({
     const coreStationMap = new Map<CoreStationId, THREE.Group>();
 
     stationsData.stations.forEach((st) => {
-      st.group.updateMatrixWorld(true);
-      st.group.traverse((child) => {
-        if ((child as THREE.Mesh).isMesh) {
-          _tmpPropBox.setFromObject(child);
-          _tmpPropBox.getSize(_tmpPropSize);
-          const maxDim = Math.max(_tmpPropSize.x, _tmpPropSize.y, _tmpPropSize.z);
-          child.castShadow = maxDim >= 0.35;
-          child.receiveShadow = true;
-        }
-      });
       const hitGeo = new THREE.BoxGeometry(st.hitSize[0], st.hitSize[1], st.hitSize[2]);
       const hitMat = new THREE.MeshBasicMaterial({ visible: false });
       hitboxDisposables.push(hitGeo, hitMat);
@@ -530,6 +520,11 @@ export function FirstPersonShop3D({
         grp.rotation.y = t.rotY;
         grp.updateMatrixWorld(true);
       });
+      const fTf = transforms.forge_anvil;
+      if (fTf) {
+        hearthLight.position.set(fTf.x, 1.5, fTf.z - 0.6);
+        hearthLight.updateMatrixWorld(true);
+      }
       shadowDirty = true;
     };
 
@@ -657,6 +652,7 @@ export function FirstPersonShop3D({
       rig.group.rotation.y = Math.PI;
       rig.triggerGesture?.('greet');
       counterGroupRef.add(rig.group);
+      rig.group.updateMatrixWorld(true);
       activeCustomerRig = rig;
       shadowDirty = true;
     };
@@ -670,6 +666,11 @@ export function FirstPersonShop3D({
     const sparkMesh = new THREE.InstancedMesh(sparkGeo, sparkMat, sparkCount);
     sparkMesh.frustumCulled = false;
     scene.add(sparkMesh);
+
+    const initForgeTf = coreTransformsRef.current.forge_anvil;
+    hearthLight.position.set(initForgeTf.x, 1.5, initForgeTf.z - 0.6);
+    scene.updateMatrixWorld(true);
+    scene.matrixWorldAutoUpdate = false;
 
     const sparkSeeds = Array.from({ length: sparkCount }, (_, i) => ({
       offset: i / sparkCount,
@@ -1364,6 +1365,8 @@ export function FirstPersonShop3D({
       camera.position.set(playerState.x, playerState.y + bobY + playerState.landingDip, playerState.z);
       _euler.set(playerState.pitch, playerState.yaw, 0, 'YXZ');
       camera.quaternion.setFromEuler(_euler);
+      camera.updateMatrixWorld();
+      camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
 
       if (Math.abs(moveFwd) > 0.05 || Math.abs(moveStrafe) > 0.05 || activePointerId !== null) {
         if (elapsed - lastCenterScan > 0.12) {
@@ -1398,6 +1401,7 @@ export function FirstPersonShop3D({
           selectRing.position.set(tx, 0.04, tz);
           const pulse = 1 + Math.sin(elapsed * 5) * 0.08;
           selectRing.scale.set(pulse, pulse, 1);
+          selectRing.updateMatrixWorld(true);
         }
 
         const ghostEval = evaluateGhostPlacement(lastPointerNdcX, lastPointerNdcY);
@@ -1406,6 +1410,7 @@ export function FirstPersonShop3D({
           moveGhostGroup.position.set(ghostEval.snapX, 0.01, ghostEval.snapZ);
           moveGhostGroup.rotation.y = ghostEval.rotY;
           moveGhostGroup.scale.set(ghostEval.hw * 2, 1, ghostEval.hd * 2);
+          moveGhostGroup.updateMatrixWorld(true);
           ghostMat.color.setHex(ghostEval.valid ? 0x22c55e : 0xef4444);
           ghostEdgeMat.color.setHex(ghostEval.valid ? 0x4ade80 : 0xf87171);
         } else {
@@ -1444,7 +1449,6 @@ export function FirstPersonShop3D({
 
       const forgeTf = coreTransformsRef.current.forge_anvil;
       if (showIndoorLights) {
-        hearthLight.position.set(forgeTf.x, 1.5, forgeTf.z - 0.6);
         hearthLight.intensity = 4.2 + Math.sin(elapsed * 7.5) * 0.65 + Math.cos(elapsed * 13) * 0.25;
         chandelierLight.intensity = 2.35 + Math.sin(elapsed * 4.2) * 0.2;
         for (let i = 0; i < env.torches.length; i++) {
@@ -1471,6 +1475,7 @@ export function FirstPersonShop3D({
           delta
         );
         activeCustomerRig.update('idle', elapsed, delta);
+        activeCustomerRig.group.updateMatrixWorld(true);
       }
 
       if (showOutside) {
@@ -1486,14 +1491,14 @@ export function FirstPersonShop3D({
       }
 
       for (let i = 0; i < baseSpinningObjects.length; i++) {
-        baseSpinningObjects[i].rotation.y += delta * 1.1;
+        const obj = baseSpinningObjects[i];
+        obj.rotation.y += delta * 1.1;
+        obj.updateMatrixWorld(true);
       }
       for (let i = 0; i < furnitureSpinningObjects.length; i++) {
         const obj = furnitureSpinningObjects[i];
         obj.rotation.y += delta * 1.1;
-        if (!furnitureRoot.matrixWorldAutoUpdate) {
-          obj.updateMatrixWorld(true);
-        }
+        obj.updateMatrixWorld(true);
       }
 
       if (showIndoorLights) {

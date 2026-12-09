@@ -496,7 +496,7 @@ function getSharedModularMaterial(
             map,
             roughness: 0.78,
             metalness: 0.05,
-            side: THREE.DoubleSide,
+            side: THREE.FrontSide,
             vertexColors: meta.vertexColors,
           });
         })
@@ -513,7 +513,7 @@ function getSharedModularMaterial(
             roughnessMap,
             roughness: 1,
             metalness: 0,
-            side: THREE.DoubleSide,
+            side: THREE.FrontSide,
             vertexColors: meta.vertexColors,
           });
         });
@@ -526,7 +526,7 @@ function getSharedModularMaterial(
             map,
             roughness: 0.78,
             metalness: 0.05,
-            side: THREE.DoubleSide,
+            side: THREE.FrontSide,
             vertexColors: meta.vertexColors,
           });
         })
@@ -543,7 +543,7 @@ function getSharedModularMaterial(
             roughnessMap,
             roughness: 1,
             metalness: 0,
-            side: THREE.DoubleSide,
+            side: THREE.FrontSide,
             vertexColors: meta.vertexColors,
           });
         });
@@ -556,7 +556,7 @@ function getSharedModularMaterial(
             map,
             roughness: 0.78,
             metalness: 0.05,
-            side: THREE.DoubleSide,
+            side: THREE.FrontSide,
             vertexColors: meta.vertexColors,
           });
         })
@@ -573,7 +573,7 @@ function getSharedModularMaterial(
             roughnessMap,
             roughness: 1,
             metalness: 0,
-            side: THREE.DoubleSide,
+            side: THREE.FrontSide,
             vertexColors: meta.vertexColors,
           });
         });
@@ -586,7 +586,7 @@ function getSharedModularMaterial(
             map,
             roughness: 0.78,
             metalness: 0.05,
-            side: THREE.DoubleSide,
+            side: THREE.FrontSide,
             vertexColors: meta.vertexColors,
           });
         })
@@ -603,7 +603,7 @@ function getSharedModularMaterial(
             roughnessMap,
             roughness: 1,
             metalness: 0,
-            side: THREE.DoubleSide,
+            side: THREE.FrontSide,
             vertexColors: meta.vertexColors,
           });
         });
@@ -672,7 +672,7 @@ function getSharedModularMaterial(
             map,
             roughness: 0.35,
             metalness: 0,
-            side: THREE.DoubleSide,
+            side: THREE.FrontSide,
             vertexColors: meta.vertexColors,
           });
         })
@@ -687,7 +687,7 @@ function getSharedModularMaterial(
             normalMap,
             roughness: 0.35,
             metalness: 0,
-            side: THREE.DoubleSide,
+            side: THREE.FrontSide,
             vertexColors: meta.vertexColors,
           });
         });
@@ -1401,6 +1401,7 @@ export function buildShopCustomer3D(
 
       // Immediately drop arms out of T-pose into natural idle stance on first frame
       applyPose(0, 0, 0, smoothedHeadYaw, smoothedHeadPitch, 'none', 0);
+      group.updateMatrixWorld(true);
     })
     .catch((err) => {
       console.error('Failed to load modular NPC assets:', err);

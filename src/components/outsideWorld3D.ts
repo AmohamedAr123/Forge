@@ -886,7 +886,7 @@ export function buildOutsideWorld(
     [0, -13.5, 1.3],
   ];
 
-  const treeCanopies: THREE.Group[] = [];
+  const treeCanopies: Array<{ canopy: THREE.Group; x: number; z: number }> = [];
   const treeTrunks: THREE.Mesh[] = [];
   treeCoords.forEach(([tx, tz, sc], idx) => {
     const tree = new THREE.Group();
@@ -903,13 +903,13 @@ export function buildOutsideWorld(
     canopy.add(c1, c2, c3);
     tree.add(trunk, canopy);
     scene.add(tree);
+    tree.updateMatrixWorld(true);
     mergeAndFreezeStaticGroup(canopy, disposables, { keepRootDynamic: true });
     canopy.children.forEach((leafChild) => {
       leafChild.matrixAutoUpdate = false;
-      leafChild.matrixWorldAutoUpdate = false;
     });
     treeTrunks.push(trunk);
-    treeCanopies.push(canopy);
+    treeCanopies.push({ canopy, x: tx, z: tz });
     circleObstacles.push({ x: tx, z: tz, r: 0.75 * sc });
   });
 
@@ -957,6 +957,7 @@ export function buildOutsideWorld(
     lt.matrixWorldAutoUpdate = false;
   });
 
+  scene.updateMatrixWorld(true);
   mergeAndFreezeStaticGroup(eastWingRoof, disposables);
   mergeAndFreezeStaticGroup(westNorthWingRoof, disposables);
   mergeAndFreezeStaticGroup(staticTownGroup, disposables);
@@ -1138,32 +1139,43 @@ export function buildOutsideWorld(
     ffInst.instanceMatrix.needsUpdate = true;
 
     for (let i = 0; i < treeCanopies.length; i++) {
-      treeCanopies[i].rotation.z = Math.sin(elapsed * 1.1 + i) * 0.03;
+      const tc = treeCanopies[i];
+      if (Math.hypot(playerX - tc.x, playerZ - tc.z) <= 28) {
+        tc.canopy.rotation.z = Math.sin(elapsed * 1.1 + i) * 0.03;
+        tc.canopy.updateMatrixWorld(true);
+      }
     }
     for (let i = 0; i < banners.length; i++) {
       banners[i].rotation.x = Math.sin(elapsed * 2.2 + i) * 0.1;
+      banners[i].updateMatrixWorld(true);
     }
     signBoard.rotation.x = Math.sin(elapsed * 1.6) * 0.04;
+    signBoard.updateMatrixWorld(true);
+    fFinial.updateMatrixWorld(true);
+    sampleOrb.updateMatrixWorld(true);
+    portalCrystal.updateMatrixWorld(true);
+    obsCrystal.updateMatrixWorld(true);
 
     for (let i = 0; i < stationaryNpcs.length; i++) {
       const st = stationaryNpcs[i];
       const dist = Math.hypot(playerX - st.x, playerZ - st.z);
-      const isVisible = dist <= 26;
+      const isVisible = dist <= 20;
       if (st.rig.group.visible !== isVisible) {
         st.rig.group.visible = isVisible;
       }
       if (!isVisible) continue;
 
-      const showFace = dist <= 12 ? 1 : 0;
+      const showFace = dist <= 10 ? 1 : 0;
       if (lastStationaryFaceLod[i] !== showFace) {
         lastStationaryFaceLod[i] = showFace;
         st.rig.setFaceDetailVisible?.(showFace === 1);
       }
 
       stationaryPoseDeltas[i] += delta;
-      if (dist <= 18 || (worldFrame + i) % 3 === 0) {
+      if (dist <= 16 || (worldFrame + i) % 3 === 0) {
         st.rig.update('idle', elapsed + st.phase, stationaryPoseDeltas[i]);
         stationaryPoseDeltas[i] = 0;
+        st.rig.group.updateMatrixWorld(true);
       }
     }
 
@@ -1212,23 +1224,24 @@ export function buildOutsideWorld(
         }
       }
 
-      const isVisible = distToPlayer <= 26;
+      const isVisible = distToPlayer <= 20;
       if (actor.rig.group.visible !== isVisible) {
         actor.rig.group.visible = isVisible;
       }
       if (!isVisible) continue;
 
-      const showFace = distToPlayer <= 12 ? 1 : 0;
+      const showFace = distToPlayer <= 10 ? 1 : 0;
       if (lastWalkerFaceLod[i] !== showFace) {
         lastWalkerFaceLod[i] = showFace;
         actor.rig.setFaceDetailVisible?.(showFace === 1);
       }
 
       walkerPoseDeltas[i] += delta;
-      if (distToPlayer <= 18 || (worldFrame + i) % 3 === 0) {
+      if (distToPlayer <= 16 || (worldFrame + i) % 3 === 0) {
         actor.rig.update(animMode, elapsed, walkerPoseDeltas[i], actor.walkPhase);
         walkerPoseDeltas[i] = 0;
       }
+      actor.rig.group.updateMatrixWorld(true);
     }
   };
 
