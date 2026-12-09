@@ -270,13 +270,13 @@ export function CoreSystemsView({ onNavigate }: CoreSystemsViewProps) {
               Every crafted item at <strong className="text-stone-100">Veteran (2 slots)</strong>,{' '}
               <strong className="text-stone-100">Master (4 slots)</strong>, or{' '}
               <strong className="text-stone-100">Mythic (6 slots)</strong> unlocks Gem Sockets for the{' '}
-              <strong className="text-fuchsia-300">25 Enchantment Gems</strong> (Levels I–IV) dropped
-              exclusively by biome mobs &amp; bosses at steeply rarer tier odds.
+              <strong className="text-fuchsia-300">25 percentage-scaling (%) Enchantment Gems</strong> (Levels I–IV)
+              dropped exclusively by biome mobs &amp; bosses at steeply rarer tier odds.
             </p>
             <p className="text-sm text-stone-300 leading-relaxed">
               <strong className="text-stone-100">Rings, Bracelets &amp; Necklaces</strong> start at
               Veteran tier with minimal innate stats—merge identical gems (2→1) and socket them at your
-              placed <strong className="text-stone-100">Gemcutting Altar</strong> to stack any RPG stat.
+              placed <strong className="text-stone-100">Gemcutting Altar</strong> to amplify any RPG stat by percentage.
             </p>
           </div>
 

@@ -68,6 +68,56 @@ export interface QualityDriversBreakdown {
   purityClassMultiplier: number; // 0.40x - 3.40x Quality Class boost
 }
 
+export interface ProjectedStatRange {
+  min: number;
+  max: number;
+}
+
+export interface ProjectedItemStats {
+  category: RpgItemStats['category'];
+  isGemVessel: boolean;
+  durability: ProjectedStatRange;
+  weight: ProjectedStatRange;
+  // Physical weapon
+  attackPower?: ProjectedStatRange;
+  attackSpeed?: ProjectedStatRange;
+  reach?: number;
+  critChance?: ProjectedStatRange;
+  critDamage?: ProjectedStatRange;
+  armorPen?: ProjectedStatRange;
+  // Magic weapon / focus / gem vessel
+  magicPower?: ProjectedStatRange;
+  castSpeed?: ProjectedStatRange;
+  manaCapacity?: ProjectedStatRange;
+  manaRegen?: ProjectedStatRange;
+  // Armor & shield
+  defense?: ProjectedStatRange;
+  magicResist?: ProjectedStatRange;
+  maxHealth?: ProjectedStatRange;
+  dodgeMoveSpeed?: ProjectedStatRange;
+  blockChance?: ProjectedStatRange;
+  blockPower?: ProjectedStatRange;
+  // Pickaxes
+  miningPower?: ProjectedStatRange;
+  gatherYieldPct?: ProjectedStatRange;
+  rareDropChancePct?: ProjectedStatRange;
+  // Hammers & armor bonuses
+  craftingSpeedPct?: ProjectedStatRange;
+  qualityBonusPct?: ProjectedStatRange;
+  // Elemental & status affixes
+  elementalDamage?: {
+    type: ElementType;
+    min: number;
+    max: number;
+  } | null;
+  bleedDamage?: ProjectedStatRange | null;
+  stunChance?: ProjectedStatRange | null;
+  lifestealPct?: ProjectedStatRange | null;
+  // Socket clarity
+  activeSocketCount: number;
+  activeSocketSources: string[];
+}
+
 export interface ForgeProjection {
   materialCost: number;
   projectedPowerMin: number;
@@ -92,6 +142,7 @@ export interface ForgeProjection {
   maxQualityLabel: string;
   projectedCategory: RpgItemStats['category'];
   projectedSecondarySummary: string;
+  projectedStats: ProjectedItemStats;
 }
 
 export interface BuyerValuation {
@@ -437,6 +488,7 @@ function deriveElementAndStatusFromSlots(
   castSpeedSocketBonus: number;
   rareDropSocketBonus: number;
   dormantSocketWarnings: string[];
+  activeSocketSources: string[];
 } {
   let fireScore = 0;
   let iceScore = 0;
@@ -455,6 +507,7 @@ function deriveElementAndStatusFromSlots(
   let castSpeedSocketBonus = 0;
   let rareDropSocketBonus = 0;
   const dormantSocketWarnings: string[] = [];
+  const activeSocketSources: string[] = [];
 
   slots.forEach((s, idx) => {
     const pMult = PURITY_STAT_MULT[s.purity];
@@ -558,6 +611,22 @@ function deriveElementAndStatusFromSlots(
       return;
     }
 
+    const hasSpecializedAffix =
+      grantsFire ||
+      grantsIce ||
+      grantsLightning ||
+      grantsPoison ||
+      grantsArcane ||
+      grantsLifesteal ||
+      id === 'garnet' ||
+      id === 'pyroclast_ruby' ||
+      id === 'astral_quartz' ||
+      id === 'sunstone' ||
+      id === 'void_opal';
+    if (hasSpecializedAffix) {
+      activeSocketSources.push(`${s.material.name} (${slotSpec?.label ?? 'Socket'})`);
+    }
+
     if (grantsFire) {
       const fireW =
         id === 'phoenix_ash_plume'
@@ -656,6 +725,7 @@ function deriveElementAndStatusFromSlots(
     castSpeedSocketBonus: Math.round(castSpeedSocketBonus),
     rareDropSocketBonus: Math.round(rareDropSocketBonus),
     dormantSocketWarnings: Array.from(new Set(dormantSocketWarnings)),
+    activeSocketSources: Array.from(new Set(activeSocketSources)),
   };
 }
 
@@ -1348,6 +1418,129 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     );
   }
 
+  const activeNonCapped = classForecasts.filter(
+    (cf) => !cf.isCapped && cf.qualityClass !== 'Ruined' && cf.probabilityPct > 0
+  );
+  const fallbackNonCapped =
+    classForecasts.find((cf) => !cf.isCapped && cf.qualityClass !== 'Ruined') ?? classForecasts[0];
+  const minCf = activeNonCapped[0] ?? fallbackNonCapped;
+  const maxCf = activeNonCapped[activeNonCapped.length - 1] ?? fallbackNonCapped;
+
+  const calcRolledPowerForBound = (qc: QualityClassId, rollFactor: number, execScale: number) => {
+    const qcCeilingMult = QUALITY_CEILING_BREAKTHROUGH[qc] ?? 1.0;
+    const effectivePrimaryCeiling = Math.max(
+      4,
+      Math.round(blueprint.statCeilings.primaryStatMax * qcCeilingMult)
+    );
+    return Math.max(
+      3,
+      Math.min(effectivePrimaryCeiling, Math.round(midPower * rollFactor * execScale))
+    );
+  };
+
+  const minExec = QUALITY_EXEC_MULT[minCf.qualityClass][0];
+  const maxExec = QUALITY_EXEC_MULT[maxCf.qualityClass][1];
+  const lowPower = calcRolledPowerForBound(minCf.qualityClass, 0.88, minExec);
+  const highPower = calcRolledPowerForBound(maxCf.qualityClass, 1.06, maxExec);
+
+  const snaps = [
+    buildRpgStatsSnapshot({
+      blueprint,
+      slots,
+      qualityClass: minCf.qualityClass,
+      execScale: minExec,
+      rolledPower: lowPower,
+      rolledWeight: projectedWeightMax,
+    }),
+    buildRpgStatsSnapshot({
+      blueprint,
+      slots,
+      qualityClass: minCf.qualityClass,
+      execScale: minExec,
+      rolledPower: lowPower,
+      rolledWeight: projectedWeightMin,
+    }),
+    buildRpgStatsSnapshot({
+      blueprint,
+      slots,
+      qualityClass: maxCf.qualityClass,
+      execScale: maxExec,
+      rolledPower: highPower,
+      rolledWeight: projectedWeightMin,
+    }),
+    buildRpgStatsSnapshot({
+      blueprint,
+      slots,
+      qualityClass: maxCf.qualityClass,
+      execScale: maxExec,
+      rolledPower: highPower,
+      rolledWeight: projectedWeightMax,
+    }),
+  ];
+
+  const rangeOf = (nums: number[]): ProjectedStatRange => ({
+    min: Math.min(...nums),
+    max: Math.max(...nums),
+  });
+  const optRangeOf = (vals: (number | undefined)[]): ProjectedStatRange | undefined => {
+    const clean = vals.filter((v): v is number => v !== undefined);
+    if (clean.length === 0) return undefined;
+    return rangeOf(clean);
+  };
+
+  const elemAmounts = snaps
+    .map((s) => s.rpgStats.elementalDamage?.amount)
+    .filter((v): v is number => v !== undefined);
+  const elemType = snaps.find((s) => s.rpgStats.elementalDamage)?.rpgStats.elementalDamage?.type;
+  const bleedVals = snaps.map((s) => s.rpgStats.bleedDamage ?? 0);
+  const stunVals = snaps.map((s) => s.rpgStats.stunChance ?? 0);
+  const lifeVals = snaps.map((s) => s.rpgStats.lifestealPct ?? 0);
+
+  const maxBleed = Math.max(...bleedVals);
+  const maxStun = Math.max(...stunVals);
+  const maxLife = Math.max(...lifeVals);
+
+  const specializedSlotsFilled = blueprint.slotSpecs.filter((s) =>
+    isSpecializedSocket(s.kind)
+  ).length;
+
+  const projectedStats: ProjectedItemStats = {
+    category,
+    isGemVessel: isGemVesselAccessory(blueprint.typeId),
+    durability: rangeOf(snaps.map((s) => s.maxDurability)),
+    weight: { min: projectedWeightMin, max: projectedWeightMax },
+    attackPower: optRangeOf(snaps.map((s) => s.rpgStats.attackPower)),
+    attackSpeed: optRangeOf(snaps.map((s) => s.rpgStats.attackSpeed)),
+    reach: snaps[0].rpgStats.range,
+    critChance: optRangeOf(snaps.map((s) => s.rpgStats.critChance)),
+    critDamage: optRangeOf(snaps.map((s) => s.rpgStats.critDamage)),
+    armorPen: optRangeOf(snaps.map((s) => s.rpgStats.armorPen)),
+    magicPower: optRangeOf(snaps.map((s) => s.rpgStats.magicPower)),
+    castSpeed: optRangeOf(snaps.map((s) => s.rpgStats.castSpeed)),
+    manaCapacity: optRangeOf(snaps.map((s) => s.rpgStats.manaCapacity)),
+    manaRegen: optRangeOf(snaps.map((s) => s.rpgStats.manaRegen)),
+    defense: optRangeOf(snaps.map((s) => s.rpgStats.defense)),
+    magicResist: optRangeOf(snaps.map((s) => s.rpgStats.magicResist)),
+    maxHealth: optRangeOf(snaps.map((s) => s.rpgStats.maxHealth)),
+    dodgeMoveSpeed: optRangeOf(snaps.map((s) => s.rpgStats.dodgeMoveSpeed)),
+    blockChance: optRangeOf(snaps.map((s) => s.rpgStats.blockChance)),
+    blockPower: optRangeOf(snaps.map((s) => s.rpgStats.blockPower)),
+    miningPower: optRangeOf(snaps.map((s) => s.rpgStats.miningPower)),
+    gatherYieldPct: optRangeOf(snaps.map((s) => s.rpgStats.gatherYieldPct)),
+    rareDropChancePct: optRangeOf(snaps.map((s) => s.rpgStats.rareDropChancePct)),
+    craftingSpeedPct: optRangeOf(snaps.map((s) => s.rpgStats.craftingSpeedPct)),
+    qualityBonusPct: optRangeOf(snaps.map((s) => s.rpgStats.qualityBonusPct)),
+    elementalDamage:
+      elemType && elemAmounts.length > 0
+        ? { type: elemType, min: Math.min(...elemAmounts), max: Math.max(...elemAmounts) }
+        : null,
+    bleedDamage: maxBleed > 0 ? { min: Math.min(...bleedVals), max: maxBleed } : null,
+    stunChance: maxStun > 0 ? { min: Math.min(...stunVals), max: maxStun } : null,
+    lifestealPct: maxLife > 0 ? { min: Math.min(...lifeVals), max: maxLife } : null,
+    activeSocketCount: specializedSlotsFilled,
+    activeSocketSources: tempDerived.activeSocketSources,
+  };
+
   return {
     materialCost,
     projectedPowerMin,
@@ -1382,58 +1575,21 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     maxQualityLabel,
     projectedCategory: category,
     projectedSecondarySummary,
+    projectedStats,
   };
 }
 
-export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutcome {
-  const proj = computeForgeProjection(input);
-  const {
-    blueprint,
-    slots,
-    quench = null,
-    marketEvent,
-  } = input;
-
-  const quenchMod = getQuenchModifiers(quench);
-
-  const totalProb = proj.classForecasts.reduce((acc, cf) => acc + cf.probabilityPct, 0);
-  const fateRoll = Math.random() * Math.max(1, totalProb);
-  let cumulative = 0;
-  let qualityClass: QualityClassId = 'Common';
-  for (const cf of proj.classForecasts) {
-    if (cf.probabilityPct <= 0) continue;
-    cumulative += cf.probabilityPct;
-    qualityClass = cf.qualityClass;
-    if (fateRoll <= cumulative) {
-      break;
-    }
-  }
-
+function buildRpgStatsSnapshot(params: {
+  blueprint: Blueprint;
+  slots: SlotSelection[];
+  qualityClass: QualityClassId;
+  execScale: number;
+  rolledPower: number;
+  rolledWeight: number;
+}): { maxDurability: number; rpgStats: RpgItemStats } {
+  const { blueprint, slots, qualityClass, execScale, rolledPower, rolledWeight } = params;
   const classSpec = QUALITY_CLASSES.find((q) => q.id === qualityClass)!;
-  const [execMin, execMax] = QUALITY_EXEC_MULT[qualityClass];
-  const execScale = execMin + Math.random() * (execMax - execMin);
-
-  const rolledWeight = Number(
-    (
-      proj.projectedWeightMin +
-      Math.random() * (proj.projectedWeightMax - proj.projectedWeightMin)
-    ).toFixed(2)
-  );
-
   const qcCeilingMult = QUALITY_CEILING_BREAKTHROUGH[qualityClass] ?? 1.0;
-  const effectivePrimaryCeiling = Math.max(
-    4,
-    Math.round(blueprint.statCeilings.primaryStatMax * qcCeilingMult)
-  );
-  const midPower = (proj.projectedPowerMin + proj.projectedPowerMax) / 2;
-  const rawRolledPower = Math.round(
-    midPower * (0.88 + Math.random() * 0.18) * execScale
-  );
-  const rolledPower = Math.max(
-    3,
-    Math.min(effectivePrimaryCeiling, rawRolledPower)
-  );
-
   const derived = deriveElementAndStatusFromSlots(slots, blueprint, rolledPower, execScale);
   const prof = blueprint.statProfile;
 
@@ -1444,8 +1600,8 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
         (prof.durabilityMult ?? 1.0)
     )
   );
-  const maxDurability = qualityClass === 'Ruined' ? Math.round(baseMaxDurability * 0.45) : baseMaxDurability;
-  const rolledDurability = maxDurability;
+  const maxDurability =
+    qualityClass === 'Ruined' ? Math.round(baseMaxDurability * 0.45) : baseMaxDurability;
 
   const category = getRpgCategory(blueprint.typeId);
   let rpgStats: RpgItemStats;
@@ -1580,7 +1736,6 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
   } else if (category === 'armor') {
     const isLightArmor =
       blueprint.typeId === 'light_armor' || blueprint.typeId === 'cloaks';
-    // Light Armor gives positive Dodge / Move Speed % with ZERO weight penalty
     const dodgeMoveSpeed = isLightArmor
       ? Math.max(4, Math.round((prof.dodgeBonus ?? 10) + classSpec.tierOrder * 3))
       : prof.dodgeBonus
@@ -1632,7 +1787,6 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
       elementalDamage: derived.elementalDamage,
     };
   } else {
-    // forge_hammers
     const rawCraftSpeed = Math.round(
       6 + (prof.craftSpeedBonus ?? 0) + blueprint.difficulty * 0.32 + Math.pow(classSpec.tierOrder, 1.45) * 5 + Math.max(0, derived.speedMod * 16)
     );
@@ -1650,6 +1804,68 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
       elementalDamage: derived.elementalDamage,
     };
   }
+
+  return { maxDurability, rpgStats };
+}
+
+export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutcome {
+  const proj = computeForgeProjection(input);
+  const {
+    blueprint,
+    slots,
+    quench = null,
+    marketEvent,
+  } = input;
+
+  const quenchMod = getQuenchModifiers(quench);
+
+  const totalProb = proj.classForecasts.reduce((acc, cf) => acc + cf.probabilityPct, 0);
+  const fateRoll = Math.random() * Math.max(1, totalProb);
+  let cumulative = 0;
+  let qualityClass: QualityClassId = 'Common';
+  for (const cf of proj.classForecasts) {
+    if (cf.probabilityPct <= 0) continue;
+    cumulative += cf.probabilityPct;
+    qualityClass = cf.qualityClass;
+    if (fateRoll <= cumulative) {
+      break;
+    }
+  }
+
+  const classSpec = QUALITY_CLASSES.find((q) => q.id === qualityClass)!;
+  const [execMin, execMax] = QUALITY_EXEC_MULT[qualityClass];
+  const execScale = execMin + Math.random() * (execMax - execMin);
+
+  const rolledWeight = Number(
+    (
+      proj.projectedWeightMin +
+      Math.random() * (proj.projectedWeightMax - proj.projectedWeightMin)
+    ).toFixed(2)
+  );
+
+  const qcCeilingMult = QUALITY_CEILING_BREAKTHROUGH[qualityClass] ?? 1.0;
+  const effectivePrimaryCeiling = Math.max(
+    4,
+    Math.round(blueprint.statCeilings.primaryStatMax * qcCeilingMult)
+  );
+  const midPower = (proj.projectedPowerMin + proj.projectedPowerMax) / 2;
+  const rawRolledPower = Math.round(
+    midPower * (0.88 + Math.random() * 0.18) * execScale
+  );
+  const rolledPower = Math.max(
+    3,
+    Math.min(effectivePrimaryCeiling, rawRolledPower)
+  );
+
+  const { maxDurability, rpgStats } = buildRpgStatsSnapshot({
+    blueprint,
+    slots,
+    qualityClass,
+    execScale,
+    rolledPower,
+    rolledWeight,
+  });
+  const rolledDurability = maxDurability;
 
   // Emerged traits
   const emergedTraits: string[] = [];

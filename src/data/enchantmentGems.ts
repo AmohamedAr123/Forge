@@ -1,4 +1,4 @@
-import type { BlueprintTier, GemLevel, RpgItemStats, SocketedGemEntry } from '../types/wiki';
+import type { BlueprintTier, EquipmentTypeId, GemLevel, RpgItemStats, SocketedGemEntry } from '../types/wiki';
 
 export type RpgStatKey = Exclude<keyof RpgItemStats, 'category'>;
 
@@ -65,8 +65,8 @@ export const ENCHANTMENT_GEMS: EnchantmentGemSpec[] = [
     categoryGroup: 'Combat',
     colorHex: '#EF4444',
     accentHex: '#FCA5A5',
-    unitSuffix: '',
-    levelValues: [8, 17, 29, 46],
+    unitSuffix: '%',
+    levelValues: [6, 13, 22, 35],
     baseValueGold: 65,
     lore: 'Pulses with martial heat from slain alpha predators; deepens edge impact on heavy swings.',
   },
@@ -78,8 +78,8 @@ export const ENCHANTMENT_GEMS: EnchantmentGemSpec[] = [
     categoryGroup: 'Combat',
     colorHex: '#84CC16',
     accentHex: '#D9F99D',
-    unitSuffix: '/s',
-    levelValues: [0.06, 0.13, 0.22, 0.34],
+    unitSuffix: '%',
+    levelValues: [5, 11, 18, 28],
     baseValueGold: 70,
     lore: 'Feather-light crystal formed in sky-wyvern gullets that quickens blade recovery.',
   },
@@ -130,8 +130,8 @@ export const ENCHANTMENT_GEMS: EnchantmentGemSpec[] = [
     categoryGroup: 'Combat',
     colorHex: '#38BDF8',
     accentHex: '#BAE6FD',
-    unitSuffix: 'm',
-    levelValues: [0.25, 0.55, 0.9, 1.4],
+    unitSuffix: '%',
+    levelValues: [6, 13, 22, 35],
     baseValueGold: 72,
     lore: 'Projects a razor-thin kinetic wake slightly beyond a weapon’s physical edge.',
   },
@@ -145,8 +145,8 @@ export const ENCHANTMENT_GEMS: EnchantmentGemSpec[] = [
     categoryGroup: 'Arcane',
     colorHex: '#3B82F6',
     accentHex: '#93C5FD',
-    unitSuffix: '',
-    levelValues: [10, 22, 38, 60],
+    unitSuffix: '%',
+    levelValues: [6, 13, 22, 35],
     baseValueGold: 85,
     lore: 'Dense astral prism condensed inside spell-soaked guardian cores.',
   },
@@ -171,8 +171,8 @@ export const ENCHANTMENT_GEMS: EnchantmentGemSpec[] = [
     categoryGroup: 'Arcane',
     colorHex: '#06B6D4',
     accentHex: '#A5F3FC',
-    unitSuffix: '',
-    levelValues: [22, 48, 82, 130],
+    unitSuffix: '%',
+    levelValues: [8, 17, 28, 45],
     baseValueGold: 72,
     lore: 'Hollow lattice crystal capable of storing compressed ambient aether.',
   },
@@ -184,8 +184,8 @@ export const ENCHANTMENT_GEMS: EnchantmentGemSpec[] = [
     categoryGroup: 'Arcane',
     colorHex: '#818CF8',
     accentHex: '#C7D2FE',
-    unitSuffix: '/s',
-    levelValues: [1.5, 3.2, 5.5, 9],
+    unitSuffix: '%',
+    levelValues: [8, 17, 28, 45],
     baseValueGold: 76,
     lore: 'Luminous pale stone that steadily siphons residual mist into fresh mana.',
   },
@@ -199,8 +199,8 @@ export const ENCHANTMENT_GEMS: EnchantmentGemSpec[] = [
     categoryGroup: 'Defense',
     colorHex: '#D97706',
     accentHex: '#FDE68A',
-    unitSuffix: '',
-    levelValues: [9, 20, 34, 54],
+    unitSuffix: '%',
+    levelValues: [6, 13, 22, 35],
     baseValueGold: 68,
     lore: 'Heavy mineral lattice that disperses crushing blows across surrounding steel.',
   },
@@ -212,8 +212,8 @@ export const ENCHANTMENT_GEMS: EnchantmentGemSpec[] = [
     categoryGroup: 'Defense',
     colorHex: '#A855F7',
     accentHex: '#E9D5FF',
-    unitSuffix: '',
-    levelValues: [8, 18, 31, 48],
+    unitSuffix: '%',
+    levelValues: [6, 13, 22, 35],
     baseValueGold: 72,
     lore: 'Dampens hostile hexes and elemental bursts before they reach the wearer.',
   },
@@ -238,8 +238,8 @@ export const ENCHANTMENT_GEMS: EnchantmentGemSpec[] = [
     categoryGroup: 'Defense',
     colorHex: '#F59E0B',
     accentHex: '#FDE68A',
-    unitSuffix: '',
-    levelValues: [12, 26, 44, 70],
+    unitSuffix: '%',
+    levelValues: [7, 15, 25, 40],
     baseValueGold: 72,
     lore: 'Resin fossilized around titan bones; absorbs siege-grade recoil on impact.',
   },
@@ -264,8 +264,8 @@ export const ENCHANTMENT_GEMS: EnchantmentGemSpec[] = [
     categoryGroup: 'Defense',
     colorHex: '#FB7185',
     accentHex: '#FECDD3',
-    unitSuffix: ' HP',
-    levelValues: [35, 75, 130, 210],
+    unitSuffix: '%',
+    levelValues: [6, 13, 22, 35],
     baseValueGold: 78,
     lore: 'Warm solar core that fortifies endurance through prolonged biome sieges.',
   },
@@ -279,8 +279,8 @@ export const ENCHANTMENT_GEMS: EnchantmentGemSpec[] = [
     categoryGroup: 'Gathering',
     colorHex: '#94A3B8',
     accentHex: '#F1F5F9',
-    unitSuffix: '',
-    levelValues: [9, 20, 35, 55],
+    unitSuffix: '%',
+    levelValues: [6, 13, 22, 35],
     baseValueGold: 70,
     lore: 'Resonates at bedrock fracture frequencies to shatter deep ore seams.',
   },
@@ -348,8 +348,8 @@ export const ENCHANTMENT_GEMS: EnchantmentGemSpec[] = [
     categoryGroup: 'Affix',
     colorHex: '#EC4899',
     accentHex: '#FBCFE8',
-    unitSuffix: '',
-    levelValues: [7, 15, 26, 42],
+    unitSuffix: '%',
+    levelValues: [8, 17, 28, 45],
     baseValueGold: 90,
     lore: 'Ignites weapons with stored elemental fury or intensifies existing imbues.',
   },
@@ -361,8 +361,8 @@ export const ENCHANTMENT_GEMS: EnchantmentGemSpec[] = [
     categoryGroup: 'Affix',
     colorHex: '#B91C1C',
     accentHex: '#FCA5A5',
-    unitSuffix: '/s',
-    levelValues: [5, 11, 19, 30],
+    unitSuffix: '%',
+    levelValues: [8, 17, 28, 45],
     baseValueGold: 76,
     lore: 'Micro-serrated crimson stone that leaves jagged tearing wounds.',
   },
@@ -754,8 +754,64 @@ function getPrimaryPowerMetric(stats: RpgItemStats, primaryStatLabel: string): n
   return Math.round(stats.attackPower ?? 0);
 }
 
+export const PCT_POINT_STAT_KEYS = new Set<RpgStatKey>([
+  'critChance',
+  'critDamage',
+  'armorPen',
+  'castSpeed',
+  'blockChance',
+  'dodgeMoveSpeed',
+  'gatherYieldPct',
+  'rareDropChancePct',
+  'craftingSpeedPct',
+  'qualityBonusPct',
+  'stunChance',
+  'lifestealPct',
+]);
+
+const DECIMAL_SCALED_STAT_KEYS = new Set<RpgStatKey>([
+  'attackSpeed',
+  'range',
+  'manaRegen',
+]);
+
+export function aggregateSocketedGemPctBonuses(
+  socketedGems?: (SocketedGemEntry | null | undefined)[]
+): Partial<Record<RpgStatKey, number>> {
+  const out: Partial<Record<RpgStatKey, number>> = {};
+  if (!socketedGems) return out;
+  for (const sock of socketedGems) {
+    if (!sock) continue;
+    const gem = ENCHANTMENT_GEM_BY_ID[sock.gemId];
+    if (!gem) continue;
+    const pct = gem.levelValues[sock.level - 1];
+    out[gem.statKey] = Number(((out[gem.statKey] ?? 0) + pct).toFixed(2));
+  }
+  return out;
+}
+
+export function aggregateAccessoryGemPctBonuses(
+  items: ({ socketedGems?: (SocketedGemEntry | null | undefined)[]; durability?: number } | null | undefined)[]
+): Record<RpgStatKey, number> {
+  const totals: Record<string, number> = {};
+  for (const item of items) {
+    if (!item || (item.durability !== undefined && item.durability <= 0)) continue;
+    const itemPct = aggregateSocketedGemPctBonuses(item.socketedGems);
+    for (const [k, v] of Object.entries(itemPct)) {
+      if (typeof v === 'number' && v !== 0) {
+        totals[k] = Number(((totals[k] ?? 0) + v).toFixed(2));
+      }
+    }
+  }
+  return new Proxy(totals, {
+    get(target, prop: string) {
+      return target[prop] ?? 0;
+    },
+  }) as Record<RpgStatKey, number>;
+}
+
 /**
- * Recomputes rpgStats, primary power metric, and estimated gold value cleanly from base stats + socketed gems.
+ * Recomputes rpgStats, primary power metric, and estimated gold value cleanly from base stats + percentage-based socketed gems.
  */
 export function applyGemsToStatsAndPower(params: {
   baseRpgStats: RpgItemStats;
@@ -763,6 +819,7 @@ export function applyGemsToStatsAndPower(params: {
   baseEstimatedValue: number;
   primaryStatLabel: string;
   socketedGems: SocketedGemEntry[];
+  typeId?: EquipmentTypeId;
 }): {
   rpgStats: RpgItemStats;
   power: number;
@@ -775,32 +832,68 @@ export function applyGemsToStatsAndPower(params: {
       : null,
   };
 
+  const isGemVessel =
+    params.typeId === 'rings' ||
+    params.typeId === 'bracelets' ||
+    params.typeId === 'necklaces';
+
   let addedGemValue = 0;
+  let totalPctSum = 0;
+  const pctByStat = aggregateSocketedGemPctBonuses(params.socketedGems);
 
   for (const sock of params.socketedGems) {
     const gem = ENCHANTMENT_GEM_BY_ID[sock.gemId];
     if (!gem) continue;
-    const bonus = gem.levelValues[sock.level - 1];
     addedGemValue += Math.round(getGemGoldValue(gem.id, sock.level) * 0.72);
+    totalPctSum += gem.levelValues[sock.level - 1];
+  }
 
-    if (gem.statKey === 'elementalDamage') {
-      if (nextStats.elementalDamage) {
+  for (const [rawKey, totalPct] of Object.entries(pctByStat)) {
+    const statKey = rawKey as RpgStatKey;
+    if (!totalPct) continue;
+
+    if (statKey === 'elementalDamage') {
+      if (params.baseRpgStats.elementalDamage) {
         nextStats.elementalDamage = {
-          type: nextStats.elementalDamage.type,
-          amount: Math.round(nextStats.elementalDamage.amount + bonus),
+          type: params.baseRpgStats.elementalDamage.type,
+          amount: Math.max(
+            1,
+            Math.round(params.baseRpgStats.elementalDamage.amount * (1 + totalPct / 100))
+          ),
         };
-      } else {
+      } else if (!isGemVessel) {
         nextStats.elementalDamage = {
           type: 'Arcane',
-          amount: Math.round(bonus),
+          amount: Math.max(1, Math.round(Math.max(18, params.basePower * 0.4) * (totalPct / 100))),
         };
       }
-    } else {
-      const current = Number(nextStats[gem.statKey] ?? 0);
-      const updated = current + bonus;
-      // Preserve clean 2-decimal precision for fractional stats like attackSpeed/range/manaRegen
-      (nextStats as unknown as Record<string, number | string | null | undefined>)[gem.statKey] =
-        Number.isInteger(bonus) ? Math.round(updated) : Number(updated.toFixed(2));
+      continue;
+    }
+
+    if (statKey === 'bleedDamage') {
+      const baseBleed = params.baseRpgStats.bleedDamage ?? 0;
+      if (baseBleed > 0) {
+        nextStats.bleedDamage = Math.max(1, Math.round(baseBleed * (1 + totalPct / 100)));
+      } else if (!isGemVessel && params.baseRpgStats.category === 'weapon') {
+        nextStats.bleedDamage = Math.max(
+          1,
+          Math.round(Math.max(14, params.basePower * 0.28) * (totalPct / 100))
+        );
+      }
+      continue;
+    }
+
+    const baseVal = Number(params.baseRpgStats[statKey] ?? 0);
+    if (PCT_POINT_STAT_KEYS.has(statKey)) {
+      const updated = baseVal + totalPct;
+      (nextStats as unknown as Record<string, number | string | null | undefined>)[statKey] =
+        Number.isInteger(updated) ? Math.round(updated) : Number(updated.toFixed(1));
+    } else if (baseVal > 0) {
+      const scaled = baseVal * (1 + totalPct / 100);
+      (nextStats as unknown as Record<string, number | string | null | undefined>)[statKey] =
+        DECIMAL_SCALED_STAT_KEYS.has(statKey)
+          ? Number(scaled.toFixed(2))
+          : Math.round(scaled);
     }
   }
 
@@ -808,15 +901,14 @@ export function applyGemsToStatsAndPower(params: {
   const nextPrimary = getPrimaryPowerMetric(nextStats, params.primaryStatLabel);
   const primaryDelta = nextPrimary - basePrimary;
 
-  // Also give a small holistic power contribution for secondary combat/affix sockets
-  const secondarySocketCount = params.socketedGems.filter((s) => {
-    const g = ENCHANTMENT_GEM_BY_ID[s.gemId];
-    return g && g.statKey !== 'attackPower' && g.statKey !== 'magicPower' && g.statKey !== 'defense' && g.statKey !== 'miningPower' && g.statKey !== 'craftingSpeedPct';
-  }).length;
+  // Give holistic power scaling from percentage gems (especially for Gem Vessel accessories & off-stat sockets)
+  const pctPowerBonus = isGemVessel
+    ? Math.round(totalPctSum * 0.45)
+    : Math.round(totalPctSum * 0.14);
 
   const power = Math.max(
     1,
-    Math.round(params.basePower + primaryDelta + secondarySocketCount * 2)
+    Math.round(params.basePower + primaryDelta + pctPowerBonus)
   );
   const estimatedValue = Math.max(
     params.baseEstimatedValue,

@@ -63,6 +63,25 @@ function summarizeRpgStats(item: VaultGearItem): string[] {
   if (s.bleedDamage) out.push(`Bleed ${s.bleedDamage}/s`);
   if (s.stunChance) out.push(`Stun ${s.stunChance}%`);
   if (s.lifestealPct) out.push(`Lifesteal ${s.lifestealPct}%`);
+  if (item.socketedGems && item.socketedGems.length > 0) {
+    const pctMap = new Map<string, { label: string; total: number }>();
+    for (const sock of item.socketedGems) {
+      if (!sock) continue;
+      const gem = ENCHANTMENT_GEM_BY_ID[sock.gemId];
+      if (!gem) continue;
+      const pct = gem.levelValues[sock.level - 1];
+      const prev = pctMap.get(gem.statKey);
+      if (prev) {
+        prev.total = Number((prev.total + pct).toFixed(2));
+      } else {
+        pctMap.set(gem.statKey, { label: gem.statLabel, total: pct });
+      }
+    }
+    for (const { label, total } of pctMap.values()) {
+      const valStr = Number.isInteger(total) ? String(total) : total.toFixed(1).replace(/\.?0+$/, '');
+      out.push(`Gem +${valStr}% ${label}`);
+    }
+  }
   return out;
 }
 
@@ -128,7 +147,7 @@ export function GemAltarModal({ onClose }: GemAltarModalProps) {
                 Arcane Gemcutting &amp; Socketing Altar
               </h2>
               <p className="text-[11px] text-stone-400 truncate">
-                Veteran (2 Slots) · Master (4 Slots) · Mythic (6 Slots) · Merge 2 identical gems to upgrade Lv I–IV
+                Veteran (2 Slots) · Master (4 Slots) · Mythic (6 Slots) · All 25 Gems grant % stat bonuses (Lv I–IV)
               </p>
             </div>
           </div>
@@ -190,7 +209,7 @@ export function GemAltarModal({ onClose }: GemAltarModalProps) {
           <span>
             <strong className="text-fuchsia-300">Tip:</strong> Forge{' '}
             <strong className="text-stone-100">Rings, Bracelets, &amp; Necklaces</strong> (start at
-            Veteran) and socket Enchantment Gems to stack any RPG stat.
+            Veteran) and socket Enchantment Gems to stack percentage (%) stat boosts across your loadout.
           </span>
           <span className="font-mono text-[10px] text-amber-300">2 Identical Gems → +1 Level</span>
         </div>

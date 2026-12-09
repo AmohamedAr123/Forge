@@ -294,9 +294,9 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'Materials & Effects',
     shortTag: '25 RPG Stats · Mob Drops Only',
     definition:
-      'Every RPG stat has a dedicated Enchantment Gem across 4 upgradeable levels (Lv I–IV), never sold in town shops. Slaying biome mobs and bosses can rarely drop gems directly at Lv I–IV—higher tiers are dramatically rarer (Mobs: 91% Lv I, 7.5% Lv II, 1.3% Lv III, 0.2% Lv IV; Bosses: 74% Lv I, 20% Lv II, 5% Lv III, 1% Lv IV). Place the Arcane Gemcutting & Socketing Altar from Borin’s Furniture Shop to merge 2 identical gems (+1 Lv) and socket Veteran (2), Master (4), or Mythic (6) crafted gear.',
+      'Every RPG stat has a dedicated percentage-scaling (%) Enchantment Gem across 4 upgradeable levels (Lv I–IV), never sold in town shops. Slaying biome mobs and bosses can rarely drop gems directly at Lv I–IV—higher tiers are dramatically rarer (Mobs: 91% Lv I, 7.5% Lv II, 1.3% Lv III, 0.2% Lv IV; Bosses: 74% Lv I, 20% Lv II, 5% Lv III, 1% Lv IV). Place the Arcane Gemcutting & Socketing Altar from Borin’s Furniture Shop to merge 2 identical gems (+1 Lv) and socket Veteran (2), Master (4), or Mythic (6) crafted gear.',
     formulaOrRule:
-      'Socket Caps: Veteran = 2 · Master = 4 · Mythic = 6 · Merge Cost = 2 Identical Gems of Level N → 1 Gem of Level N+1.',
+      'All 25 Gems grant % bonuses · Socket Caps: Veteran = 2 · Master = 4 · Mythic = 6 · Merge = 2 Identical Gems → +1 Lv.',
     relatedTerms: ['Rings, Bracelets & Necklaces (Veteran+ Gem Vessels)', 'Player Loadout, 16 Biomes & Biome Travel Store', 'Classic RPG Item Stats (6 Categories)'],
   },
 
@@ -311,7 +311,7 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     definition:
       'Every forged piece rolls clear RPG stats matching its category: Weapons (Attack Power, Attack Speed, Crit %, Crit Dmg %, Armor Pen, Range); Magic Focuses (Magic Power, Cast Speed, Mana Cap & Regen); Armor (Defense, Magic Resist, Max HP, Dodge/Move %); Shields (Defense, Block % & Block Power); Pickaxes (Mining Power, Gather Yield %, Rare Drop %); Forge Hammers (Crafting Speed %, Quality Bonus %). Veteran+ gear and Rings/Bracelets/Necklaces can also socket any of the 25 Enchantment Gems.',
     formulaOrRule:
-      'Weapon DPS = AttackPower × AttackSpeed × CritFactor · Socketed Gems directly augment any matching stat & gold value.',
+      'Weapon DPS = AttackPower × AttackSpeed × CritFactor · Socketed Gems add % boosts to matching stats & gold value.',
     relatedTerms: ['Enchantment Gems (Lv I–IV) & Gemcutting Altar', 'Rings, Bracelets & Necklaces (Veteran+ Gem Vessels)', 'Physical Item Weight'],
   },
   {
@@ -320,9 +320,9 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'Combat & Weight',
     shortTag: '3 Equippable Accessory Slots',
     definition:
-      'Rings, Bracelets, and Necklaces are dedicated stat-customization vessels whose blueprints begin strictly at Veteran tier (2 gem slots), ascending through Master (4 slots) and Mythic (6 slots). When forged, they roll minimal innate baseline stats (3–16 Magic Power) so their true power comes from socketing Enchantment Gems at the Gemcutting Altar. You can wear a Ring, Bracelet, and Necklace simultaneously in your 6-slot Player Loadout.',
+      'Rings, Bracelets, and Necklaces are dedicated stat-customization vessels whose blueprints begin strictly at Veteran tier (2 gem slots), ascending through Master (4 slots) and Mythic (6 slots). When forged, they roll minimal innate baseline stats (3–16 Magic Power) so their true power comes from socketing percentage-scaling Enchantment Gems at the Gemcutting Altar to amplify your entire equipped loadout. You can wear a Ring, Bracelet, and Necklace simultaneously in your 6-slot Player Loadout.',
     formulaOrRule:
-      'Unlocked at Veteran/Master/Mythic only · Equip Ring + Bracelet + Necklace together for Solo Biomes, Forge Luck & Combat Power.',
+      'Unlocked at Veteran/Master/Mythic only · Socketed % Gems scale your equipped Weapon, Armor, Pickaxe & Loadout stats.',
     relatedTerms: ['Enchantment Gems (Lv I–IV) & Gemcutting Altar', 'Player Loadout, 16 Biomes & Biome Travel Store', 'Luck & Quality Breakthroughs'],
   },
   {

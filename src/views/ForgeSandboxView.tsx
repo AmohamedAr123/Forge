@@ -7,8 +7,10 @@ import {
   Gavel,
   Hammer,
   Lock,
+  Package,
   RotateCcw,
   Scale,
+  Search,
   Sparkles,
   Waves,
 } from 'lucide-react';
@@ -23,7 +25,7 @@ import { ALL_BLUEPRINTS, EQUIPMENT_TYPES } from '../data/blueprints';
 import { getMaxGemSlotsForTier } from '../data/enchantmentGems';
 import { ALLOY_RECIPES, MATERIALS } from '../data/materials';
 import { PURITY_TIERS, QUALITY_CLASSES, RISK_MODIFIERS } from '../data/systemsAndLore';
-import type { Blueprint, EquipmentTypeId, MaterialPurityId } from '../types/wiki';
+import type { Blueprint, EquipmentTypeId, MaterialFamily, MaterialPurityId } from '../types/wiki';
 import {
   computeForgeProjection,
   computeWorkshopLuck,
@@ -33,10 +35,11 @@ import {
   isGemVesselAccessory,
   isMaterialAllowedForSlot,
   isSpecializedSocket,
+  type ProjectedStatRange,
   type SimulatedForgeOutcome,
   type SlotSelection,
 } from '../utils/forgeSimulator';
-import { PURITY_GRADE_SPECS } from '../utils/materialPurity';
+import { ALL_PURITY_IDS, PURITY_GRADE_SPECS } from '../utils/materialPurity';
 import {
   computeForgeRawXp,
   getBlueprintXpRequiredForNextLevel,
@@ -80,6 +83,26 @@ function defaultSlotsForBlueprint(bp: Blueprint): SlotSelection[] {
   });
 }
 
+const SILO_FAMILIES: ('All' | MaterialFamily)[] = [
+  'All',
+  'Metals & Alloys',
+  'Hardwoods & Shafts',
+  'Hides & Scales',
+  'Monster Cores',
+  'Gemstones & Runes',
+  'Forge Fuels & Fluxes',
+];
+
+function formatRange(r: ProjectedStatRange, suffix = '', prefix = ''): string {
+  if (r.min === r.max) {
+    const sign = prefix && r.min > 0 ? prefix : '';
+    return `${sign}${r.min}${suffix}`;
+  }
+  const signMin = prefix && r.min > 0 ? prefix : '';
+  const signMax = prefix && r.max > 0 ? prefix : '';
+  return `${signMin}${r.min}${suffix} – ${signMax}${r.max}${suffix}`;
+}
+
 export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
   const {
     state,
@@ -95,6 +118,9 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
     ALL_BLUEPRINTS.find((b) => b.isStarter && b.typeId === 'daggers') ??
     ALL_BLUEPRINTS[0];
 
+  const [activeTab, setActiveTab] = useState<'bench' | 'crucible'>('bench');
+  const [siloSearch, setSiloSearch] = useState<string>('');
+  const [siloFamily, setSiloFamily] = useState<'All' | MaterialFamily>('All');
   const [freeTestMode, setFreeTestMode] = useState<boolean>(false);
   const [selectedType, setSelectedType] = useState<EquipmentTypeId>(defaultBp.typeId);
   const [blueprintId, setBlueprintId] = useState<string>(defaultBp.id);
@@ -468,16 +494,55 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
     ? QUALITY_CLASSES.find((q) => q.id === lastOutcome.qualityClass)
     : null;
 
-  const quickPresets = useMemo(
+  const cruciblePower = useMemo(
     () =>
-      [
-        ALL_BLUEPRINTS.find((b) => b.id === 'daggers_1'),
-        ALL_BLUEPRINTS.find((b) => b.id === 'pickaxes_1'),
-        ALL_BLUEPRINTS.find((b) => b.typeId === 'longswords' && b.tier === 'Veteran'),
-        ALL_BLUEPRINTS.find((b) => b.typeId === 'orbs' && b.tier === 'Master'),
-      ].filter((b): b is Blueprint => Boolean(b)),
-    []
+      state.workshopStations.reduce((acc, s) => {
+        if (s.type === 'crucible') return acc + 2;
+        if (s.type === 'furnace') return acc + 1;
+        return acc;
+      }, 0),
+    [state.workshopStations]
   );
+
+  const siloInventoryEntries = useMemo(() => {
+    const q = siloSearch.trim().toLowerCase();
+    return MATERIALS.map((mat) => {
+      const buckets = state.materialPurities[mat.id];
+      const puritySum = buckets
+        ? ALL_PURITY_IDS.reduce((sum, pid) => sum + (buckets[pid] ?? 0), 0)
+        : 0;
+      const totalOwned = Math.max(puritySum, state.materials[mat.id] ?? 0);
+      return { mat, buckets, totalOwned };
+    })
+      .filter(({ totalOwned }) => totalOwned > 0)
+      .filter(({ mat }) => siloFamily === 'All' || mat.family === siloFamily)
+      .filter(({ mat }) => {
+        if (!q) return true;
+        return (
+          mat.name.toLowerCase().includes(q) ||
+          mat.family.toLowerCase().includes(q) ||
+          mat.rarityLabel.toLowerCase().includes(q) ||
+          mat.statBiases.some((sb) => sb.toLowerCase().includes(q))
+        );
+      });
+  }, [state.materialPurities, state.materials, siloSearch, siloFamily]);
+
+  const totalSiloSummary = useMemo(() => {
+    let uniqueCount = 0;
+    let totalUnits = 0;
+    MATERIALS.forEach((mat) => {
+      const buckets = state.materialPurities[mat.id];
+      const puritySum = buckets
+        ? ALL_PURITY_IDS.reduce((sum, pid) => sum + (buckets[pid] ?? 0), 0)
+        : 0;
+      const owned = Math.max(puritySum, state.materials[mat.id] ?? 0);
+      if (owned > 0) {
+        uniqueCount += 1;
+        totalUnits += owned;
+      }
+    });
+    return { uniqueCount, totalUnits };
+  }, [state.materialPurities, state.materials]);
 
   return (
     <div className="space-y-6">
@@ -496,7 +561,7 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
           </p>
         </div>
 
-        {/* Mode Toggle + Quick Presets */}
+        {/* Mode Toggle */}
         <div className="flex flex-col sm:items-end gap-2">
           <div className="inline-flex rounded-lg border border-amber-500/30 bg-[#12151C] p-1">
             <button
@@ -504,7 +569,7 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                 setFreeTestMode(false);
                 setForgeStatusMsg(null);
               }}
-              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 !freeTestMode
                   ? 'bg-amber-500 text-[#0B0D11]'
                   : 'text-stone-300 hover:text-white'
@@ -517,7 +582,7 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                 setFreeTestMode(true);
                 setForgeStatusMsg(null);
               }}
-              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 freeTestMode
                   ? 'bg-sky-500 text-[#0B0D11]'
                   : 'text-stone-300 hover:text-white'
@@ -525,22 +590,6 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
             >
               Sandbox Free-Test Mode
             </button>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {quickPresets.map((p) => (
-              <button
-                key={p.id}
-                onClick={() => handleSelectBlueprint(p)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                  blueprint.id === p.id
-                    ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
-                    : 'border-slate-400/20 bg-[#12151C] text-stone-300 hover:text-white'
-                }`}
-              >
-                {p.name}
-              </button>
-            ))}
           </div>
         </div>
       </div>
@@ -563,6 +612,328 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
         </div>
       </div>
 
+      {/* Top-Level Tab Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-400/15 pb-3">
+        <div className="inline-flex rounded-lg border border-slate-400/20 bg-[#12151C] p-1 gap-1">
+          <button
+            onClick={() => setActiveTab('bench')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              activeTab === 'bench'
+                ? 'bg-amber-500 text-[#0B0D11]'
+                : 'text-stone-300 hover:text-white hover:bg-[#181C24]'
+            }`}
+          >
+            <Hammer className="w-3.5 h-3.5" />
+            <span>Forge Bench</span>
+          </button>
+          <button
+            onClick={() => setActiveTab('crucible')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              activeTab === 'crucible'
+                ? 'bg-amber-500 text-[#0B0D11]'
+                : 'text-stone-300 hover:text-white hover:bg-[#181C24]'
+            }`}
+          >
+            <Flame className="w-3.5 h-3.5" />
+            <span>Crucible &amp; Silo Inventory</span>
+            <span
+              className={`font-mono text-[11px] ${
+                activeTab === 'crucible' ? 'text-[#0B0D11]/80' : 'text-amber-300'
+              }`}
+            >
+              ({totalSiloSummary.totalUnits})
+            </span>
+          </button>
+        </div>
+
+        <div className="text-xs font-mono text-stone-400">
+          {activeTab === 'bench'
+            ? `Active Blueprint: ${blueprint.name} (${blueprint.tier})`
+            : `Crucible Capacity Tier ${cruciblePower} · ${totalSiloSummary.uniqueCount} Material Types Stored`}
+        </div>
+      </div>
+
+      {activeTab === 'crucible' ? (
+        <div className="space-y-6">
+          {forgeStatusMsg && (
+            <div className="rounded-xl border border-amber-500/35 bg-[#1B160D] px-4 py-3 text-xs text-amber-200 flex items-center justify-between gap-3">
+              <span>{forgeStatusMsg}</span>
+              <button
+                onClick={() => setForgeStatusMsg(null)}
+                className="text-stone-400 hover:text-white text-[11px] font-mono shrink-0 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {/* Panel 1: Crucible Alloy Smelting */}
+          <section className="rounded-xl border border-amber-500/15 bg-[#12151C] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-lg font-semibold text-[#F3EFE6] flex items-center gap-2">
+                  <Flame className="w-4 h-4 text-amber-400" />
+                  <span>Crucible Alloy Smelting</span>
+                </h2>
+                <p className="text-xs text-stone-400 mt-0.5">
+                  Refine expedition ores and reagents into shop-locked alloys stored directly in your Workshop Silo.
+                </p>
+              </div>
+              <div className="text-xs font-mono text-emerald-300">
+                Workshop Furnace/Crucible Tier: {cruciblePower}
+              </div>
+            </div>
+
+            <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {ALLOY_RECIPES.map((rec) => {
+                const outputMat = MATERIALS.find((m) => m.id === rec.outputMaterialId);
+                const outputOwned = state.materials[rec.outputMaterialId] ?? 0;
+                const fuelMat = MATERIALS.find((m) => m.id === rec.fuelMaterialId);
+                const fuelOwned = state.materials[rec.fuelMaterialId] ?? 0;
+                const fluxMat = rec.fluxMaterialId
+                  ? MATERIALS.find((m) => m.id === rec.fluxMaterialId)
+                  : null;
+                const fluxOwned = rec.fluxMaterialId
+                  ? state.materials[rec.fluxMaterialId] ?? 0
+                  : 1;
+
+                const hasInputs = rec.inputRequirements.every((req) => {
+                  const buckets = state.materialPurities[req.materialId];
+                  const pSum = buckets
+                    ? ALL_PURITY_IDS.reduce((s, pid) => s + (buckets[pid] ?? 0), 0)
+                    : 0;
+                  const own = Math.max(pSum, state.materials[req.materialId] ?? 0);
+                  return own >= req.qty;
+                });
+                const hasFuel = fuelOwned >= 1;
+                const hasFlux = !rec.fluxMaterialId || fluxOwned >= 1;
+                const hasCapacity = cruciblePower >= rec.minFurnaceTier;
+                const canSmelt = hasInputs && hasFuel && hasFlux && hasCapacity;
+
+                return (
+                  <div
+                    key={rec.id}
+                    className="rounded-xl border border-slate-400/15 bg-[#181C24] p-4 flex flex-col justify-between gap-3.5"
+                  >
+                    <div className="space-y-3">
+                      {/* Output Alloy Header */}
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          {outputMat && (
+                            <MaterialIconSvg material={outputMat} className="w-11 h-11 shrink-0" />
+                          )}
+                          <div className="min-w-0">
+                            <div className="font-semibold text-sm text-[#F3EFE6] truncate">
+                              {rec.name}
+                            </div>
+                            <div className="text-[11px] font-mono text-stone-400">
+                              {outputMat ? `Tier ${outputMat.tier} · ${outputMat.rarityLabel}` : 'Alloy'} · Own{' '}
+                              <span className="text-emerald-300 font-semibold">{outputOwned}</span>
+                            </div>
+                          </div>
+                        </div>
+                        <span className="font-mono text-xs font-semibold text-amber-300 shrink-0 tabular-nums">
+                          +{rec.outputQty}×
+                        </span>
+                      </div>
+
+                      {/* Input Ingredients */}
+                      <div className="space-y-1.5 border-t border-slate-400/10 pt-2.5">
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-stone-400">
+                          Required Ingredients
+                        </div>
+                        {rec.inputRequirements.map((req) => {
+                          const reqMat = MATERIALS.find((m) => m.id === req.materialId);
+                          const buckets = state.materialPurities[req.materialId];
+                          const pSum = buckets
+                            ? ALL_PURITY_IDS.reduce((s, pid) => s + (buckets[pid] ?? 0), 0)
+                            : 0;
+                          const owned = Math.max(pSum, state.materials[req.materialId] ?? 0);
+                          const enough = owned >= req.qty;
+                          return (
+                            <div
+                              key={req.materialId}
+                              className="flex items-center justify-between gap-2 rounded-md bg-[#12151C] px-2.5 py-1.5 text-xs"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                {reqMat && (
+                                  <MaterialIconSvg material={reqMat} className="w-6 h-6 shrink-0" />
+                                )}
+                                <span className="text-stone-200 truncate">
+                                  {reqMat?.name ?? req.materialId}
+                                </span>
+                              </div>
+                              <span
+                                className={`font-mono tabular-nums shrink-0 font-semibold ${
+                                  enough ? 'text-emerald-400' : 'text-rose-400'
+                                }`}
+                              >
+                                {owned} / {req.qty}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Fuel, Flux & Furnace Tier */}
+                      <div className="space-y-1 text-[11px] font-mono border-t border-slate-400/10 pt-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-stone-400 truncate">
+                            Fuel: {fuelMat?.name ?? rec.fuelMaterialId}
+                          </span>
+                          <span className={hasFuel ? 'text-emerald-400' : 'text-rose-400'}>
+                            {fuelOwned}/1
+                          </span>
+                        </div>
+                        {fluxMat && (
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-stone-400 truncate">Flux/Quench: {fluxMat.name}</span>
+                            <span className={hasFlux ? 'text-emerald-400' : 'text-rose-400'}>
+                              {fluxOwned}/1
+                            </span>
+                          </div>
+                        )}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-stone-400">
+                            Furnace Tier {rec.minFurnaceTier}+ · {rec.heatBand}°
+                          </span>
+                          <span className={hasCapacity ? 'text-emerald-400' : 'text-rose-400'}>
+                            {hasCapacity ? `Tier ${cruciblePower} Ready` : `Need Tier ${rec.minFurnaceTier}`}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="text-[11px] text-stone-400 leading-relaxed">
+                        {rec.inheritedEffects.join(' · ')}
+                      </div>
+                    </div>
+
+                    <button
+                      onClick={() => {
+                        const res = smeltAlloy(rec.id);
+                        setForgeStatusMsg(res.message);
+                      }}
+                      className={`w-full py-2 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        canSmelt
+                          ? 'bg-amber-500 hover:bg-amber-400 text-[#0B0D11]'
+                          : 'bg-[#12151C] border border-slate-400/20 text-stone-300 hover:border-amber-500/40'
+                      }`}
+                    >
+                      Smelt +{rec.outputQty}× {rec.name}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Panel 2: Workshop Silo Inventory */}
+          <section className="rounded-xl border border-amber-500/15 bg-[#12151C] p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-lg font-semibold text-[#F3EFE6] flex items-center gap-2">
+                  <Package className="w-4 h-4 text-sky-300" />
+                  <span>Workshop Silo Inventory</span>
+                </h2>
+                <p className="text-xs text-stone-400 mt-0.5">
+                  All owned ores, hardwoods, hides, monster cores, gemstones, and hearth consumables sorted with 6-grade purity counts.
+                </p>
+              </div>
+              <div className="text-xs font-mono text-amber-300 tabular-nums">
+                {siloInventoryEntries.length} Shown · {totalSiloSummary.totalUnits} Total Units
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <div className="relative">
+                <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={siloSearch}
+                  onChange={(e) => setSiloSearch(e.target.value)}
+                  placeholder="Search owned silo materials by name, family, rarity, or stat bias..."
+                  className="w-full pl-9 pr-3 py-2 rounded-lg bg-[#0B0D11] border border-slate-400/20 text-sm text-stone-100 placeholder:text-stone-500 focus:outline-none focus:border-amber-500/60"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {SILO_FAMILIES.map((fam) => (
+                  <button
+                    key={fam}
+                    onClick={() => setSiloFamily(fam)}
+                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      siloFamily === fam
+                        ? 'bg-amber-500 text-[#0B0D11]'
+                        : 'bg-[#181C24] text-stone-300 hover:text-white'
+                    }`}
+                  >
+                    {fam}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {siloInventoryEntries.length === 0 ? (
+              <div className="rounded-lg border border-slate-400/15 bg-[#181C24] p-6 text-center text-xs text-stone-400">
+                No owned materials match this filter in your Workshop Silo. Run expeditions or visit the Town Market to restock.
+              </div>
+            ) : (
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+                {siloInventoryEntries.map(({ mat, buckets, totalOwned }) => {
+                  const nonZeroPurities = ALL_PURITY_IDS.filter(
+                    (pid) => (buckets?.[pid] ?? 0) > 0
+                  ).map((pid) => ({
+                    pid,
+                    count: buckets?.[pid] ?? 0,
+                    spec: PURITY_GRADE_SPECS[pid],
+                  }));
+
+                  return (
+                    <div
+                      key={mat.id}
+                      className="rounded-xl border border-slate-400/15 bg-[#181C24] p-3.5 space-y-2.5 flex flex-col justify-between"
+                    >
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <MaterialIconSvg material={mat} className="w-11 h-11 shrink-0" />
+                          <div className="min-w-0">
+                            <div className="font-semibold text-xs text-[#F3EFE6] truncate">
+                              {mat.name}
+                            </div>
+                            <div className="text-[11px] font-mono text-stone-400 truncate">
+                              Tier {mat.tier} · {mat.rarityLabel}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="font-mono tabular-nums text-sm font-bold text-amber-300 shrink-0">
+                          {totalOwned}×
+                        </span>
+                      </div>
+
+                      <div className="border-t border-slate-400/10 pt-2 flex flex-wrap gap-1.5 text-[10px] font-mono">
+                        {nonZeroPurities.length > 0 ? (
+                          nonZeroPurities.map(({ pid, count, spec }) => (
+                            <span
+                              key={pid}
+                              className={`px-1.5 py-0.5 rounded border ${spec.badgeClass} tabular-nums`}
+                            >
+                              {pid}: {count}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-stone-400 tabular-nums">
+                            Stock: {totalOwned}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      ) : (
       <div className="grid lg:grid-cols-12 gap-6 items-start">
         {/* Left: Blueprint, Free-Mix Material Slots, Fuel/Flux/Quench, XP & Risk */}
         <div className="lg:col-span-7 space-y-6">
@@ -889,34 +1260,6 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                       </option>
                     ))}
                   </select>
-                </div>
-              </div>
-              {/* Crucible Alloy Quick-Smelt */}
-              <div className="rounded-lg bg-[#151922] border border-amber-500/25 p-3 space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-amber-300 flex items-center gap-1.5">
-                    <Flame className="w-3.5 h-3.5" />
-                    Crucible Alloy Smelting (Workshop Silo)
-                  </span>
-                  <span className="text-[11px] text-stone-400">Creates shop-locked alloys</span>
-                </div>
-                <div className="grid sm:grid-cols-2 gap-2">
-                  {ALLOY_RECIPES.map((rec) => (
-                    <button
-                      key={rec.id}
-                      onClick={() => {
-                        const res = smeltAlloy(rec.id);
-                        setForgeStatusMsg(res.message);
-                      }}
-                      className="text-left rounded-md bg-[#0B0D11] border border-slate-400/20 hover:border-amber-500/50 px-2.5 py-2 text-[11px] transition-colors cursor-pointer"
-                    >
-                      <div className="flex items-center justify-between font-semibold text-stone-100">
-                        <span>{rec.name}</span>
-                        <span className="font-mono text-amber-400">+{rec.outputQty}×</span>
-                      </div>
-                      <div className="text-stone-400 truncate mt-0.5">{rec.inputs.join(' + ')}</div>
-                    </button>
-                  ))}
                 </div>
               </div>
             </div>
@@ -1299,10 +1642,11 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                 </div>
                 {projection.classForecasts.map((cf) => {
                   const qSpec = QUALITY_CLASSES.find((q) => q.id === cf.qualityClass);
+                  const isMuted = cf.isCapped || cf.probabilityPct <= 0;
                   const oddsLabel = cf.isCapped
                     ? 'Capped'
                     : cf.probabilityPct <= 0
-                    ? 'Locked'
+                    ? '0%'
                     : cf.probabilityPct < 1
                     ? `${cf.probabilityPct.toFixed(2)}%`
                     : cf.probabilityPct < 10
@@ -1312,8 +1656,8 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                     <div
                       key={cf.qualityClass}
                       className={`grid grid-cols-12 items-center text-[11px] py-1 rounded px-1.5 ${
-                        cf.isCapped
-                          ? 'opacity-45'
+                        isMuted
+                          ? 'opacity-50'
                           : cf.probabilityPct >= 15
                           ? 'bg-[#0B0D11]/80'
                           : ''
@@ -1323,9 +1667,9 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                         {cf.qualityClass === 'Ruined' ? 'Ruined / Slag' : cf.qualityClass}
                       </span>
                       <span
-                        className={`col-span-2 text-right font-mono ${
-                          cf.isCapped || cf.probabilityPct <= 0
-                            ? 'text-stone-600'
+                        className={`col-span-2 text-right font-mono tabular-nums ${
+                          isMuted
+                            ? 'text-stone-500'
                             : cf.qualityClass === 'Legendary' || cf.qualityClass === 'Mysterious'
                             ? 'text-cyan-300'
                             : 'text-stone-300'
@@ -1334,27 +1678,33 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                         {oddsLabel}
                       </span>
                       <span
-                        className={`col-span-3 text-right font-mono ${
-                          cf.isHazy ? 'text-stone-400 italic' : 'text-stone-100'
+                        className={`col-span-3 text-right font-mono tabular-nums ${
+                          isMuted
+                            ? 'text-stone-400'
+                            : cf.isHazy
+                            ? 'text-stone-400 italic'
+                            : 'text-stone-100'
                         }`}
                         title={
                           cf.isCapped
-                            ? `Capped at ${projection.maxQualityLabel} for ${blueprint.tier} blueprints`
+                            ? `Capped at ${projection.maxQualityLabel} for ${blueprint.tier} blueprints (theoretical stat range)`
                             : cf.isHazy
                             ? 'Raise Smith XP & Hammer Tier to narrow this high-tier estimate'
                             : 'Predicted stat bounds for this quality class'
                         }
                       >
-                        {cf.isCapped ? '—' : `${cf.isHazy ? '~' : ''}${cf.minPower}–${cf.maxPower}`}
+                        {`${cf.isHazy ? '~' : ''}${cf.minPower}–${cf.maxPower}`}
                       </span>
                       <span
-                        className={`col-span-3 text-right font-mono ${
-                          cf.isHazy ? 'text-amber-300/60 italic' : 'text-amber-300'
+                        className={`col-span-3 text-right font-mono tabular-nums ${
+                          isMuted
+                            ? 'text-amber-300/60'
+                            : cf.isHazy
+                            ? 'text-amber-300/60 italic'
+                            : 'text-amber-300'
                         }`}
                       >
-                        {cf.isCapped
-                          ? '—'
-                          : `${cf.isHazy ? '~' : ''}${cf.valueEstimateMin}–${cf.valueEstimateMax}g`}
+                        {`${cf.isHazy ? '~' : ''}${cf.valueEstimateMin}–${cf.valueEstimateMax}g`}
                       </span>
                     </div>
                   );
@@ -1362,9 +1712,317 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
               </div>
             </div>
 
-              <div className="text-xs text-sky-300 bg-[#181C24] rounded-lg px-3 py-2 border border-sky-500/20 flex items-center justify-between gap-2">
-                <span className="font-semibold capitalize">{projection.projectedCategory} Profile</span>
-                <span className="text-stone-300 truncate">{projection.projectedSecondarySummary}</span>
+              {/* Estimated Item Stats Grid */}
+              <div className="rounded-lg bg-[#181C24] border border-sky-500/20 p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-sky-300">
+                    Estimated Item Stats
+                  </span>
+                  <span className="text-[11px] font-mono text-stone-400 capitalize">
+                    {projection.projectedStats.isGemVessel
+                      ? 'Gem Vessel Accessory'
+                      : `${projection.projectedStats.category} · Active Non-Capped Range`}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+                  {projection.projectedStats.category === 'weapon' && (
+                    <>
+                      {projection.projectedStats.attackPower && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Attack Power</div>
+                          <div className="font-mono tabular-nums font-semibold text-amber-300">
+                            {formatRange(projection.projectedStats.attackPower)}
+                          </div>
+                        </div>
+                      )}
+                      {projection.projectedStats.attackSpeed && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Attack Speed</div>
+                          <div className="font-mono tabular-nums font-semibold text-stone-100">
+                            {formatRange(projection.projectedStats.attackSpeed, '/s')}
+                          </div>
+                        </div>
+                      )}
+                      {projection.projectedStats.reach !== undefined && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Reach</div>
+                          <div className="font-mono tabular-nums font-semibold text-stone-100">
+                            {projection.projectedStats.reach}m
+                          </div>
+                        </div>
+                      )}
+                      {projection.projectedStats.critChance && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Crit Chance</div>
+                          <div className="font-mono tabular-nums font-semibold text-stone-100">
+                            {formatRange(projection.projectedStats.critChance, '%')}
+                          </div>
+                        </div>
+                      )}
+                      {projection.projectedStats.critDamage && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Crit Damage</div>
+                          <div className="font-mono tabular-nums font-semibold text-stone-100">
+                            {formatRange(projection.projectedStats.critDamage, '%')}
+                          </div>
+                        </div>
+                      )}
+                      {projection.projectedStats.armorPen && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Armor Pen</div>
+                          <div className="font-mono tabular-nums font-semibold text-stone-100">
+                            {formatRange(projection.projectedStats.armorPen, '%')}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {projection.projectedStats.category === 'magic' && (
+                    <>
+                      {projection.projectedStats.magicPower && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Magic Power</div>
+                          <div className="font-mono tabular-nums font-semibold text-sky-300">
+                            {formatRange(projection.projectedStats.magicPower)}
+                          </div>
+                        </div>
+                      )}
+                      {projection.projectedStats.castSpeed && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Cast Speed</div>
+                          <div className="font-mono tabular-nums font-semibold text-stone-100">
+                            {formatRange(projection.projectedStats.castSpeed, '%', '+')}
+                          </div>
+                        </div>
+                      )}
+                      {projection.projectedStats.manaCapacity && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Mana Capacity</div>
+                          <div className="font-mono tabular-nums font-semibold text-stone-100">
+                            {formatRange(projection.projectedStats.manaCapacity, '', '+')}
+                          </div>
+                        </div>
+                      )}
+                      {projection.projectedStats.manaRegen && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Mana Regen</div>
+                          <div className="font-mono tabular-nums font-semibold text-stone-100">
+                            {formatRange(projection.projectedStats.manaRegen, '/s', '+')}
+                          </div>
+                        </div>
+                      )}
+                      {projection.projectedStats.rareDropChancePct && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Rare Drop</div>
+                          <div className="font-mono tabular-nums font-semibold text-emerald-300">
+                            {formatRange(projection.projectedStats.rareDropChancePct, '%', '+')}
+                          </div>
+                        </div>
+                      )}
+                      {projection.projectedStats.qualityBonusPct && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Quality Bonus</div>
+                          <div className="font-mono tabular-nums font-semibold text-amber-300">
+                            {formatRange(projection.projectedStats.qualityBonusPct, '%', '+')}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {(projection.projectedStats.category === 'armor' ||
+                    projection.projectedStats.category === 'shield') && (
+                    <>
+                      {projection.projectedStats.defense && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Defense</div>
+                          <div className="font-mono tabular-nums font-semibold text-amber-300">
+                            {formatRange(projection.projectedStats.defense)}
+                          </div>
+                        </div>
+                      )}
+                      {projection.projectedStats.magicResist && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Magic Resist</div>
+                          <div className="font-mono tabular-nums font-semibold text-sky-300">
+                            {formatRange(projection.projectedStats.magicResist)}
+                          </div>
+                        </div>
+                      )}
+                      {projection.projectedStats.maxHealth && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Max Health</div>
+                          <div className="font-mono tabular-nums font-semibold text-emerald-300">
+                            {formatRange(projection.projectedStats.maxHealth, '', '+')}
+                          </div>
+                        </div>
+                      )}
+                      {projection.projectedStats.dodgeMoveSpeed && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Dodge / Move</div>
+                          <div className="font-mono tabular-nums font-semibold text-stone-100">
+                            {formatRange(projection.projectedStats.dodgeMoveSpeed, '%', '+')}
+                          </div>
+                        </div>
+                      )}
+                      {projection.projectedStats.blockChance && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Block Chance</div>
+                          <div className="font-mono tabular-nums font-semibold text-stone-100">
+                            {formatRange(projection.projectedStats.blockChance, '%')}
+                          </div>
+                        </div>
+                      )}
+                      {projection.projectedStats.blockPower && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Block Power</div>
+                          <div className="font-mono tabular-nums font-semibold text-stone-100">
+                            {formatRange(projection.projectedStats.blockPower)}
+                          </div>
+                        </div>
+                      )}
+                      {projection.projectedStats.castSpeed && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Cast Speed</div>
+                          <div className="font-mono tabular-nums font-semibold text-stone-100">
+                            {formatRange(projection.projectedStats.castSpeed, '%', '+')}
+                          </div>
+                        </div>
+                      )}
+                      {projection.projectedStats.craftingSpeedPct && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Craft Speed</div>
+                          <div className="font-mono tabular-nums font-semibold text-sky-300">
+                            {formatRange(projection.projectedStats.craftingSpeedPct, '%', '+')}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {projection.projectedStats.category === 'pickaxe' && (
+                    <>
+                      {projection.projectedStats.miningPower && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Mining Power</div>
+                          <div className="font-mono tabular-nums font-semibold text-amber-300">
+                            {formatRange(projection.projectedStats.miningPower)}
+                          </div>
+                        </div>
+                      )}
+                      {projection.projectedStats.gatherYieldPct && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Gather Yield</div>
+                          <div className="font-mono tabular-nums font-semibold text-emerald-300">
+                            {formatRange(projection.projectedStats.gatherYieldPct, '%', '+')}
+                          </div>
+                        </div>
+                      )}
+                      {projection.projectedStats.rareDropChancePct && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Rare Drop</div>
+                          <div className="font-mono tabular-nums font-semibold text-sky-300">
+                            {formatRange(projection.projectedStats.rareDropChancePct, '%', '+')}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {projection.projectedStats.category === 'hammer' && (
+                    <>
+                      {projection.projectedStats.craftingSpeedPct && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Crafting Speed</div>
+                          <div className="font-mono tabular-nums font-semibold text-sky-300">
+                            {formatRange(projection.projectedStats.craftingSpeedPct, '%', '+')}
+                          </div>
+                        </div>
+                      )}
+                      {projection.projectedStats.qualityBonusPct && (
+                        <div className="rounded-md bg-[#12151C] p-2">
+                          <div className="text-[10px] text-stone-400">Quality Bonus</div>
+                          <div className="font-mono tabular-nums font-semibold text-amber-300">
+                            {formatRange(projection.projectedStats.qualityBonusPct, '%', '+')}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  <div className="rounded-md bg-[#12151C] p-2">
+                    <div className="text-[10px] text-stone-400">Est. Durability</div>
+                    <div className="font-mono tabular-nums font-semibold text-stone-100">
+                      {formatRange(projection.projectedStats.durability)}
+                    </div>
+                  </div>
+                  <div className="rounded-md bg-[#12151C] p-2">
+                    <div className="text-[10px] text-stone-400">Est. Weight</div>
+                    <div className="font-mono tabular-nums font-semibold text-stone-100">
+                      {formatRange(projection.projectedStats.weight, ' kg')}
+                    </div>
+                  </div>
+                </div>
+
+                {(projection.projectedStats.elementalDamage ||
+                  projection.projectedStats.bleedDamage ||
+                  projection.projectedStats.stunChance ||
+                  projection.projectedStats.lifestealPct) && (
+                  <div className="rounded-md bg-[#12151C] border border-amber-500/20 px-2.5 py-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-mono">
+                    {projection.projectedStats.elementalDamage && (
+                      <span className="text-orange-300">
+                        +{projection.projectedStats.elementalDamage.min === projection.projectedStats.elementalDamage.max
+                          ? projection.projectedStats.elementalDamage.min
+                          : `${projection.projectedStats.elementalDamage.min}–${projection.projectedStats.elementalDamage.max}`}{' '}
+                        {projection.projectedStats.elementalDamage.type} Dmg
+                      </span>
+                    )}
+                    {projection.projectedStats.bleedDamage && (
+                      <span className="text-rose-300">
+                        {formatRange(projection.projectedStats.bleedDamage, ' Bleed', '+')}
+                      </span>
+                    )}
+                    {projection.projectedStats.stunChance && (
+                      <span className="text-amber-300">
+                        {formatRange(projection.projectedStats.stunChance, '% Stun')}
+                      </span>
+                    )}
+                    {projection.projectedStats.lifestealPct && (
+                      <span className="text-emerald-300">
+                        {formatRange(projection.projectedStats.lifestealPct, '% Lifesteal')}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <div className="text-[11px] space-y-1 pt-1 border-t border-slate-400/10">
+                  {projection.projectedStats.activeSocketSources.length > 0 && (
+                    <div className="flex items-start gap-1.5 text-emerald-300">
+                      <Sparkles className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>
+                        Active Socket Affixes: {projection.projectedStats.activeSocketSources.join(' · ')}
+                      </span>
+                    </div>
+                  )}
+                  {projection.dormantSocketWarnings.length > 0 && (
+                    <div className="flex items-start gap-1.5 text-amber-300">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>
+                        Dormant Affix ({projection.dormantSocketWarnings.length}): Slotted into structural slot; move to a Monster Core / Gemstone / Runic socket to awaken.
+                      </span>
+                    </div>
+                  )}
+                  {projection.projectedStats.activeSocketSources.length === 0 &&
+                    projection.dormantSocketWarnings.length === 0 && (
+                      <div className="text-stone-400">
+                        {projection.projectedStats.activeSocketCount > 0
+                          ? `${projection.projectedStats.activeSocketCount} specialized socket(s) active`
+                          : 'Structural frame only (no specialized core/gem sockets on this blueprint)'}
+                      </div>
+                    )}
+                </div>
               </div>
 
               <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-400/10">
@@ -1713,6 +2371,7 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
           )}
         </div>
       </div>
+      )}
     </div>
   );
 }

@@ -21,11 +21,14 @@ import {
   type VaultGearItem,
 } from '../context/GameStateContext';
 import {
+  aggregateAccessoryGemPctBonuses,
   ENCHANTMENT_GEM_BY_ID,
+  ENCHANTMENT_GEMS,
   GEM_LEVEL_ROMAN,
   getMaxGemSlotsForTier,
   PERSONAL_BIOME_MOB_POOLS,
   rollMobGemDrops,
+  type RpgStatKey,
 } from '../data/enchantmentGems';
 import { MATERIALS } from '../data/materials';
 import {
@@ -204,7 +207,14 @@ export function NpcsWorldView() {
     const pieces = Object.values(loadoutItems).filter(
       (g): g is VaultGearItem => g !== null && g.durability > 0
     );
-    let attackOrMagic = 14;
+    const accPct = aggregateAccessoryGemPctBonuses([
+      loadoutItems.ring,
+      loadoutItems.bracelet,
+      loadoutItems.necklace,
+    ]);
+
+    let physAttack = 14;
+    let magAttack = 0;
     let attackSpeed = 1.1;
     let critChance = 6;
     let defense = 6;
@@ -219,12 +229,14 @@ export function NpcsWorldView() {
       totalWeight += g.weightKg;
       const s = g.rpgStats;
       if (s.category === 'weapon') {
-        attackOrMagic += s.attackPower ?? 10;
+        physAttack += s.attackPower ?? 10;
         attackSpeed = s.attackSpeed ?? attackSpeed;
       } else if (s.category === 'magic') {
-        attackOrMagic += (s.magicPower ?? 0) + (s.attackPower ?? 0);
+        magAttack += s.magicPower ?? 0;
+        physAttack += s.attackPower ?? 0;
       } else {
-        attackOrMagic += (s.attackPower ?? 0) + (s.magicPower ?? 0);
+        physAttack += s.attackPower ?? 0;
+        magAttack += s.magicPower ?? 0;
       }
       critChance +=
         (s.critChance ?? 0) +
@@ -237,22 +249,53 @@ export function NpcsWorldView() {
       lifesteal += s.lifestealPct ?? 0;
     });
 
-    const dps = Math.round((attackOrMagic + elemDmg) * attackSpeed * (1 + critChance / 180));
-    const powerRating = Math.round(dps * 1.4 + defense * 1.3 + magicResist * 0.9 + maxHealth * 0.25 + dodgePct * 0.8);
+    if (accPct.attackPower) physAttack = Math.round(physAttack * (1 + accPct.attackPower / 100));
+    if (accPct.magicPower) magAttack = Math.round(magAttack * (1 + accPct.magicPower / 100));
+    const attackOrMagic = physAttack + magAttack;
+    if (accPct.attackSpeed) attackSpeed = attackSpeed * (1 + accPct.attackSpeed / 100);
+    if (accPct.critChance) critChance += accPct.critChance;
+    if (accPct.castSpeed) critChance += Math.round(accPct.castSpeed * 0.4);
+    if (accPct.defense) defense = Math.round(defense * (1 + accPct.defense / 100));
+    if (accPct.magicResist) magicResist = Math.round(magicResist * (1 + accPct.magicResist / 100));
+    if (accPct.maxHealth) maxHealth = Math.round(maxHealth * (1 + accPct.maxHealth / 100));
+    if (accPct.dodgeMoveSpeed) dodgePct += accPct.dodgeMoveSpeed;
+    if (accPct.elementalDamage) {
+      elemDmg =
+        elemDmg > 0
+          ? Math.round(elemDmg * (1 + accPct.elementalDamage / 100))
+          : Math.round(Math.max(14, attackOrMagic * 0.4) * (accPct.elementalDamage / 100));
+    }
+    if (accPct.lifestealPct) lifesteal += accPct.lifestealPct;
+
+    const critBonusScale = 1 + (critChance / 180) * (1 + (accPct.critDamage ?? 0) / 200);
+    const dps = Math.round((attackOrMagic + elemDmg) * attackSpeed * critBonusScale);
+    const powerRating = Math.round(
+      dps * 1.4 + defense * 1.3 + magicResist * 0.9 + maxHealth * 0.25 + dodgePct * 0.8
+    );
+
+    const activeAccessoryBonuses: string[] = [];
+    for (const gem of ENCHANTMENT_GEMS) {
+      const pct = accPct[gem.statKey as RpgStatKey];
+      if (pct > 0) {
+        const valStr = Number.isInteger(pct) ? String(pct) : pct.toFixed(1).replace(/\.?0+$/, '');
+        activeAccessoryBonuses.push(`+${valStr}% ${gem.statLabel}`);
+      }
+    }
 
     return {
       dps,
       attackOrMagic,
       attackSpeed: Number(attackSpeed.toFixed(2)),
-      critChance: Math.min(75, critChance),
+      critChance: Math.min(75, Number(critChance.toFixed(1))),
       defense,
       magicResist,
       maxHealth,
-      dodgePct: Math.max(0, dodgePct),
+      dodgePct: Math.max(0, Number(dodgePct.toFixed(1))),
       elemDmg,
-      lifesteal: Math.min(30, lifesteal),
+      lifesteal: Math.min(30, Number(lifesteal.toFixed(1))),
       totalWeight: Number(totalWeight.toFixed(2)),
       powerRating,
+      activeAccessoryBonuses,
       brokenCount: Object.values(loadoutItems).filter((g) => g && g.durability <= 0).length,
     };
   }, [loadoutItems]);
@@ -1116,6 +1159,11 @@ export function NpcsWorldView() {
                 </div>
               </div>
             </div>
+            {combinedCombatStats.activeAccessoryBonuses.length > 0 && (
+              <div className="text-[11px] text-fuchsia-300 font-mono leading-relaxed pt-1">
+                Accessory Gem Boosts: {combinedCombatStats.activeAccessoryBonuses.join(' · ')}
+              </div>
+            )}
           </div>
 
           <div className="lg:col-span-6 space-y-4">

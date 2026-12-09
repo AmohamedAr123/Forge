@@ -69,6 +69,7 @@ import { WORLD_BIOMES, getWorldBiomeById } from '../data/biomes';
 import { ALL_BLUEPRINTS } from '../data/blueprints';
 import { GAME_DICTIONARY, type DictionaryCategory } from '../data/dictionary';
 import {
+  aggregateAccessoryGemPctBonuses,
   ENCHANTMENT_GEM_BY_ID,
   formatGemBonus,
   GEM_LEVEL_ROMAN,
@@ -1841,16 +1842,27 @@ export function FirstPersonShopView({
                                     </span>
                                   </div>
                                   <div className="text-[10px] text-sky-300 truncate mt-0.5">
-                                    {g.rpgStats.elementalDamage
-                                      ? `+${g.rpgStats.elementalDamage.amount} ${g.rpgStats.elementalDamage.type} · `
-                                      : ''}
-                                    {g.rpgStats.attackSpeed
-                                      ? `Spd ${g.rpgStats.attackSpeed}/s · Crit ${g.rpgStats.critChance}%`
-                                      : g.rpgStats.miningPower
-                                      ? `Mine ${g.rpgStats.miningPower} · Yield +${g.rpgStats.gatherYieldPct}%`
-                                      : g.rpgStats.craftingSpeedPct
-                                      ? `Craft +${g.rpgStats.craftingSpeedPct}% · Qual +${g.rpgStats.qualityBonusPct}%`
-                                      : g.emergedTraits.slice(0, 2).join(' · ')}
+                                    {(g.typeId === 'rings' ||
+                                      g.typeId === 'bracelets' ||
+                                      g.typeId === 'necklaces') &&
+                                    g.socketedGems?.some(Boolean)
+                                      ? g.socketedGems
+                                          .filter((s): s is NonNullable<typeof s> => Boolean(s))
+                                          .map((s) => formatGemBonus(s.gemId, s.level))
+                                          .join(' · ')
+                                      : `${
+                                          g.rpgStats.elementalDamage
+                                            ? `+${g.rpgStats.elementalDamage.amount} ${g.rpgStats.elementalDamage.type} · `
+                                            : ''
+                                        }${
+                                          g.rpgStats.attackSpeed
+                                            ? `Spd ${g.rpgStats.attackSpeed}/s · Crit ${g.rpgStats.critChance}%`
+                                            : g.rpgStats.miningPower
+                                            ? `Mine ${g.rpgStats.miningPower} · Yield +${g.rpgStats.gatherYieldPct}%`
+                                            : g.rpgStats.craftingSpeedPct
+                                            ? `Craft +${g.rpgStats.craftingSpeedPct}% · Qual +${g.rpgStats.qualityBonusPct}%`
+                                            : g.emergedTraits.slice(0, 2).join(' · ')
+                                        }`}
                                   </div>
                                   {g.assignedToWorkerId && (
                                     <div className="text-[10px] font-mono text-emerald-300 mt-0.5">
@@ -3111,8 +3123,13 @@ export function FirstPersonShopView({
         const accessoryList = [equippedRing, equippedBracelet, equippedNecklace].filter(
           (g): g is VaultGearItem => g !== null && g.durability > 0
         );
-        const accAttack = accessoryList.reduce(
-          (sum, g) => sum + (g.rpgStats.attackPower ?? 0) + (g.rpgStats.magicPower ?? 0) * 0.6,
+        const accPct = aggregateAccessoryGemPctBonuses(accessoryList);
+        const accPhysAttack = accessoryList.reduce(
+          (sum, g) => sum + (g.rpgStats.attackPower ?? 0),
+          0
+        );
+        const accMagAttack = accessoryList.reduce(
+          (sum, g) => sum + (g.rpgStats.magicPower ?? 0) * 0.6,
           0
         );
         const accDefense = accessoryList.reduce((sum, g) => sum + (g.rpgStats.defense ?? 0), 0);
@@ -3120,23 +3137,29 @@ export function FirstPersonShopView({
         const accMining = accessoryList.reduce((sum, g) => sum + (g.rpgStats.miningPower ?? 0), 0);
         const accRare = accessoryList.reduce((sum, g) => sum + (g.rpgStats.rareDropChancePct ?? 0), 0);
 
+        const rawPhysAttack =
+          12 + (equippedWeapon?.rpgStats.attackPower ?? equippedWeapon?.power ?? 0) + accPhysAttack;
+        const rawMagAttack =
+          (equippedWeapon?.rpgStats.magicPower ?? 0) * 0.6 + accMagAttack;
         const playerAttack =
-          12 +
-          (equippedWeapon?.rpgStats.attackPower ?? equippedWeapon?.power ?? 0) +
-          (equippedWeapon?.rpgStats.magicPower ?? 0) * 0.6 +
-          accAttack;
-        const playerArmorPen = (equippedWeapon?.rpgStats.armorPen ?? 0) + accArmorPen;
+          rawPhysAttack * (1 + accPct.attackPower / 100) +
+          rawMagAttack * (1 + accPct.magicPower / 100);
+        const playerArmorPen =
+          (equippedWeapon?.rpgStats.armorPen ?? 0) + accArmorPen + accPct.armorPen;
         const playerDefense =
-          8 +
-          (equippedArmor?.rpgStats.defense ?? equippedArmor?.power ?? 0) +
-          (equippedOffhand?.rpgStats.defense ?? 0) +
-          accDefense;
+          (8 +
+            (equippedArmor?.rpgStats.defense ?? equippedArmor?.power ?? 0) +
+            (equippedOffhand?.rpgStats.defense ?? 0) +
+            accDefense) *
+          (1 + accPct.defense / 100);
         const playerMining =
-          10 + (equippedPick?.rpgStats.miningPower ?? equippedPick?.power ?? 0) + accMining;
+          (10 + (equippedPick?.rpgStats.miningPower ?? equippedPick?.power ?? 0) + accMining) *
+          (1 + accPct.miningPower / 100);
         const playerRareBonus =
           (equippedWeapon?.rpgStats.rareDropChancePct ?? 0) +
           (equippedPick?.rpgStats.rareDropChancePct ?? 0) +
-          accRare;
+          accRare +
+          accPct.rareDropChancePct;
         const { toolScore: soloToolScore, bestToolLabel: soloBestToolLabel } = computeToolQualityScore(
           [
             equippedPick,

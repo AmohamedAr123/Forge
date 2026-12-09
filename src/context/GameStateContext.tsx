@@ -606,6 +606,37 @@ function hydrateVaultItem(raw: Partial<VaultGearItem> & { id: string; name: stri
   const synth = synthesizeRpgStatsForItem(safeTypeId, power, weightKg, qualityClass);
   const maxDur = typeof raw.maxDurability === 'number' ? raw.maxDurability : synth.maxDurability;
   const dur = typeof raw.durability === 'number' ? Math.min(maxDur, raw.durability) : maxDur;
+  const baseRpgStats = raw.baseRpgStats;
+  const basePower = typeof raw.basePower === 'number' ? raw.basePower : undefined;
+  const baseEstimatedValue =
+    typeof raw.baseEstimatedValue === 'number' ? raw.baseEstimatedValue : undefined;
+  const socketedGems = Array.isArray(raw.socketedGems) ? raw.socketedGems : undefined;
+  const activeSocketed = (socketedGems ?? []).filter((s): s is SocketedGemEntry => Boolean(s));
+
+  let resolvedRpgStats = raw.rpgStats ?? synth.rpgStats;
+  let resolvedPower = power;
+  let resolvedEstimatedValue =
+    typeof raw.estimatedValue === 'number' ? raw.estimatedValue : 45;
+
+  if (
+    baseRpgStats &&
+    typeof basePower === 'number' &&
+    typeof baseEstimatedValue === 'number' &&
+    activeSocketed.length > 0
+  ) {
+    const applied = applyGemsToStatsAndPower({
+      baseRpgStats,
+      basePower,
+      baseEstimatedValue,
+      primaryStatLabel: raw.primaryStatLabel ?? 'Attack',
+      socketedGems: activeSocketed,
+      typeId: safeTypeId,
+    });
+    resolvedRpgStats = applied.rpgStats;
+    resolvedPower = applied.power;
+    resolvedEstimatedValue = applied.estimatedValue;
+  }
+
   return {
     id: raw.id,
     blueprintId: raw.blueprintId,
@@ -616,20 +647,19 @@ function hydrateVaultItem(raw: Partial<VaultGearItem> & { id: string; name: stri
     qualityClass,
     primaryStatLabel: raw.primaryStatLabel ?? 'Attack',
     weightKg,
-    power,
+    power: resolvedPower,
     durability: dur,
     maxDurability: maxDur,
-    rpgStats: raw.rpgStats ?? synth.rpgStats,
-    baseRpgStats: raw.baseRpgStats,
-    basePower: typeof raw.basePower === 'number' ? raw.basePower : undefined,
-    baseEstimatedValue:
-      typeof raw.baseEstimatedValue === 'number' ? raw.baseEstimatedValue : undefined,
-    socketedGems: Array.isArray(raw.socketedGems) ? raw.socketedGems : undefined,
+    rpgStats: resolvedRpgStats,
+    baseRpgStats,
+    basePower,
+    baseEstimatedValue,
+    socketedGems,
     emergedTraits: Array.isArray(raw.emergedTraits) ? raw.emergedTraits : ['Workshop Temper'],
     slotColors: Array.isArray(raw.slotColors) ? raw.slotColors : undefined,
     slotMaterialIds: Array.isArray(raw.slotMaterialIds) ? raw.slotMaterialIds : undefined,
     materialCost: typeof raw.materialCost === 'number' ? raw.materialCost : 25,
-    estimatedValue: typeof raw.estimatedValue === 'number' ? raw.estimatedValue : 45,
+    estimatedValue: resolvedEstimatedValue,
     auctionEligible: Boolean(raw.auctionEligible),
     setId: raw.setId ?? null,
     source: raw.source ?? 'forged',
@@ -1352,19 +1382,19 @@ function loadInitialGameState(): GameState {
     guildLevel: 1,
     day: 1,
     xp: {
-      mainXp: 14,
+      mainXp: 1,
       typeXp: {
-        daggers: 10,
-        shortswords: 10,
-        shields: 8,
-        forge_hammers: 10,
-        pickaxes: 10,
+        daggers: 1,
+        shortswords: 1,
+        shields: 1,
+        forge_hammers: 1,
+        pickaxes: 1,
       },
       blueprintXp: {},
       mainProgress: 0,
       typeProgress: {},
       blueprintProgress: {},
-      researchPoints: 16,
+      researchPoints: 0,
       hammerTier: 2,
     },
     materials,
@@ -1505,6 +1535,15 @@ function loadInitialGameState(): GameState {
             : Math.max(0, Math.round(((typeof parsed.fame === 'number' ? parsed.fame : 120) - 120) * 2));
         const loadedGuildLevel = getGuildLevelFromXp(loadedGuildXp);
 
+        const isUntouchedLegacyStarterSave =
+          (parsed.day ?? 1) === 1 &&
+          hydratedVault.length === 0 &&
+          parsed.xp?.mainXp === 14 &&
+          parsed.xp?.researchPoints === 16 &&
+          (parsed.xp?.mainProgress ?? 0) === 0 &&
+          !parsedActiveResearch &&
+          parsedQueue.length === 0;
+
         return {
           ...baseState,
           gold: Math.max(0, parsed.gold),
@@ -1513,9 +1552,12 @@ function loadInitialGameState(): GameState {
           guildLevel: loadedGuildLevel,
           day: Math.max(1, typeof parsed.day === 'number' ? parsed.day : baseState.day),
           xp: {
-            mainXp: parsed.xp?.mainXp ?? baseState.xp.mainXp,
-            typeXp:
-              parsed.xp?.typeXp && typeof parsed.xp.typeXp === 'object'
+            mainXp: isUntouchedLegacyStarterSave
+              ? baseState.xp.mainXp
+              : parsed.xp?.mainXp ?? baseState.xp.mainXp,
+            typeXp: isUntouchedLegacyStarterSave
+              ? baseState.xp.typeXp
+              : parsed.xp?.typeXp && typeof parsed.xp.typeXp === 'object'
                 ? (Object.fromEntries(
                     Object.entries(parsed.xp.typeXp).filter(([k]) => k !== 'jewelry')
                   ) as Partial<Record<EquipmentTypeId, number>>)
@@ -1532,10 +1574,11 @@ function loadInitialGameState(): GameState {
               parsed.xp?.blueprintProgress && typeof parsed.xp.blueprintProgress === 'object'
                 ? parsed.xp.blueprintProgress
                 : {},
-            researchPoints:
-              typeof parsed.xp?.researchPoints === 'number'
+            researchPoints: isUntouchedLegacyStarterSave
+              ? 0
+              : typeof parsed.xp?.researchPoints === 'number'
                 ? Math.max(0, Math.floor(parsed.xp.researchPoints))
-                : Math.max(16, 16 + Math.max(0, (parsed.xp?.mainXp ?? 14) - 14) * 12),
+                : Math.max(0, Math.max(0, (parsed.xp?.mainXp ?? 1) - 1) * 12),
             hammerTier: Math.max(1, Math.min(10, parsed.xp?.hammerTier ?? baseState.xp.hammerTier)),
           },
           materials: loadedMaterials,
@@ -3510,6 +3553,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         baseEstimatedValue,
         primaryStatLabel: item.primaryStatLabel,
         socketedGems: compactOrOrdered,
+        typeId: item.typeId,
       });
 
       return {
@@ -3561,6 +3605,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         baseEstimatedValue,
         primaryStatLabel: item.primaryStatLabel,
         socketedGems: activeSockets,
+        typeId: item.typeId,
       });
 
       return {
