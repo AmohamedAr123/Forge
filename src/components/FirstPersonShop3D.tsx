@@ -371,12 +371,12 @@ export function FirstPersonShop3D({
       powerPreference: 'high-performance',
     });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.25));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.18;
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
 
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
@@ -394,10 +394,13 @@ export function FirstPersonShop3D({
     keyLight.position.set(8, 14, 12);
     keyLight.castShadow = !isSoftwareGl;
     keyLight.shadow.mapSize.set(1024, 1024);
-    keyLight.shadow.camera.left = -24;
-    keyLight.shadow.camera.right = 24;
-    keyLight.shadow.camera.top = 36;
-    keyLight.shadow.camera.bottom = -14;
+    keyLight.shadow.camera.left = -16;
+    keyLight.shadow.camera.right = 16;
+    keyLight.shadow.camera.top = 22;
+    keyLight.shadow.camera.bottom = -12;
+    keyLight.shadow.camera.near = 1;
+    keyLight.shadow.camera.far = 45;
+    keyLight.shadow.camera.updateProjectionMatrix();
     keyLight.shadow.bias = -0.0005;
     keyLight.shadow.normalBias = 0.02;
     scene.add(keyLight);
@@ -491,11 +494,19 @@ export function FirstPersonShop3D({
       baseHitboxes.push(actor.hitbox);
     });
 
+    const baseSpinningObjects: THREE.Object3D[] = [];
+    scene.traverse((obj) => {
+      if (obj.userData.isSpinning) {
+        baseSpinningObjects.push(obj);
+      }
+    });
+
     // Dynamic Purchased Furniture & Shelves Container
     const furnitureRoot = new THREE.Group();
     scene.add(furnitureRoot);
     let furnitureCleanups: Array<() => void> = [];
     let furnitureHitboxes: THREE.Mesh[] = [];
+    let furnitureSpinningObjects: THREE.Object3D[] = [];
     const furnitureMap = new Map<string, PlacedShopFurniture>();
     let activeHitboxes: THREE.Mesh[] = [...baseHitboxes];
 
@@ -503,6 +514,7 @@ export function FirstPersonShop3D({
       furnitureCleanups.forEach((fn) => fn());
       furnitureCleanups = [];
       furnitureHitboxes = [];
+      furnitureSpinningObjects = [];
       furnitureMap.clear();
       while (furnitureRoot.children.length > 0) {
         furnitureRoot.remove(furnitureRoot.children[0]);
@@ -515,6 +527,9 @@ export function FirstPersonShop3D({
           if ((child as THREE.Mesh).isMesh) {
             child.castShadow = true;
             child.receiveShadow = true;
+          }
+          if (child.userData.isSpinning) {
+            furnitureSpinningObjects.push(child);
           }
         });
         const hitGeo = new THREE.BoxGeometry(built.hitSize[0], built.hitSize[1], built.hitSize[2]);
@@ -580,16 +595,13 @@ export function FirstPersonShop3D({
         activeCustomerRig.cleanup();
         activeCustomerRig = null;
       }
-      const rig = buildShopCustomer3D(traits, 'Customer / Adventurer', { deferFrames: 0 });
+      const rig = buildShopCustomer3D(traits, 'Customer / Adventurer', {
+        deferFrames: 0,
+        castShadows: true,
+      });
       rig.group.position.set(0.05, 0, 1.12);
       rig.group.rotation.y = Math.PI;
       rig.triggerGesture?.('greet');
-      rig.group.traverse((child) => {
-        if ((child as THREE.Mesh).isMesh) {
-          child.castShadow = true;
-          child.receiveShadow = true;
-        }
-      });
       counterGroupRef.add(rig.group);
       activeCustomerRig = rig;
     };
@@ -1136,6 +1148,8 @@ export function FirstPersonShop3D({
     }
 
     let lastCenterScan = 0;
+    let outsideFrameTick = 0;
+    let outsideAccumDelta = 0;
     let fpsFrames = 0;
     let fpsLastSample = performance.now();
     function tick() {
@@ -1342,13 +1356,20 @@ export function FirstPersonShop3D({
         activeCustomerRig.update('idle', elapsed, delta);
       }
 
-      outside.update(elapsed, delta, playerState.x, playerState.z);
+      outsideAccumDelta += delta;
+      outsideFrameTick += 1;
+      const throttleOutside = wasInsideShop && playerState.z < 3.5;
+      if (!throttleOutside || outsideFrameTick === 1 || outsideFrameTick % 4 === 0) {
+        outside.update(elapsed, outsideAccumDelta, playerState.x, playerState.z);
+        outsideAccumDelta = 0;
+      }
 
-      scene.traverse((obj) => {
-        if (obj.userData.isSpinning) {
-          obj.rotation.y += delta * 1.1;
-        }
-      });
+      for (let i = 0; i < baseSpinningObjects.length; i++) {
+        baseSpinningObjects[i].rotation.y += delta * 1.1;
+      }
+      for (let i = 0; i < furnitureSpinningObjects.length; i++) {
+        furnitureSpinningObjects[i].rotation.y += delta * 1.1;
+      }
 
       for (let i = 0; i < sparkCount; i++) {
         const s = sparkSeeds[i];

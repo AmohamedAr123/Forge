@@ -16,6 +16,7 @@ export type NpcTextureQuality = 1024 | 512 | 256;
 
 export interface BuildShopNpcOptions {
   deferFrames?: number;
+  castShadows?: boolean;
 }
 
 export interface ShopCustomerRig {
@@ -419,166 +420,275 @@ function getSharedModularMaterial(
   const existing = materialCache.get(key);
   if (existing) return existing.promise;
 
+  const useMinimalMaps = quality <= 512;
   let buildPromise: Promise<THREE.MeshStandardMaterial>;
 
   if (meta.name === 'MI_Peasant') {
-    buildPromise = Promise.all([
-      loadTextureCached(paths.peasantBaseColorUrl, quality, true),
-      loadTextureCached(PEASANT_NORMAL_URL, quality, false),
-      loadTextureCached(PEASANT_ORM_URL, quality, false),
-    ]).then(([map, normalMap, ormMap]) => {
-      return new THREE.MeshStandardMaterial({
-        name: meta.name,
-        color: 0xffffff,
-        map,
-        normalMap,
-        roughnessMap: ormMap,
-        metalnessMap: ormMap,
-        roughness: 1,
-        metalness: 1,
-        side: THREE.DoubleSide,
-        vertexColors: meta.vertexColors,
-      });
-    });
+    buildPromise = useMinimalMaps
+      ? loadTextureCached(paths.peasantBaseColorUrl, quality, true).then((map) => {
+          return new THREE.MeshStandardMaterial({
+            name: meta.name,
+            color: 0xffffff,
+            map,
+            roughness: 0.78,
+            metalness: 0.05,
+            side: THREE.DoubleSide,
+            vertexColors: meta.vertexColors,
+          });
+        })
+      : Promise.all([
+          loadTextureCached(paths.peasantBaseColorUrl, quality, true),
+          loadTextureCached(PEASANT_NORMAL_URL, quality, false),
+          loadTextureCached(PEASANT_ORM_URL, quality, false),
+        ]).then(([map, normalMap, ormMap]) => {
+          return new THREE.MeshStandardMaterial({
+            name: meta.name,
+            color: 0xffffff,
+            map,
+            normalMap,
+            roughnessMap: ormMap,
+            metalnessMap: ormMap,
+            roughness: 1,
+            metalness: 1,
+            side: THREE.DoubleSide,
+            vertexColors: meta.vertexColors,
+          });
+        });
   } else if (meta.name === 'MI_Ranger') {
-    buildPromise = Promise.all([
-      loadTextureCached(paths.rangerBaseColorUrl, quality, true),
-      loadTextureCached(RANGER_NORMAL_URL, quality, false),
-      loadTextureCached(RANGER_ORM_URL, quality, false),
-    ]).then(([map, normalMap, ormMap]) => {
-      return new THREE.MeshStandardMaterial({
-        name: meta.name,
-        color: 0xffffff,
-        map,
-        normalMap,
-        roughnessMap: ormMap,
-        metalnessMap: ormMap,
-        roughness: 1,
-        metalness: 1,
-        side: THREE.DoubleSide,
-        vertexColors: meta.vertexColors,
-      });
-    });
+    buildPromise = useMinimalMaps
+      ? loadTextureCached(paths.rangerBaseColorUrl, quality, true).then((map) => {
+          return new THREE.MeshStandardMaterial({
+            name: meta.name,
+            color: 0xffffff,
+            map,
+            roughness: 0.78,
+            metalness: 0.05,
+            side: THREE.DoubleSide,
+            vertexColors: meta.vertexColors,
+          });
+        })
+      : Promise.all([
+          loadTextureCached(paths.rangerBaseColorUrl, quality, true),
+          loadTextureCached(RANGER_NORMAL_URL, quality, false),
+          loadTextureCached(RANGER_ORM_URL, quality, false),
+        ]).then(([map, normalMap, ormMap]) => {
+          return new THREE.MeshStandardMaterial({
+            name: meta.name,
+            color: 0xffffff,
+            map,
+            normalMap,
+            roughnessMap: ormMap,
+            metalnessMap: ormMap,
+            roughness: 1,
+            metalness: 1,
+            side: THREE.DoubleSide,
+            vertexColors: meta.vertexColors,
+          });
+        });
   } else if (meta.name === 'MI_Regular_Male') {
-    buildPromise = Promise.all([
-      loadTextureCached(MALE_SKIN_BASE_URL, quality, true),
-      loadTextureCached(MALE_SKIN_NORMAL_URL, quality, false),
-      loadTextureCached(MALE_SKIN_ROUGH_URL, quality, false),
-    ]).then(([map, normalMap, roughnessMap]) => {
-      return new THREE.MeshStandardMaterial({
-        name: meta.name,
-        color: getMatchedSkinColor(loadout.skinTintHex),
-        map,
-        normalMap,
-        roughnessMap,
-        roughness: 1,
-        metalness: 0,
-        side: THREE.DoubleSide,
-        vertexColors: meta.vertexColors,
-      });
-    });
+    buildPromise = useMinimalMaps
+      ? loadTextureCached(MALE_SKIN_BASE_URL, quality, true).then((map) => {
+          return new THREE.MeshStandardMaterial({
+            name: meta.name,
+            color: getMatchedSkinColor(loadout.skinTintHex),
+            map,
+            roughness: 0.78,
+            metalness: 0.05,
+            side: THREE.DoubleSide,
+            vertexColors: meta.vertexColors,
+          });
+        })
+      : Promise.all([
+          loadTextureCached(MALE_SKIN_BASE_URL, quality, true),
+          loadTextureCached(MALE_SKIN_NORMAL_URL, quality, false),
+          loadTextureCached(MALE_SKIN_ROUGH_URL, quality, false),
+        ]).then(([map, normalMap, roughnessMap]) => {
+          return new THREE.MeshStandardMaterial({
+            name: meta.name,
+            color: getMatchedSkinColor(loadout.skinTintHex),
+            map,
+            normalMap,
+            roughnessMap,
+            roughness: 1,
+            metalness: 0,
+            side: THREE.DoubleSide,
+            vertexColors: meta.vertexColors,
+          });
+        });
   } else if (meta.name === 'MI_Regular_Female') {
-    buildPromise = Promise.all([
-      loadTextureCached(FEMALE_SKIN_BASE_URL, quality, true),
-      loadTextureCached(FEMALE_SKIN_NORMAL_URL, quality, false),
-      loadTextureCached(FEMALE_SKIN_ROUGH_URL, quality, false),
-    ]).then(([map, normalMap, roughnessMap]) => {
-      return new THREE.MeshStandardMaterial({
-        name: meta.name,
-        color: getMatchedSkinColor(loadout.skinTintHex),
-        map,
-        normalMap,
-        roughnessMap,
-        roughness: 1,
-        metalness: 0,
-        side: THREE.DoubleSide,
-        vertexColors: meta.vertexColors,
-      });
-    });
+    buildPromise = useMinimalMaps
+      ? loadTextureCached(FEMALE_SKIN_BASE_URL, quality, true).then((map) => {
+          return new THREE.MeshStandardMaterial({
+            name: meta.name,
+            color: getMatchedSkinColor(loadout.skinTintHex),
+            map,
+            roughness: 0.78,
+            metalness: 0.05,
+            side: THREE.DoubleSide,
+            vertexColors: meta.vertexColors,
+          });
+        })
+      : Promise.all([
+          loadTextureCached(FEMALE_SKIN_BASE_URL, quality, true),
+          loadTextureCached(FEMALE_SKIN_NORMAL_URL, quality, false),
+          loadTextureCached(FEMALE_SKIN_ROUGH_URL, quality, false),
+        ]).then(([map, normalMap, roughnessMap]) => {
+          return new THREE.MeshStandardMaterial({
+            name: meta.name,
+            color: getMatchedSkinColor(loadout.skinTintHex),
+            map,
+            normalMap,
+            roughnessMap,
+            roughness: 1,
+            metalness: 0,
+            side: THREE.DoubleSide,
+            vertexColors: meta.vertexColors,
+          });
+        });
   } else if (meta.name === 'MI_Superhero_Male') {
-    buildPromise = Promise.all([
-      loadTextureCached(HEAD_MALE_BASE_URL, quality, true),
-      loadTextureCached(HEAD_MALE_NORMAL_URL, quality, false),
-      loadTextureCached(HEAD_MALE_ROUGH_URL, quality, false),
-    ]).then(([map, normalMap, roughnessMap]) => {
-      return new THREE.MeshStandardMaterial({
-        name: meta.name,
-        color: getMatchedSkinColor(loadout.skinTintHex),
-        map,
-        normalMap,
-        roughnessMap,
-        roughness: 1,
-        metalness: 0,
-        side: THREE.DoubleSide,
-        vertexColors: meta.vertexColors,
-      });
-    });
+    buildPromise = useMinimalMaps
+      ? loadTextureCached(HEAD_MALE_BASE_URL, quality, true).then((map) => {
+          return new THREE.MeshStandardMaterial({
+            name: meta.name,
+            color: getMatchedSkinColor(loadout.skinTintHex),
+            map,
+            roughness: 0.78,
+            metalness: 0.05,
+            side: THREE.DoubleSide,
+            vertexColors: meta.vertexColors,
+          });
+        })
+      : Promise.all([
+          loadTextureCached(HEAD_MALE_BASE_URL, quality, true),
+          loadTextureCached(HEAD_MALE_NORMAL_URL, quality, false),
+          loadTextureCached(HEAD_MALE_ROUGH_URL, quality, false),
+        ]).then(([map, normalMap, roughnessMap]) => {
+          return new THREE.MeshStandardMaterial({
+            name: meta.name,
+            color: getMatchedSkinColor(loadout.skinTintHex),
+            map,
+            normalMap,
+            roughnessMap,
+            roughness: 1,
+            metalness: 0,
+            side: THREE.DoubleSide,
+            vertexColors: meta.vertexColors,
+          });
+        });
   } else if (meta.name === 'MI_Superhero_Female') {
-    buildPromise = Promise.all([
-      loadTextureCached(HEAD_FEMALE_BASE_URL, quality, true),
-      loadTextureCached(HEAD_FEMALE_NORMAL_URL, quality, false),
-      loadTextureCached(HEAD_FEMALE_ROUGH_URL, quality, false),
-    ]).then(([map, normalMap, roughnessMap]) => {
-      return new THREE.MeshStandardMaterial({
-        name: meta.name,
-        color: getMatchedSkinColor(loadout.skinTintHex),
-        map,
-        normalMap,
-        roughnessMap,
-        roughness: 1,
-        metalness: 0,
-        side: THREE.DoubleSide,
-        vertexColors: meta.vertexColors,
-      });
-    });
+    buildPromise = useMinimalMaps
+      ? loadTextureCached(HEAD_FEMALE_BASE_URL, quality, true).then((map) => {
+          return new THREE.MeshStandardMaterial({
+            name: meta.name,
+            color: getMatchedSkinColor(loadout.skinTintHex),
+            map,
+            roughness: 0.78,
+            metalness: 0.05,
+            side: THREE.DoubleSide,
+            vertexColors: meta.vertexColors,
+          });
+        })
+      : Promise.all([
+          loadTextureCached(HEAD_FEMALE_BASE_URL, quality, true),
+          loadTextureCached(HEAD_FEMALE_NORMAL_URL, quality, false),
+          loadTextureCached(HEAD_FEMALE_ROUGH_URL, quality, false),
+        ]).then(([map, normalMap, roughnessMap]) => {
+          return new THREE.MeshStandardMaterial({
+            name: meta.name,
+            color: getMatchedSkinColor(loadout.skinTintHex),
+            map,
+            normalMap,
+            roughnessMap,
+            roughness: 1,
+            metalness: 0,
+            side: THREE.DoubleSide,
+            vertexColors: meta.vertexColors,
+          });
+        });
   } else if (meta.name === 'MI_Hair_1') {
-    buildPromise = Promise.all([
-      loadTextureCached(HAIR_1_BASE_URL, quality, true),
-      loadTextureCached(HAIR_1_NORMAL_URL, quality, false),
-    ]).then(([map, normalMap]) => {
-      return new THREE.MeshStandardMaterial({
-        name: meta.name,
-        color: getHairTintColor(hairColor),
-        map,
-        normalMap,
-        roughness: 0.72,
-        metalness: 0,
-        side: THREE.DoubleSide,
-        vertexColors: meta.vertexColors,
-      });
-    });
+    buildPromise = useMinimalMaps
+      ? loadTextureCached(HAIR_1_BASE_URL, quality, true).then((map) => {
+          return new THREE.MeshStandardMaterial({
+            name: meta.name,
+            color: getHairTintColor(hairColor),
+            map,
+            roughness: 0.78,
+            metalness: 0.05,
+            side: THREE.DoubleSide,
+            vertexColors: meta.vertexColors,
+          });
+        })
+      : Promise.all([
+          loadTextureCached(HAIR_1_BASE_URL, quality, true),
+          loadTextureCached(HAIR_1_NORMAL_URL, quality, false),
+        ]).then(([map, normalMap]) => {
+          return new THREE.MeshStandardMaterial({
+            name: meta.name,
+            color: getHairTintColor(hairColor),
+            map,
+            normalMap,
+            roughness: 0.72,
+            metalness: 0,
+            side: THREE.DoubleSide,
+            vertexColors: meta.vertexColors,
+          });
+        });
   } else if (meta.name === 'MI_Hair_2') {
-    buildPromise = Promise.all([
-      loadTextureCached(HAIR_2_BASE_URL, quality, true),
-      loadTextureCached(HAIR_2_NORMAL_URL, quality, false),
-    ]).then(([map, normalMap]) => {
-      return new THREE.MeshStandardMaterial({
-        name: meta.name,
-        color: getHairTintColor(hairColor),
-        map,
-        normalMap,
-        roughness: 0.71,
-        metalness: 0,
-        side: THREE.DoubleSide,
-        vertexColors: meta.vertexColors,
-      });
-    });
+    buildPromise = useMinimalMaps
+      ? loadTextureCached(HAIR_2_BASE_URL, quality, true).then((map) => {
+          return new THREE.MeshStandardMaterial({
+            name: meta.name,
+            color: getHairTintColor(hairColor),
+            map,
+            roughness: 0.78,
+            metalness: 0.05,
+            side: THREE.DoubleSide,
+            vertexColors: meta.vertexColors,
+          });
+        })
+      : Promise.all([
+          loadTextureCached(HAIR_2_BASE_URL, quality, true),
+          loadTextureCached(HAIR_2_NORMAL_URL, quality, false),
+        ]).then(([map, normalMap]) => {
+          return new THREE.MeshStandardMaterial({
+            name: meta.name,
+            color: getHairTintColor(hairColor),
+            map,
+            normalMap,
+            roughness: 0.71,
+            metalness: 0,
+            side: THREE.DoubleSide,
+            vertexColors: meta.vertexColors,
+          });
+        });
   } else if (meta.name === 'MI_Eyes') {
-    buildPromise = Promise.all([
-      loadTextureCached(EYE_BASE_URL, quality, true),
-      loadTextureCached(EYE_NORMAL_URL, quality, false),
-    ]).then(([map, normalMap]) => {
-      return new THREE.MeshStandardMaterial({
-        name: meta.name,
-        color: getEyeTintColor(eyeColor),
-        map,
-        normalMap,
-        roughness: 0.35,
-        metalness: 0,
-        side: THREE.DoubleSide,
-        vertexColors: meta.vertexColors,
-      });
-    });
+    buildPromise = useMinimalMaps
+      ? loadTextureCached(EYE_BASE_URL, quality, true).then((map) => {
+          return new THREE.MeshStandardMaterial({
+            name: meta.name,
+            color: getEyeTintColor(eyeColor),
+            map,
+            roughness: 0.35,
+            metalness: 0,
+            side: THREE.DoubleSide,
+            vertexColors: meta.vertexColors,
+          });
+        })
+      : Promise.all([
+          loadTextureCached(EYE_BASE_URL, quality, true),
+          loadTextureCached(EYE_NORMAL_URL, quality, false),
+        ]).then(([map, normalMap]) => {
+          return new THREE.MeshStandardMaterial({
+            name: meta.name,
+            color: getEyeTintColor(eyeColor),
+            map,
+            normalMap,
+            roughness: 0.35,
+            metalness: 0,
+            side: THREE.DoubleSide,
+            vertexColors: meta.vertexColors,
+          });
+        });
   } else {
     buildPromise = Promise.resolve(
       new THREE.MeshStandardMaterial({
@@ -721,6 +831,48 @@ const _worldAxisY = new THREE.Vector3(0, 1, 0);
 const _worldAxisZ = new THREE.Vector3(0, 0, 1);
 const _tmpBox = new THREE.Box3();
 const _tmpSize = new THREE.Vector3();
+const NPC_CULLING_SPHERE = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.6);
+
+const ACTIVE_ANIMATED_BONE_NAMES = new Set<string>([
+  'root',
+  'pelvis',
+  'spine_01',
+  'spine_02',
+  'spine_03',
+  'neck_01',
+  'Head',
+  'clavicle_l',
+  'clavicle_r',
+  'upperarm_l',
+  'upperarm_r',
+  'lowerarm_l',
+  'lowerarm_r',
+  'hand_l',
+  'hand_r',
+  'thigh_l',
+  'thigh_r',
+  'calf_l',
+  'calf_r',
+  'foot_l',
+  'foot_r',
+]);
+
+function skeletonsShareRestPose(
+  remappedBones: THREE.Bone[],
+  adjustedInverses: THREE.Matrix4[],
+  masterSkeleton: THREE.Skeleton
+): boolean {
+  if (remappedBones.length !== masterSkeleton.bones.length) return false;
+  for (let i = 0; i < remappedBones.length; i++) {
+    if (remappedBones[i] !== masterSkeleton.bones[i]) return false;
+    const a = adjustedInverses[i].elements;
+    const b = masterSkeleton.boneInverses[i].elements;
+    for (let j = 0; j < 16; j++) {
+      if (Math.abs(a[j] - b[j]) > 1e-4) return false;
+    }
+  }
+  return true;
+}
 
 interface BoneDriver {
   bone: THREE.Bone;
@@ -835,6 +987,7 @@ export function buildShopCustomer3D(
   const headConfig = resolveHeadAssetConfig(traits, loadout);
   const isFemale = loadout.gender === 'female';
   const deferFrames = Math.max(0, options?.deferFrames ?? 0);
+  const castShadowsEnabled = Boolean(options?.castShadows);
 
   let disposed = false;
   let currentMode: NpcAnimMode = 'idle';
@@ -1019,6 +1172,7 @@ export function buildShopCustomer3D(
 
       const boneByName = new Map<string, THREE.Bone>();
       let masterArmature: THREE.Object3D = bodyScene;
+      let masterSkeleton: THREE.Skeleton | null = null;
       bodyScene.traverse((obj) => {
         if (obj.name === 'Armature') {
           masterArmature = obj;
@@ -1026,16 +1180,22 @@ export function buildShopCustomer3D(
         if ((obj as THREE.Bone).isBone) {
           boneByName.set(obj.name, obj as THREE.Bone);
         }
+        if (!masterSkeleton && (obj as THREE.SkinnedMesh).isSkinnedMesh) {
+          masterSkeleton = (obj as THREE.SkinnedMesh).skeleton ?? null;
+        }
+        if ((obj as THREE.Mesh).isMesh) {
+          (obj as THREE.Mesh).userData.__isPrimaryShadowPart = true;
+        }
       });
 
       const headBone = boneByName.get('Head');
       const hoodObjects: THREE.Object3D[] = [];
       const attachModularPart = (
         partGltf: GLTF | null,
-        opts: { isHood?: boolean; scaleXZ?: number } = {}
+        opts: { isHood?: boolean; scaleXZ?: number; castShadowPart?: boolean } = {}
       ) => {
         if (!partGltf) return;
-        const { isHood = false, scaleXZ = 1 } = opts;
+        const { isHood = false, scaleXZ = 1, castShadowPart = false } = opts;
         const cloned = SkeletonUtils.clone(partGltf.scene);
         cloned.updateMatrixWorld(true);
 
@@ -1059,6 +1219,7 @@ export function buildShopCustomer3D(
 
         for (let i = 0; i < skinnedToMove.length; i++) {
           const skinned = skinnedToMove[i];
+          skinned.userData.__isPrimaryShadowPart = castShadowPart;
           const oldSkeleton = skinned.skeleton;
           if (oldSkeleton) {
             const remappedBones = oldSkeleton.bones.map((b) => boneByName.get(b.name) ?? b);
@@ -1077,8 +1238,17 @@ export function buildShopCustomer3D(
                   : inv;
               return xzScaleMat ? baseInv.clone().multiply(xzScaleMat) : baseInv;
             });
-            const sharedSkeleton = new THREE.Skeleton(remappedBones, adjustedInverses);
-            skinned.bind(sharedSkeleton, skinned.bindMatrix);
+
+            if (
+              scaleXZ === 1 &&
+              masterSkeleton &&
+              skeletonsShareRestPose(remappedBones, adjustedInverses, masterSkeleton)
+            ) {
+              skinned.bind(masterSkeleton, skinned.bindMatrix);
+            } else {
+              const sharedSkeleton = new THREE.Skeleton(remappedBones, adjustedInverses);
+              skinned.bind(sharedSkeleton, skinned.bindMatrix);
+            }
           }
           masterArmature.add(skinned);
           if (isHood) {
@@ -1088,6 +1258,7 @@ export function buildShopCustomer3D(
 
         for (let i = 0; i < staticToMove.length; i++) {
           const mesh = staticToMove[i];
+          mesh.userData.__isPrimaryShadowPart = castShadowPart;
           if (headBone) {
             const localMatrix = headBone.matrixWorld.clone().invert().multiply(mesh.matrixWorld);
             localMatrix.decompose(mesh.position, mesh.quaternion, mesh.scale);
@@ -1110,7 +1281,7 @@ export function buildShopCustomer3D(
       };
 
       attachModularPart(armsGltf);
-      attachModularPart(legsGltf);
+      attachModularPart(legsGltf, { castShadowPart: true });
       attachModularPart(feetGltf);
       attachModularPart(hoodGltf, { isHood: true });
       attachModularPart(pauldronGltf);
@@ -1122,9 +1293,13 @@ export function buildShopCustomer3D(
       bodyScene.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
         if (!mesh.isMesh) return;
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        mesh.frustumCulled = false;
+        const isPrimary = Boolean(mesh.userData.__isPrimaryShadowPart);
+        mesh.castShadow = castShadowsEnabled && isPrimary;
+        mesh.receiveShadow = castShadowsEnabled && isPrimary;
+        mesh.frustumCulled = true;
+        if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
+          (mesh as THREE.SkinnedMesh).boundingSphere = NPC_CULLING_SPHERE;
+        }
       });
 
       // Bind shared cached materials (no per-mesh clones!)
@@ -1202,6 +1377,14 @@ export function buildShopCustomer3D(
         }
       }
 
+      // Freeze static finger/toe/leaf bones so updateMatrixWorld skips ~44 bones per NPC every frame
+      boneByName.forEach((bone, name) => {
+        if (!ACTIVE_ANIMATED_BONE_NAMES.has(name)) {
+          bone.updateMatrix();
+          bone.matrixAutoUpdate = false;
+        }
+      });
+
       // Immediately drop arms out of T-pose into natural idle stance on first frame
       applyPose(0, 0, 0, smoothedHeadYaw, smoothedHeadPitch, 'none', 0);
     })
@@ -1220,7 +1403,7 @@ export function buildShopCustomer3D(
 
   const update = (mode: NpcAnimMode, elapsed: number, delta: number, walkPhase = elapsed * 6.0) => {
     currentMode = mode;
-    const safeDelta = Math.min(0.08, Math.max(0, delta));
+    const safeDelta = Math.min(0.2, Math.max(0, delta));
 
     const targetWalk = currentMode === 'walk' ? 1 : 0;
     blendWalk = THREE.MathUtils.damp(blendWalk, targetWalk, 9, safeDelta);

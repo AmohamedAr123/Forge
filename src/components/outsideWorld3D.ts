@@ -426,7 +426,7 @@ export function buildOutsideWorld(
     cloakOrPauldron: 5,
     hatOrHelm: 4,
     propItem: 3,
-  }, 'Independent Merchant', { deferFrames: 2 });
+  }, 'Independent Merchant', { deferFrames: 2, castShadows: false });
   merchantRig.group.position.set(0.15, 0.14, 0.0);
   storeGroup.add(
     stallDeck,
@@ -505,7 +505,7 @@ export function buildOutsideWorld(
     cloakOrPauldron: 2,
     hatOrHelm: 0,
     propItem: 1,
-  }, 'Hired Employee', { deferFrames: 4 });
+  }, 'Hired Employee', { deferFrames: 4, castShadows: false });
   carpenterRig.group.position.set(-0.2, 0.14, 1.55);
 
   const furnitureShopHitbox = new THREE.Mesh(
@@ -575,7 +575,7 @@ export function buildOutsideWorld(
     cloakOrPauldron: 4,
     hatOrHelm: 3,
     propItem: 2,
-  }, 'Guild Envoy', { deferFrames: 6 });
+  }, 'Guild Envoy', { deferFrames: 6, castShadows: false });
   quartermasterRig.group.position.set(0, 0, 2.25);
 
   const recruitShopHitbox = new THREE.Mesh(
@@ -662,7 +662,7 @@ export function buildOutsideWorld(
       propItem: 2,
     },
     'Hunter',
-    { deferFrames: 8 }
+    { deferFrames: 8, castShadows: false }
   );
   wayfarerRig.group.position.set(-1.05, 0, 0.25);
 
@@ -953,7 +953,10 @@ export function buildOutsideWorld(
 
   const walkingNpcs: WalkingNpcActor[] = npcConfigs.map((cfg, i) => {
     const data = generateRandomNpc(cfg.role);
-    const rig = buildShopCustomer3D(data.traits, cfg.role, { deferFrames: 10 + i * 3 });
+    const rig = buildShopCustomer3D(data.traits, cfg.role, {
+      deferFrames: 10 + i * 3,
+      castShadows: false,
+    });
     const [sx, sz] = cfg.waypoints[0];
     rig.group.position.set(sx, 0, sz);
 
@@ -964,12 +967,6 @@ export function buildOutsideWorld(
     hitbox.userData = { interactId: `town_npc_${i}` };
     rig.group.add(hitbox);
 
-    rig.group.traverse((c) => {
-      if ((c as THREE.Mesh).isMesh && c !== hitbox) {
-        c.castShadow = true;
-        c.receiveShadow = true;
-      }
-    });
     scene.add(rig.group);
 
     return {
@@ -997,8 +994,19 @@ export function buildOutsideWorld(
   setExpansionLevel(initialExpansionLevel);
 
   const dummy = new THREE.Object3D();
+  const stationaryNpcs = [
+    { rig: merchantRig, x: -10.8, z: 14.2, phase: 0 },
+    { rig: carpenterRig, x: 11.4, z: 13.8, phase: 0.8 },
+    { rig: quartermasterRig, x: -12.6, z: 26.8, phase: 1.6 },
+    { rig: wayfarerRig, x: 7.6, z: 33.5, phase: 2.3 },
+  ];
+  const stationaryPoseDeltas = new Float64Array(stationaryNpcs.length);
+  const walkerPoseDeltas = new Float64Array(walkingNpcs.length);
+  let worldFrame = 0;
 
   const update = (elapsed: number, delta: number, playerX: number, playerZ: number) => {
+    worldFrame += 1;
+
     for (let i = 0; i < dropCount; i++) {
       const t = (elapsed * 0.95 + i / dropCount) % 1;
       const angle = (i / dropCount) * Math.PI * 2 + elapsed * 0.35;
@@ -1046,14 +1054,21 @@ export function buildOutsideWorld(
     }
     signBoard.rotation.x = Math.sin(elapsed * 1.6) * 0.04;
 
-    merchantRig.update('idle', elapsed, delta);
-    carpenterRig.update('idle', elapsed + 0.8, delta);
-    quartermasterRig.update('idle', elapsed + 1.6, delta);
-    wayfarerRig.update('idle', elapsed + 2.3, delta);
+    for (let i = 0; i < stationaryNpcs.length; i++) {
+      const st = stationaryNpcs[i];
+      const dist = Math.hypot(playerX - st.x, playerZ - st.z);
+      if (dist > 22) continue;
+      stationaryPoseDeltas[i] += delta;
+      if (dist <= 18 || (worldFrame + i) % 3 === 0) {
+        st.rig.update('idle', elapsed + st.phase, stationaryPoseDeltas[i]);
+        stationaryPoseDeltas[i] = 0;
+      }
+    }
 
     for (let i = 0; i < walkingNpcs.length; i++) {
       const actor = walkingNpcs[i];
       const distToPlayer = Math.hypot(playerX - actor.x, playerZ - actor.z);
+      let animMode: 'idle' | 'walk' = 'idle';
 
       if (distToPlayer < 2.4) {
         const targetYaw = Math.atan2(playerX - actor.x, playerZ - actor.z);
@@ -1062,7 +1077,7 @@ export function buildOutsideWorld(
         actor.yaw += diff * (1 - Math.exp(-5 * delta));
         actor.rig.group.rotation.y = actor.yaw;
         actor.rig.headPivot.rotation.y = THREE.MathUtils.clamp(diff * 0.4, -0.45, 0.45);
-        actor.rig.update('idle', elapsed, delta, actor.walkPhase);
+        animMode = 'idle';
       } else {
         const [tx, tz] = actor.waypoints[actor.wpIndex];
         const dx = tx - actor.x;
@@ -1072,7 +1087,7 @@ export function buildOutsideWorld(
         if (dist < 0.32) {
           actor.waitTimer += delta;
           actor.rig.headPivot.rotation.y = 0;
-          actor.rig.update('idle', elapsed, delta, actor.walkPhase);
+          animMode = 'idle';
           if (actor.waitTimer > 1.4) {
             actor.waitTimer = 0;
             actor.wpIndex = (actor.wpIndex + 1) % actor.waypoints.length;
@@ -1091,8 +1106,15 @@ export function buildOutsideWorld(
 
           actor.walkPhase += delta * actor.speed * 4.8;
           actor.rig.headPivot.rotation.y = THREE.MathUtils.clamp(diff * 0.3, -0.3, 0.3);
-          actor.rig.update('walk', elapsed, delta, actor.walkPhase);
+          animMode = 'walk';
         }
+      }
+
+      if (distToPlayer > 22) continue;
+      walkerPoseDeltas[i] += delta;
+      if (distToPlayer <= 18 || (worldFrame + i) % 3 === 0) {
+        actor.rig.update(animMode, elapsed, walkerPoseDeltas[i], actor.walkPhase);
+        walkerPoseDeltas[i] = 0;
       }
     }
   };
