@@ -73,8 +73,8 @@ const FEMALE_SKIN_ROUGH_URL = `${MODULAR_BASE_URL}T_Regular_Female_Roughness.png
 const BASE_CHAR_URL = '/assets/Base_characters/';
 const MALE_HEAD_URL = `${BASE_CHAR_URL}Male_Head.gltf`;
 const FEMALE_HEAD_URL = `${BASE_CHAR_URL}Female_Head.gltf`;
-const MALE_EYEBROWS_URL = `${BASE_CHAR_URL}Eyebrows_Regular.gltf`;
-const FEMALE_EYEBROWS_URL = `${BASE_CHAR_URL}Eyebrows_Female.gltf`;
+const MALE_EYES_EYEBROWS_URL = `${BASE_CHAR_URL}Male_Eyes&Eyebrows.gitf.gltf`;
+const FEMALE_EYES_EYEBROWS_URL = `${BASE_CHAR_URL}Female_Eyes&Eyebrows.gitf.gltf`;
 const MALE_BEARD_URL = `${BASE_CHAR_URL}Hair_Beard.gltf`;
 const FEMALE_HAIR_URLS = [
   `${BASE_CHAR_URL}Hair_SimpleParted.gltf`,
@@ -82,7 +82,18 @@ const FEMALE_HAIR_URLS = [
   `${BASE_CHAR_URL}Hair_Buns.gltf`,
   `${BASE_CHAR_URL}Hair_BuzzedFemale.gltf`,
 ] as const;
+const HOOD_FEMALE_HAIR_URLS = [
+  `${BASE_CHAR_URL}Hair_SimpleParted.gltf`,
+  `${BASE_CHAR_URL}Hair_Long.gltf`,
+  `${BASE_CHAR_URL}Hair_BuzzedFemale.gltf`,
+] as const;
 const MALE_HAIR_URLS = [
+  `${BASE_CHAR_URL}Hair_SimpleParted.gltf`,
+  `${BASE_CHAR_URL}Hair_Buzzed.gltf`,
+  `${BASE_CHAR_URL}Hair_SimpleParted.gltf`,
+  `${BASE_CHAR_URL}Hair_Long.gltf`,
+] as const;
+const HOOD_MALE_HAIR_URLS = [
   `${BASE_CHAR_URL}Hair_SimpleParted.gltf`,
   `${BASE_CHAR_URL}Hair_Buzzed.gltf`,
   `${BASE_CHAR_URL}Hair_SimpleParted.gltf`,
@@ -99,6 +110,8 @@ const HAIR_1_BASE_URL = `${BASE_CHAR_URL}T_Hair_1_BaseColor.png`;
 const HAIR_1_NORMAL_URL = `${BASE_CHAR_URL}T_Hair_1_Normal.png`;
 const HAIR_2_BASE_URL = `${BASE_CHAR_URL}T_Hair_2_BaseColor.png`;
 const HAIR_2_NORMAL_URL = `${BASE_CHAR_URL}T_Hair_2_Normal.png`;
+const EYE_BASE_URL = `${BASE_CHAR_URL}T_Eye_Brown.png`;
+const EYE_NORMAL_URL = `${BASE_CHAR_URL}T_Eye_Normal.png`;
 
 interface CachedEntry<T> {
   quality: NpcTextureQuality;
@@ -116,6 +129,7 @@ interface ActiveNpcEntry {
   paths: ModularAssetPaths;
   loadout: ModularNpcLoadout;
   hairColor: string;
+  eyeColor: string;
   isDisposed: () => boolean;
 }
 
@@ -279,18 +293,71 @@ function getMatchedSkinColor(skinTintHex: string): THREE.Color {
   return new THREE.Color(skinTintHex).lerp(new THREE.Color(0xffffff), 0.35);
 }
 
+const RICH_NATURAL_HAIR_COLORS = [
+  '#1C1917', // Black
+  '#3B2618', // Dark Brown
+  '#5C3522', // Chestnut
+  '#7A3422', // Auburn
+  '#8F5E32', // Honey
+  '#B88B4A', // Warm Blonde
+] as const;
+
+function resolveNaturalHairColor(traits: NpcTraits): string {
+  const raw = (traits.hairColor || '').trim().toUpperCase();
+  const seed = Math.abs(
+    traits.faceShape * 13 + traits.hairStyle * 7 + traits.browStyle * 5 + traits.beardStyle * 3
+  );
+
+  switch (raw) {
+    case '#1F1B18':
+      return '#1C1917';
+    case '#4A3222':
+      return '#3B2618';
+    case '#7C4728':
+      return '#5C3522';
+    case '#8C2D22':
+      return '#7A3422';
+    case '#B87D3B':
+      return '#8F5E32';
+    case '#D4B475':
+      return '#B88B4A';
+    case '#64748B':
+    case '#E2E8F0':
+      // Keep silver/grey rare (~8-10% of total NPCs) rather than 25%
+      return seed % 10 < 4 ? '#8E949E' : RICH_NATURAL_HAIR_COLORS[seed % RICH_NATURAL_HAIR_COLORS.length];
+    default:
+      return raw || '#3B2618';
+  }
+}
+
 function getHairTintColor(hairColor: string): THREE.Color {
-  // Hair base textures are neutral mid-grey (~0.31 linear), so scaling by 1.85 preserves
-  // strand shading while letting light/vibrant hair shades render true to their swatch.
-  return new THREE.Color(hairColor).multiplyScalar(1.85);
+  return new THREE.Color(hairColor);
+}
+
+function getEyeTintColor(eyeColor: string): THREE.Color {
+  const normalized = (eyeColor || '').trim().toUpperCase();
+  if (!normalized || normalized === '#92400E') {
+    return new THREE.Color(0xffffff);
+  }
+  if (normalized === '#10B981') {
+    return new THREE.Color(0xffffff).lerp(new THREE.Color('#D4E5D0'), 0.25);
+  }
+  if (normalized === '#F59E0B') {
+    return new THREE.Color(0xffffff).lerp(new THREE.Color('#F3DEC2'), 0.22);
+  }
+  if (normalized === '#3B82F6' || normalized === '#64748B') {
+    return new THREE.Color(0xffffff).lerp(new THREE.Color('#DCE3EC'), 0.22);
+  }
+  return new THREE.Color(0xffffff).lerp(new THREE.Color(eyeColor), 0.14);
 }
 
 interface HeadAssetSelection {
   headUrl: string;
-  eyebrowsUrl: string;
+  eyesAndEyebrowsUrl: string;
   hairUrl: string | null;
   beardUrl: string | null;
   hairColor: string;
+  eyeColor: string;
 }
 
 function resolveHeadAssetConfig(
@@ -299,16 +366,15 @@ function resolveHeadAssetConfig(
 ): HeadAssetSelection {
   const isFemale = loadout.gender === 'female';
   const headUrl = isFemale ? FEMALE_HEAD_URL : MALE_HEAD_URL;
-  const eyebrowsUrl = isFemale ? FEMALE_EYEBROWS_URL : MALE_EYEBROWS_URL;
+  const eyesAndEyebrowsUrl = isFemale ? FEMALE_EYES_EYEBROWS_URL : MALE_EYES_EYEBROWS_URL;
 
   let hairUrl: string | null = null;
-  if (!loadout.hasHood) {
-    if (isFemale) {
-      hairUrl = FEMALE_HAIR_URLS[Math.abs(traits.hairStyle) % FEMALE_HAIR_URLS.length];
-    } else if (traits.hairStyle !== 0 && traits.hairStyle !== 12) {
-      hairUrl =
-        MALE_HAIR_URLS[Math.abs(traits.hairStyle + traits.faceShape) % MALE_HAIR_URLS.length];
-    }
+  if (isFemale) {
+    const pool = loadout.hasHood ? HOOD_FEMALE_HAIR_URLS : FEMALE_HAIR_URLS;
+    hairUrl = pool[Math.abs(traits.hairStyle) % pool.length];
+  } else if (traits.hairStyle !== 0 && traits.hairStyle !== 12) {
+    const pool = loadout.hasHood ? HOOD_MALE_HAIR_URLS : MALE_HAIR_URLS;
+    hairUrl = pool[Math.abs(traits.hairStyle + traits.faceShape) % pool.length];
   }
 
   const beardUrl =
@@ -316,10 +382,11 @@ function resolveHeadAssetConfig(
 
   return {
     headUrl,
-    eyebrowsUrl,
+    eyesAndEyebrowsUrl,
     hairUrl,
     beardUrl,
-    hairColor: traits.hairColor || '#4A3222',
+    hairColor: resolveNaturalHairColor(traits),
+    eyeColor: traits.eyeColor || '#92400E',
   };
 }
 
@@ -328,6 +395,7 @@ function getSharedModularMaterial(
   paths: ModularAssetPaths,
   loadout: ModularNpcLoadout,
   hairColor: string,
+  eyeColor: string,
   quality: NpcTextureQuality
 ): Promise<THREE.MeshStandardMaterial> {
   const vcFlag = meta.vertexColors ? 'vc' : 'novc';
@@ -343,6 +411,8 @@ function getSharedModularMaterial(
       ? loadout.skinTintHex
       : meta.name === 'MI_Hair_1' || meta.name === 'MI_Hair_2'
       ? hairColor
+      : meta.name === 'MI_Eyes'
+      ? eyeColor
       : 'default';
 
   const key = `${meta.name}:${variantKey}:${quality}:${vcFlag}`;
@@ -493,6 +563,22 @@ function getSharedModularMaterial(
         vertexColors: meta.vertexColors,
       });
     });
+  } else if (meta.name === 'MI_Eyes') {
+    buildPromise = Promise.all([
+      loadTextureCached(EYE_BASE_URL, quality, true),
+      loadTextureCached(EYE_NORMAL_URL, quality, false),
+    ]).then(([map, normalMap]) => {
+      return new THREE.MeshStandardMaterial({
+        name: meta.name,
+        color: getEyeTintColor(eyeColor),
+        map,
+        normalMap,
+        roughness: 0.35,
+        metalness: 0,
+        side: THREE.DoubleSide,
+        vertexColors: meta.vertexColors,
+      });
+    });
   } else {
     buildPromise = Promise.resolve(
       new THREE.MeshStandardMaterial({
@@ -529,6 +615,7 @@ async function applyModularMaterials(
   paths: ModularAssetPaths,
   loadout: ModularNpcLoadout,
   hairColor: string,
+  eyeColor: string,
   quality: NpcTextureQuality
 ): Promise<void> {
   const tasks: Array<Promise<void>> = [];
@@ -542,16 +629,20 @@ async function applyModularMaterials(
     if (Array.isArray(rawMeta)) {
       tasks.push(
         Promise.all(
-          rawMeta.map((m) => getSharedModularMaterial(m, paths, loadout, hairColor, quality))
+          rawMeta.map((m) =>
+            getSharedModularMaterial(m, paths, loadout, hairColor, eyeColor, quality)
+          )
         ).then((resolved) => {
           mesh.material = resolved;
         })
       );
     } else {
       tasks.push(
-        getSharedModularMaterial(rawMeta, paths, loadout, hairColor, quality).then((resolved) => {
-          mesh.material = resolved;
-        })
+        getSharedModularMaterial(rawMeta, paths, loadout, hairColor, eyeColor, quality).then(
+          (resolved) => {
+            mesh.material = resolved;
+          }
+        )
       );
     }
   });
@@ -600,7 +691,7 @@ export function setNpcTextureQuality(q: NpcTextureQuality): void {
     const bodyScene = npc.getBodyScene();
     if (!bodyScene) return;
     swapPromises.push(
-      applyModularMaterials(bodyScene, npc.paths, npc.loadout, npc.hairColor, q)
+      applyModularMaterials(bodyScene, npc.paths, npc.loadout, npc.hairColor, npc.eyeColor, q)
         .then(() => {
           if (rev !== qualityRevision || npc.isDisposed()) return;
         })
@@ -764,6 +855,7 @@ export function buildShopCustomer3D(
     paths,
     loadout,
     hairColor: headConfig.hairColor,
+    eyeColor: headConfig.eyeColor,
     isDisposed: () => disposed,
   };
   activeNpcs.add(registryEntry);
@@ -902,7 +994,7 @@ export function buildShopCustomer3D(
         paths.hoodUrl ? loadGltfCached(paths.hoodUrl) : Promise.resolve(null),
         paths.pauldronUrl ? loadGltfCached(paths.pauldronUrl) : Promise.resolve(null),
         loadGltfCached(headConfig.headUrl),
-        loadGltfCached(headConfig.eyebrowsUrl),
+        loadGltfCached(headConfig.eyesAndEyebrowsUrl),
         headConfig.hairUrl ? loadGltfCached(headConfig.hairUrl) : Promise.resolve(null),
         headConfig.beardUrl ? loadGltfCached(headConfig.beardUrl) : Promise.resolve(null),
       ]);
@@ -917,7 +1009,7 @@ export function buildShopCustomer3D(
         hoodGltf,
         pauldronGltf,
         headGltf,
-        eyebrowsGltf,
+        eyesAndEyebrowsGltf,
         hairGltf,
         beardGltf,
       ] = loaded;
@@ -938,10 +1030,22 @@ export function buildShopCustomer3D(
 
       const headBone = boneByName.get('Head');
       const hoodObjects: THREE.Object3D[] = [];
-      const attachModularPart = (partGltf: GLTF | null, isHood = false) => {
+      const attachModularPart = (
+        partGltf: GLTF | null,
+        opts: { isHood?: boolean; scaleXZ?: number } = {}
+      ) => {
         if (!partGltf) return;
+        const { isHood = false, scaleXZ = 1 } = opts;
         const cloned = SkeletonUtils.clone(partGltf.scene);
         cloned.updateMatrixWorld(true);
+
+        const xzScaleMat =
+          scaleXZ !== 1
+            ? new THREE.Matrix4()
+                .makeTranslation(0, 0, -0.015)
+                .multiply(new THREE.Matrix4().makeScale(scaleXZ, 1, scaleXZ))
+                .multiply(new THREE.Matrix4().makeTranslation(0, 0, 0.015))
+            : null;
 
         const skinnedToMove: THREE.SkinnedMesh[] = [];
         const staticToMove: THREE.Mesh[] = [];
@@ -959,18 +1063,19 @@ export function buildShopCustomer3D(
           if (oldSkeleton) {
             const remappedBones = oldSkeleton.bones.map((b) => boneByName.get(b.name) ?? b);
             // Re-express 'root' inverse bind matrix in masterArmature's root rest space so
-            // head meshes exported with identity root rotation keep neck collar vertices upright.
+            // head/eye meshes exported with identity root rotation keep rest alignment upright.
             const adjustedInverses = oldSkeleton.boneInverses.map((inv, idx) => {
               const oldBone = oldSkeleton.bones[idx];
               const masterBone = boneByName.get(oldBone.name);
-              if (oldBone.name === 'root' && masterBone) {
-                return masterBone.matrixWorld
-                  .clone()
-                  .invert()
-                  .multiply(oldBone.matrixWorld)
-                  .multiply(inv);
-              }
-              return inv;
+              const baseInv =
+                oldBone.name === 'root' && masterBone
+                  ? masterBone.matrixWorld
+                      .clone()
+                      .invert()
+                      .multiply(oldBone.matrixWorld)
+                      .multiply(inv)
+                  : inv;
+              return xzScaleMat ? baseInv.clone().multiply(xzScaleMat) : baseInv;
             });
             const sharedSkeleton = new THREE.Skeleton(remappedBones, adjustedInverses);
             skinned.bind(sharedSkeleton, skinned.bindMatrix);
@@ -986,8 +1091,16 @@ export function buildShopCustomer3D(
           if (headBone) {
             const localMatrix = headBone.matrixWorld.clone().invert().multiply(mesh.matrixWorld);
             localMatrix.decompose(mesh.position, mesh.quaternion, mesh.scale);
+            if (scaleXZ !== 1) {
+              mesh.scale.x *= scaleXZ;
+              mesh.scale.z *= scaleXZ;
+            }
             headBone.add(mesh);
           } else {
+            if (scaleXZ !== 1) {
+              mesh.scale.x *= scaleXZ;
+              mesh.scale.z *= scaleXZ;
+            }
             masterArmature.add(mesh);
           }
           if (isHood) {
@@ -996,15 +1109,15 @@ export function buildShopCustomer3D(
         }
       };
 
-      attachModularPart(armsGltf, false);
-      attachModularPart(legsGltf, false);
-      attachModularPart(feetGltf, false);
-      attachModularPart(hoodGltf, true);
-      attachModularPart(pauldronGltf, false);
-      attachModularPart(headGltf, false);
-      attachModularPart(eyebrowsGltf, false);
-      attachModularPart(hairGltf, false);
-      attachModularPart(beardGltf, false);
+      attachModularPart(armsGltf);
+      attachModularPart(legsGltf);
+      attachModularPart(feetGltf);
+      attachModularPart(hoodGltf, { isHood: true });
+      attachModularPart(pauldronGltf);
+      attachModularPart(headGltf);
+      attachModularPart(eyesAndEyebrowsGltf);
+      attachModularPart(hairGltf, { scaleXZ: loadout.hasHood ? 0.95 : 1 });
+      attachModularPart(beardGltf);
 
       bodyScene.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
@@ -1020,6 +1133,7 @@ export function buildShopCustomer3D(
         paths,
         loadout,
         headConfig.hairColor,
+        headConfig.eyeColor,
         currentNpcTextureQuality
       );
       if (disposed) return;
