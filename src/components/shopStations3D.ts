@@ -1,16 +1,18 @@
 import * as THREE from 'three';
 import type { PlacedShopFurniture, VaultGearItem } from '../context/GameStateContext';
 import type { CoreStationId, StationTransform } from '../data/shopFurnitureCatalog';
-import { mergeAndFreezeStaticGroup, type ShopEnvironmentMaterials } from './shopEnvironment3D';
+import { mergeAndFreezeStaticGroup, type ShopEnvironmentMaterials, type TextureQuality } from './shopEnvironment3D';
 
 const _tmpStationBox = new THREE.Box3();
 const _tmpStationSize = new THREE.Vector3();
 
-function createCodexPageTexture(maxAniso: number): THREE.CanvasTexture {
+function createCodexPageTexture(maxAniso: number, quality: TextureQuality = 256): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
+  canvas.width = quality;
+  canvas.height = quality;
   const ctx = canvas.getContext('2d')!;
+  ctx.save();
+  ctx.scale(quality / 512, quality / 512);
 
   ctx.fillStyle = '#E8DAB8';
   ctx.fillRect(0, 0, 512, 512);
@@ -57,17 +59,21 @@ function createCodexPageTexture(maxAniso: number): THREE.CanvasTexture {
     ctx.fillRect(298, y, 170 - ((y * 5) % 26), 6);
   }
 
+  ctx.restore();
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
   return tex;
 }
 
-function createBlueprintSheetTexture(maxAniso: number): THREE.CanvasTexture {
+function createBlueprintSheetTexture(maxAniso: number, quality: TextureQuality = 256): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 384;
+  canvas.width = quality;
+  canvas.height = quality;
   const ctx = canvas.getContext('2d')!;
+  ctx.save();
+  ctx.scale(quality / 512, quality / 384);
 
   ctx.fillStyle = '#13294B';
   ctx.fillRect(0, 0, 512, 384);
@@ -117,17 +123,21 @@ function createBlueprintSheetTexture(maxAniso: number): THREE.CanvasTexture {
   ctx.lineTo(440, 284);
   ctx.stroke();
 
+  ctx.restore();
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
   return tex;
 }
 
-function createFloorPlanBoardTexture(maxAniso: number): THREE.CanvasTexture {
+function createFloorPlanBoardTexture(maxAniso: number, quality: TextureQuality = 256): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 384;
+  canvas.width = quality;
+  canvas.height = quality;
   const ctx = canvas.getContext('2d')!;
+  ctx.save();
+  ctx.scale(quality / 512, quality / 384);
 
   ctx.fillStyle = '#E5D3B3';
   ctx.fillRect(0, 0, 512, 384);
@@ -160,6 +170,8 @@ function createFloorPlanBoardTexture(maxAniso: number): THREE.CanvasTexture {
   ctx.fillRect(gx + 100, gy + 245, 120, 44);
   ctx.fillStyle = '#059669';
   ctx.fillRect(gx + 108, gy + 18, 96, 48);
+
+  ctx.restore();
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -599,7 +611,8 @@ export function buildPurchasedFurnitureGroup(
 export function buildAllShopStations(
   mats: ShopEnvironmentMaterials,
   maxAniso: number,
-  coreTransforms?: Record<CoreStationId, StationTransform>
+  coreTransforms?: Record<CoreStationId, StationTransform>,
+  initialQuality: TextureQuality = 256
 ): {
   stations: Array<{
     id: CoreStationId;
@@ -608,6 +621,7 @@ export function buildAllShopStations(
     hitOffset: [number, number, number];
     radius: number;
   }>;
+  setTextureQuality: (quality: TextureQuality) => void;
   cleanup: () => void;
 } {
   const disposables: Array<{ dispose: () => void }> = [];
@@ -619,18 +633,15 @@ export function buildAllShopStations(
     disposables.push(m);
     return m;
   };
-  const trackTex = <T extends THREE.Texture>(t: T): T => {
-    disposables.push(t);
-    return t;
-  };
 
-  const codexTex = trackTex(createCodexPageTexture(maxAniso));
-  const blueprintTex = trackTex(createBlueprintSheetTexture(maxAniso));
-  const floorPlanTex = trackTex(createFloorPlanBoardTexture(maxAniso));
+  let currentQuality: TextureQuality = initialQuality;
+  let activeCodexTex = createCodexPageTexture(maxAniso, initialQuality);
+  let activeBlueprintTex = createBlueprintSheetTexture(maxAniso, initialQuality);
+  let activeFloorPlanTex = createFloorPlanBoardTexture(maxAniso, initialQuality);
 
-  const codexMat = trackMat(new THREE.MeshStandardMaterial({ map: codexTex, roughness: 0.85 }));
-  const bpSheetMat = trackMat(new THREE.MeshStandardMaterial({ map: blueprintTex, roughness: 0.78 }));
-  const planMat = trackMat(new THREE.MeshStandardMaterial({ map: floorPlanTex, roughness: 0.84 }));
+  const codexMat = trackMat(new THREE.MeshStandardMaterial({ map: activeCodexTex, roughness: 0.85 }));
+  const bpSheetMat = trackMat(new THREE.MeshStandardMaterial({ map: activeBlueprintTex, roughness: 0.78 }));
+  const planMat = trackMat(new THREE.MeshStandardMaterial({ map: activeFloorPlanTex, roughness: 0.84 }));
   const coalDarkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x111317, roughness: 0.94 }));
 
   const tf = (id: CoreStationId, fallbackX: number, fallbackY: number, fallbackZ: number, fallbackRot = 0) => {
@@ -1004,9 +1015,32 @@ export function buildAllShopStations(
     grp.updateMatrixWorld(true);
   }
 
+  const setTextureQuality = (quality: TextureQuality) => {
+    if (quality === currentQuality) return;
+    currentQuality = quality;
+    activeCodexTex.dispose();
+    activeBlueprintTex.dispose();
+    activeFloorPlanTex.dispose();
+
+    activeCodexTex = createCodexPageTexture(maxAniso, quality);
+    activeBlueprintTex = createBlueprintSheetTexture(maxAniso, quality);
+    activeFloorPlanTex = createFloorPlanBoardTexture(maxAniso, quality);
+
+    codexMat.map = activeCodexTex;
+    codexMat.needsUpdate = true;
+    bpSheetMat.map = activeBlueprintTex;
+    bpSheetMat.needsUpdate = true;
+    planMat.map = activeFloorPlanTex;
+    planMat.needsUpdate = true;
+  };
+
   return {
     stations,
+    setTextureQuality,
     cleanup: () => {
+      activeCodexTex.dispose();
+      activeBlueprintTex.dispose();
+      activeFloorPlanTex.dispose();
       disposables.forEach((d) => d.dispose());
     },
   };

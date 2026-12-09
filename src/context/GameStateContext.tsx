@@ -69,7 +69,7 @@ import {
   getBlueprintResearchXpCost,
 } from '../utils/progressionXp';
 
-export type TextureQuality = 'high' | 'performance';
+export type TextureQuality = 256 | 512 | 1024;
 export type TimeSpeed = 0 | 1 | 2;
 export type CustomerArchetypeClass =
   | 'Warrior'
@@ -189,6 +189,57 @@ export interface RefiningJob {
   toPurity: MaterialPurityId;
   qty: number;
   daysLeft: number;
+}
+
+export interface ActiveForgeJob {
+  id: string;
+  blueprintId: string;
+  blueprintName: string;
+  typeId: EquipmentTypeId;
+  silhouette: string;
+  tier: BlueprintTier;
+  totalSeconds: number;
+  remainingSeconds: number;
+  vaultItem: VaultGearItem;
+  fameGain: number;
+  mainXpGain: number;
+  typeXpGain: number;
+  blueprintXpGain: number;
+  newHammerTier?: number;
+  slotColors: string[];
+  slotMaterialIds: string[];
+}
+
+export interface CompletedForgePickup {
+  id: string;
+  blueprintId: string;
+  blueprintName: string;
+  typeId: EquipmentTypeId;
+  vaultItem: VaultGearItem;
+  fameGain: number;
+  mainXpGain: number;
+  typeXpGain: number;
+  blueprintXpGain: number;
+  newHammerTier?: number;
+  completedAtMs: number;
+}
+
+export interface ActiveSmeltJob {
+  id: string;
+  recipeId: string;
+  recipeName: string;
+  outputMaterialId: string;
+  outputQty: number;
+  totalSeconds: number;
+  remainingSeconds: number;
+}
+
+export interface CompletedSmeltNotice {
+  id: string;
+  recipeName: string;
+  outputMaterialId: string;
+  outputQty: number;
+  remainingNoticeSec: number;
 }
 
 export interface DailyLedgerEntry {
@@ -348,6 +399,10 @@ export interface GameState {
   dailyNpcChats: Record<string, number>;
   dailyNpcGifts: Record<string, number>;
   townNpcTrust: Record<string, number>;
+  activeForgeJob: ActiveForgeJob | null;
+  completedForgePickup: CompletedForgePickup | null;
+  activeSmeltJob: ActiveSmeltJob | null;
+  completedSmeltNotice: CompletedSmeltNotice | null;
 }
 
 export const PURITY_ORDER: MaterialPurityId[] = [
@@ -1439,7 +1494,7 @@ function loadInitialGameState(): GameState {
     dailySalesTrack: 0,
     lastLedger: null,
     ledgerHistory: [],
-    textureQuality: 'performance',
+    textureQuality: 256,
     textureQualityExplicit: false,
     shopExpansionLevel: 0,
     coreStationTransforms: { ...DEFAULT_CORE_STATION_TRANSFORMS },
@@ -1463,6 +1518,10 @@ function loadInitialGameState(): GameState {
     dailyNpcChats: {},
     dailyNpcGifts: {},
     townNpcTrust: {},
+    activeForgeJob: null,
+    completedForgePickup: null,
+    activeSmeltJob: null,
+    completedSmeltNotice: null,
   };
 
   try {
@@ -1644,10 +1703,13 @@ function loadInitialGameState(): GameState {
           dailySalesTrack: typeof parsed.dailySalesTrack === 'number' ? parsed.dailySalesTrack : 0,
           lastLedger: parsed.lastLedger ?? null,
           ledgerHistory: Array.isArray(parsed.ledgerHistory) ? parsed.ledgerHistory : [],
-          textureQuality:
-            parsed.textureQualityExplicit && parsed.textureQuality === 'high'
-              ? 'high'
-              : 'performance',
+          textureQuality: (() => {
+            if (!parsed.textureQualityExplicit) return 256;
+            const rawQ = parsed.textureQuality as unknown;
+            if (rawQ === 256 || rawQ === 512 || rawQ === 1024) return rawQ;
+            if (rawQ === 'high') return 1024;
+            return 256;
+          })(),
           textureQualityExplicit: Boolean(parsed.textureQualityExplicit),
           shopExpansionLevel:
             parsed.shopExpansionLevel === 1 || parsed.shopExpansionLevel === 2
@@ -1691,6 +1753,25 @@ function loadInitialGameState(): GameState {
             parsed.townNpcTrust && typeof parsed.townNpcTrust === 'object'
               ? parsed.townNpcTrust
               : {},
+          activeForgeJob:
+            parsed.activeForgeJob && typeof parsed.activeForgeJob.remainingSeconds === 'number'
+              ? parsed.activeForgeJob
+              : null,
+          completedForgePickup:
+            parsed.completedForgePickup && parsed.completedForgePickup.vaultItem
+              ? {
+                  ...parsed.completedForgePickup,
+                  vaultItem: hydrateVaultItem(parsed.completedForgePickup.vaultItem),
+                }
+              : null,
+          activeSmeltJob:
+            parsed.activeSmeltJob && typeof parsed.activeSmeltJob.remainingSeconds === 'number'
+              ? parsed.activeSmeltJob
+              : null,
+          completedSmeltNotice:
+            parsed.completedSmeltNotice && typeof parsed.completedSmeltNotice.outputQty === 'number'
+              ? parsed.completedSmeltNotice
+              : null,
         };
       }
     }
@@ -1731,7 +1812,7 @@ export type GameAction =
       blueprintId: string;
       typeId: EquipmentTypeId;
       consumedSlots: { materialId: string; qty: number; purity: MaterialPurityId }[];
-      consumedExtras: Record<string, number>;
+      consumedExtras: Record<string, number | { qty: number; purity?: MaterialPurityId }>;
       vaultItem: VaultGearItem;
       fameGain: number;
       mainXpGain: number;
@@ -1809,7 +1890,25 @@ export type GameAction =
   | { type: 'REFRESH_HIRE_POOL'; costGold: number }
   | { type: 'MERGE_ENCHANTMENT_GEMS'; gemId: string; level: 1 | 2 | 3 }
   | { type: 'SOCKET_GEAR_GEM'; gearId: string; slotIndex: number; gemId: string; level: GemLevel }
-  | { type: 'REMOVE_GEAR_GEM'; gearId: string; slotIndex: number };
+  | { type: 'REMOVE_GEAR_GEM'; gearId: string; slotIndex: number }
+  | {
+      type: 'START_FORGE_JOB';
+      job: ActiveForgeJob;
+      consumedSlots: { materialId: string; qty: number; purity: MaterialPurityId }[];
+      consumedExtras: Record<string, number | { qty: number; purity?: MaterialPurityId }>;
+    }
+  | {
+      type: 'COLLECT_FORGED_ITEM';
+      target: 'storage' | 'shelf';
+      furnitureId?: string;
+      slotIndex?: number;
+    }
+  | {
+      type: 'START_SMELT_JOB';
+      job: ActiveSmeltJob;
+    }
+  | { type: 'TICK_CRAFT_JOBS'; deltaSeconds: number }
+  | { type: 'DISMISS_SMELT_NOTICE' };
 
 function computeResearchEffortPerDay(state: GameState, synergies: WorkshopSynergies): number {
   const baseEffort = 18;
@@ -2299,8 +2398,10 @@ function gameReducer(state: GameState, action: GameAction): GameState {
             return state;
           }
         }
-        for (const [matId, qty] of Object.entries(action.consumedExtras)) {
-          if (!consumeMaterialUnits(nextMaterials, nextPurities, matId, qty)) {
+        for (const [matId, entry] of Object.entries(action.consumedExtras)) {
+          const qty = typeof entry === 'number' ? entry : entry.qty;
+          const purity = typeof entry === 'number' ? undefined : entry.purity;
+          if (!consumeMaterialUnits(nextMaterials, nextPurities, matId, qty, purity)) {
             return state;
           }
         }
@@ -2356,6 +2457,264 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         },
       };
     }
+
+    case 'START_FORGE_JOB': {
+      if (state.activeForgeJob || state.completedForgePickup) return state;
+      const nextMaterials = { ...state.materials };
+      const nextPurities = { ...state.materialPurities };
+
+      for (const slot of action.consumedSlots) {
+        if (
+          !consumeMaterialUnits(
+            nextMaterials,
+            nextPurities,
+            slot.materialId,
+            slot.qty,
+            slot.purity
+          )
+        ) {
+          return state;
+        }
+      }
+      for (const [matId, entry] of Object.entries(action.consumedExtras)) {
+        const qty = typeof entry === 'number' ? entry : entry.qty;
+        const purity = typeof entry === 'number' ? undefined : entry.purity;
+        if (!consumeMaterialUnits(nextMaterials, nextPurities, matId, qty, purity)) {
+          return state;
+        }
+      }
+
+      const nextVaultBase = state.gearVault.map((g) => {
+        if (g.typeId === 'forge_hammers' && g.assignedToWorkerId) {
+          return { ...g, durability: Math.max(0, g.durability - 4) };
+        }
+        return g;
+      });
+
+      return {
+        ...state,
+        materials: nextMaterials,
+        materialPurities: nextPurities,
+        gearVault: nextVaultBase,
+        activeForgeJob: action.job,
+      };
+    }
+
+    case 'COLLECT_FORGED_ITEM': {
+      const pickup = state.completedForgePickup;
+      if (!pickup) return state;
+
+      const xpApplied = applyProgressionXpGain(state.xp, {
+        typeId: pickup.typeId,
+        blueprintId: pickup.blueprintId,
+        mainRawXp: pickup.mainXpGain,
+        typeRawXp: pickup.typeXpGain,
+        blueprintRawXp: pickup.blueprintXpGain,
+      });
+
+      const forgedOrder =
+        pickup.vaultItem.qualityClass !== 'Ruined'
+          ? getQualityTierOrder(pickup.vaultItem.qualityClass)
+          : 0;
+      const nextForgedMax =
+        forgedOrder > 0
+          ? {
+              ...state.forgedBlueprintMaxQuality,
+              [pickup.blueprintId]: Math.max(
+                state.forgedBlueprintMaxQuality[pickup.blueprintId] ?? 0,
+                forgedOrder
+              ),
+            }
+          : state.forgedBlueprintMaxQuality;
+
+      const nextGuildXp = state.guildXp + 14;
+      let nextFurniture = state.shopFurniture;
+      let stockedOnShelf = false;
+
+      if (action.target === 'shelf') {
+        let targetFurnId = action.furnitureId;
+        let targetSlotIdx = action.slotIndex;
+
+        if (!targetFurnId || targetSlotIdx === undefined) {
+          for (const f of state.shopFurniture) {
+            if (f.slotCapacity <= 0) continue;
+            const emptyIdx = Array.from({ length: f.slotCapacity }, (_, i) => i).find(
+              (i) => !(f.displayedGearIds[i] ?? '')
+            );
+            if (emptyIdx !== undefined) {
+              targetFurnId = f.id;
+              targetSlotIdx = emptyIdx;
+              break;
+            }
+          }
+        }
+
+        if (targetFurnId && targetSlotIdx !== undefined) {
+          nextFurniture = state.shopFurniture.map((f) => {
+            if (f.id !== targetFurnId) return f;
+            const slots = Array.from(
+              { length: f.slotCapacity },
+              (_, idx) => f.displayedGearIds[idx] ?? ''
+            );
+            if (targetSlotIdx! >= 0 && targetSlotIdx! < f.slotCapacity) {
+              slots[targetSlotIdx!] = pickup.vaultItem.id;
+              stockedOnShelf = true;
+            }
+            return { ...f, displayedGearIds: slots };
+          });
+        }
+      }
+
+      const displayedSet = new Set(
+        nextFurniture.flatMap((f) => f.displayedGearIds).filter(Boolean)
+      );
+      const insertedItem: VaultGearItem = {
+        ...pickup.vaultItem,
+        stockedOnShelf: stockedOnShelf || displayedSet.has(pickup.vaultItem.id),
+      };
+      const nextVault = [insertedItem, ...state.gearVault].map((g) => ({
+        ...g,
+        stockedOnShelf: displayedSet.has(g.id),
+      }));
+
+      return {
+        ...state,
+        fame: state.fame + pickup.fameGain,
+        guildXp: nextGuildXp,
+        guildLevel: getGuildLevelFromXp(nextGuildXp),
+        forgedBlueprintMaxQuality: nextForgedMax,
+        gearVault: nextVault,
+        shopFurniture: nextFurniture,
+        completedForgePickup: null,
+        xp: {
+          ...xpApplied.nextXp,
+          hammerTier: Math.max(
+            state.xp.hammerTier,
+            pickup.newHammerTier ? Math.min(10, pickup.newHammerTier) : state.xp.hammerTier
+          ),
+        },
+      };
+    }
+
+    case 'START_SMELT_JOB': {
+      if (state.activeSmeltJob) return state;
+      const recipe = ALLOY_RECIPES.find((r) => r.id === action.job.recipeId);
+      if (!recipe) return state;
+
+      const cruciblePower = state.workshopStations.reduce((acc, s) => {
+        if (s.type === 'crucible') return acc + 2;
+        if (s.type === 'furnace') return acc + 1;
+        return acc;
+      }, 0);
+      if (cruciblePower < recipe.minFurnaceTier) return state;
+
+      const nextMaterials = { ...state.materials };
+      const nextPurities = { ...state.materialPurities };
+
+      for (const req of recipe.inputRequirements) {
+        if (!consumeMaterialUnits(nextMaterials, nextPurities, req.materialId, req.qty)) {
+          return state;
+        }
+      }
+      if (recipe.fluxMaterialId) {
+        if (!consumeMaterialUnits(nextMaterials, nextPurities, recipe.fluxMaterialId, 1)) {
+          return state;
+        }
+      }
+      if (!consumeMaterialUnits(nextMaterials, nextPurities, recipe.fuelMaterialId, 1)) {
+        return state;
+      }
+
+      return {
+        ...state,
+        materials: nextMaterials,
+        materialPurities: nextPurities,
+        activeSmeltJob: action.job,
+        completedSmeltNotice: null,
+      };
+    }
+
+    case 'TICK_CRAFT_JOBS': {
+      const hasAny =
+        Boolean(state.activeForgeJob) ||
+        Boolean(state.activeSmeltJob) ||
+        Boolean(state.completedSmeltNotice);
+      if (!hasAny) return state;
+
+      const dt = Math.max(1, action.deltaSeconds);
+      let nextForge = state.activeForgeJob;
+      let nextPickup = state.completedForgePickup;
+      let nextSmelt = state.activeSmeltJob;
+      let nextSmeltNotice = state.completedSmeltNotice;
+      let nextMaterials = state.materials;
+      let nextPurities = state.materialPurities;
+
+      if (nextForge) {
+        const rem = nextForge.remainingSeconds - dt;
+        if (rem <= 0) {
+          nextPickup = {
+            id: nextForge.id,
+            blueprintId: nextForge.blueprintId,
+            blueprintName: nextForge.blueprintName,
+            typeId: nextForge.typeId,
+            vaultItem: nextForge.vaultItem,
+            fameGain: nextForge.fameGain,
+            mainXpGain: nextForge.mainXpGain,
+            typeXpGain: nextForge.typeXpGain,
+            blueprintXpGain: nextForge.blueprintXpGain,
+            newHammerTier: nextForge.newHammerTier,
+            completedAtMs: Date.now(),
+          };
+          nextForge = null;
+        } else {
+          nextForge = { ...nextForge, remainingSeconds: rem };
+        }
+      }
+
+      if (nextSmeltNotice) {
+        const remNotice = nextSmeltNotice.remainingNoticeSec - 1;
+        nextSmeltNotice =
+          remNotice <= 0 ? null : { ...nextSmeltNotice, remainingNoticeSec: remNotice };
+      }
+
+      if (nextSmelt) {
+        const rem = nextSmelt.remainingSeconds - dt;
+        if (rem <= 0) {
+          nextMaterials = { ...state.materials };
+          nextPurities = { ...state.materialPurities };
+          addMaterialUnits(
+            nextMaterials,
+            nextPurities,
+            nextSmelt.outputMaterialId,
+            nextSmelt.outputQty,
+            'Standard'
+          );
+          nextSmeltNotice = {
+            id: nextSmelt.id,
+            recipeName: nextSmelt.recipeName,
+            outputMaterialId: nextSmelt.outputMaterialId,
+            outputQty: nextSmelt.outputQty,
+            remainingNoticeSec: 14,
+          };
+          nextSmelt = null;
+        } else {
+          nextSmelt = { ...nextSmelt, remainingSeconds: rem };
+        }
+      }
+
+      return {
+        ...state,
+        materials: nextMaterials,
+        materialPurities: nextPurities,
+        activeForgeJob: nextForge,
+        completedForgePickup: nextPickup,
+        activeSmeltJob: nextSmelt,
+        completedSmeltNotice: nextSmeltNotice,
+      };
+    }
+
+    case 'DISMISS_SMELT_NOTICE':
+      return state.completedSmeltNotice ? { ...state, completedSmeltNotice: null } : state;
 
     case 'SELL_VAULT_GEAR': {
       const target = state.gearVault.find((g) => g.id === action.gearId);
@@ -3679,6 +4038,18 @@ interface GameStateContextValue {
     level: GemLevel
   ) => { ok: boolean; message: string };
   removeGearGem: (gearId: string, slotIndex: number) => { ok: boolean; message: string };
+  startForgeJob: (
+    job: ActiveForgeJob,
+    consumedSlots: { materialId: string; qty: number; purity: MaterialPurityId }[],
+    consumedExtras: Record<string, number | { qty: number; purity?: MaterialPurityId }>
+  ) => { ok: boolean; message: string };
+  collectForgedItem: (
+    target: 'storage' | 'shelf',
+    furnitureId?: string,
+    slotIndex?: number
+  ) => { ok: boolean; message: string };
+  startSmeltJob: (recipeId: string, totalSeconds: number) => { ok: boolean; message: string };
+  dismissSmeltNotice: () => void;
 }
 
 const GameStateContext = createContext<GameStateContextValue | null>(null);
@@ -3702,6 +4073,18 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [state.timeSpeed]);
+
+  // Real-time furnace crafting & smelting job countdown (runs even if shop clock is paused; 2x speeds it up)
+  const hasActiveCraftJobs = Boolean(
+    state.activeForgeJob || state.activeSmeltJob || state.completedSmeltNotice
+  );
+  useEffect(() => {
+    if (!hasActiveCraftJobs) return;
+    const timer = window.setInterval(() => {
+      dispatch({ type: 'TICK_CRAFT_JOBS', deltaSeconds: Math.max(1, state.timeSpeed) });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [hasActiveCraftJobs, state.timeSpeed]);
 
   const synergies = useMemo(
     () =>
@@ -4009,6 +4392,95 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
           message: `Extracted Lv ${removed.level} ${gemName} from ${item.name} back into your gem satchel.`,
         };
       },
+      startForgeJob: (job, consumedSlots, consumedExtras) => {
+        if (state.activeForgeJob) {
+          return {
+            ok: false,
+            message: `Furnace is busy forging ${state.activeForgeJob.blueprintName} (${Math.ceil(state.activeForgeJob.remainingSeconds)}s left).`,
+          };
+        }
+        if (state.completedForgePickup) {
+          return {
+            ok: false,
+            message: `Collect finished ${state.completedForgePickup.vaultItem.name} from the workstation first!`,
+          };
+        }
+        dispatch({ type: 'START_FORGE_JOB', job, consumedSlots, consumedExtras });
+        return {
+          ok: true,
+          message: `Started forging ${job.blueprintName} (${job.totalSeconds}s).`,
+        };
+      },
+      collectForgedItem: (target, furnitureId, slotIndex) => {
+        const pickup = state.completedForgePickup;
+        if (!pickup) {
+          return { ok: false, message: 'No finished forged item waiting on the workstation.' };
+        }
+        dispatch({ type: 'COLLECT_FORGED_ITEM', target, furnitureId, slotIndex });
+        return {
+          ok: true,
+          message:
+            target === 'shelf'
+              ? `Placed ${pickup.vaultItem.name} onto your shop display shelf (+6% Shop Traffic)!`
+              : `Stored ${pickup.vaultItem.name} in your Finished Gear Vault!`,
+        };
+      },
+      startSmeltJob: (recipeId, totalSeconds) => {
+        if (state.activeSmeltJob) {
+          return {
+            ok: false,
+            message: `Crucible is already smelting ${state.activeSmeltJob.recipeName} (${Math.ceil(state.activeSmeltJob.remainingSeconds)}s left).`,
+          };
+        }
+        const recipe = ALLOY_RECIPES.find((r) => r.id === recipeId);
+        if (!recipe) return { ok: false, message: 'Unknown alloy recipe.' };
+        const cruciblePower = state.workshopStations.reduce((acc, s) => {
+          if (s.type === 'crucible') return acc + 2;
+          if (s.type === 'furnace') return acc + 1;
+          return acc;
+        }, 0);
+        if (cruciblePower < recipe.minFurnaceTier) {
+          return {
+            ok: false,
+            message: `Requires Furnace/Crucible capacity ${recipe.minFurnaceTier}+ (current: ${cruciblePower}).`,
+          };
+        }
+        for (const req of recipe.inputRequirements) {
+          if ((state.materials[req.materialId] ?? 0) < req.qty) {
+            const mat = MATERIALS.find((m) => m.id === req.materialId);
+            return {
+              ok: false,
+              message: `Missing ${req.qty}× ${mat?.name ?? req.materialId} in Material Silo.`,
+            };
+          }
+        }
+        if (recipe.fluxMaterialId && (state.materials[recipe.fluxMaterialId] ?? 0) < 1) {
+          const mat = MATERIALS.find((m) => m.id === recipe.fluxMaterialId);
+          return { ok: false, message: `Missing 1× ${mat?.name ?? recipe.fluxMaterialId}.` };
+        }
+        if ((state.materials[recipe.fuelMaterialId] ?? 0) < 1) {
+          const mat = MATERIALS.find((m) => m.id === recipe.fuelMaterialId);
+          return { ok: false, message: `Missing 1× ${mat?.name ?? recipe.fuelMaterialId}.` };
+        }
+        const safeSec = Math.max(4, Math.round(totalSeconds));
+        dispatch({
+          type: 'START_SMELT_JOB',
+          job: {
+            id: `smelt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+            recipeId: recipe.id,
+            recipeName: recipe.name,
+            outputMaterialId: recipe.outputMaterialId,
+            outputQty: recipe.outputQty,
+            totalSeconds: safeSec,
+            remainingSeconds: safeSec,
+          },
+        });
+        return {
+          ok: true,
+          message: `Crucible started smelting +${recipe.outputQty}× ${recipe.name} (${safeSec}s).`,
+        };
+      },
+      dismissSmeltNotice: () => dispatch({ type: 'DISMISS_SMELT_NOTICE' }),
     };
   }, [
     state,

@@ -13,6 +13,7 @@ import {
   Scale,
   Search,
   Sparkles,
+  Timer,
   Waves,
 } from 'lucide-react';
 import { EquipmentSvg } from '../components/EquipmentSvg';
@@ -20,6 +21,7 @@ import { MaterialIconSvg } from '../components/MaterialIconSvg';
 import {
   checkBlueprintResearchPrereqs,
   useGameState,
+  type ActiveForgeJob,
   type VaultGearItem,
 } from '../context/GameStateContext';
 import { ALL_BLUEPRINTS, EQUIPMENT_TYPES } from '../data/blueprints';
@@ -34,9 +36,12 @@ import type {
   MaterialPurityId,
 } from '../types/wiki';
 import {
+  computeForgeDurationEstimate,
   computeForgeProjection,
+  computeSmeltDurationEstimate,
   computeWorkshopLuck,
   executeSimulatedForge,
+  formatCraftDuration,
   getQualityTierOrder,
   getSlotSocketBadge,
   isGemVesselAccessory,
@@ -57,6 +62,8 @@ import {
 
 interface ForgeSandboxViewProps {
   initialBlueprint?: Blueprint | null;
+  initialTab?: 'bench' | 'crucible';
+  onRequestClose?: () => void;
 }
 
 const CRAFT_MATERIALS = MATERIALS.filter((m) => m.family !== 'Forge Fuels & Fluxes');
@@ -630,14 +637,20 @@ function MaterialVisualPicker({
   );
 }
 
-export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
+export function ForgeSandboxView({
+  initialBlueprint,
+  initialTab,
+  onRequestClose,
+}: ForgeSandboxViewProps) {
   const {
     state,
     synergies,
     activeMarketEventSpec,
-    dispatch,
     startResearch,
-    smeltAlloy,
+    startForgeJob,
+    collectForgedItem,
+    startSmeltJob,
+    dismissSmeltNotice,
   } = useGameState();
 
   const defaultBp =
@@ -645,7 +658,7 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
     ALL_BLUEPRINTS.find((b) => b.isStarter && b.typeId === 'daggers') ??
     ALL_BLUEPRINTS[0];
 
-  const [activeTab, setActiveTab] = useState<'bench' | 'crucible'>('bench');
+  const [activeTab, setActiveTab] = useState<'bench' | 'crucible'>(initialTab ?? 'bench');
   const [siloSearch, setSiloSearch] = useState<string>('');
   const [siloFamily, setSiloFamily] = useState<'All' | MaterialFamily>('All');
   const [freeTestMode, setFreeTestMode] = useState<boolean>(false);
@@ -654,8 +667,11 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
   const [slots, setSlots] = useState<SlotSelection[]>(() => defaultSlotsForBlueprint(defaultBp));
 
   const [fuelId, setFuelId] = useState<string>('wood_charcoal');
+  const [fuelPurity, setFuelPurity] = useState<MaterialPurityId>('Standard');
   const [fluxId, setFluxId] = useState<string>('limestone_flux');
+  const [fluxPurity, setFluxPurity] = useState<MaterialPurityId>('Standard');
   const [quenchId, setQuenchId] = useState<string>('cold_brine');
+  const [quenchPurity, setQuenchPurity] = useState<MaterialPurityId>('Standard');
 
   // Sandbox sliders (used when freeTestMode === true)
   const [sandboxMainXp, setSandboxMainXp] = useState<number>(48);
@@ -668,6 +684,12 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
   const [activeRiskIds, setActiveRiskIds] = useState<string[]>([]);
   const [lastOutcome, setLastOutcome] = useState<SimulatedForgeOutcome | null>(null);
   const [forgeStatusMsg, setForgeStatusMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
 
   useEffect(() => {
     if (initialBlueprint) {
@@ -768,6 +790,22 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
     }
   }, [freeTestMode, slots, blueprint.slotSpecs, getMaterialOwnedQty]);
 
+  const pickBestOwnedPurity = useCallback(
+    (buckets?: Partial<Record<MaterialPurityId, number>>, fallback: MaterialPurityId = 'Standard'): MaterialPurityId => {
+      if (!buckets) return fallback;
+      const order: MaterialPurityId[] = [
+        'Standard',
+        'Impure',
+        'Cracked',
+        'Pure',
+        'Radiant',
+        'Primordial',
+      ];
+      return order.find((pid) => (buckets[pid] ?? 0) > 0) ?? fallback;
+    },
+    []
+  );
+
   useEffect(() => {
     if (freeTestMode) return;
     if (getMaterialOwnedQty(fuelId) <= 0 && selectableFuels.length > 0) {
@@ -777,10 +815,28 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
 
   useEffect(() => {
     if (freeTestMode) return;
+    const buckets = state.materialPurities[fuelId];
+    if (getMaterialOwnedQty(fuelId) > 0 && (buckets?.[fuelPurity] ?? 0) <= 0) {
+      const next = pickBestOwnedPurity(buckets, fuelPurity);
+      if (next !== fuelPurity) setFuelPurity(next);
+    }
+  }, [freeTestMode, fuelId, fuelPurity, state.materialPurities, getMaterialOwnedQty, pickBestOwnedPurity]);
+
+  useEffect(() => {
+    if (freeTestMode) return;
     if (fluxId !== 'none' && getMaterialOwnedQty(fluxId) <= 0) {
       setFluxId(selectableFluxes[0]?.id ?? 'none');
     }
   }, [freeTestMode, fluxId, selectableFluxes, getMaterialOwnedQty]);
+
+  useEffect(() => {
+    if (freeTestMode || fluxId === 'none') return;
+    const buckets = state.materialPurities[fluxId];
+    if (getMaterialOwnedQty(fluxId) > 0 && (buckets?.[fluxPurity] ?? 0) <= 0) {
+      const next = pickBestOwnedPurity(buckets, fluxPurity);
+      if (next !== fluxPurity) setFluxPurity(next);
+    }
+  }, [freeTestMode, fluxId, fluxPurity, state.materialPurities, getMaterialOwnedQty, pickBestOwnedPurity]);
 
   useEffect(() => {
     if (freeTestMode) return;
@@ -788,6 +844,15 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
       setQuenchId(selectableQuenches[0]?.id ?? 'none');
     }
   }, [freeTestMode, quenchId, selectableQuenches, getMaterialOwnedQty]);
+
+  useEffect(() => {
+    if (freeTestMode || quenchId === 'none') return;
+    const buckets = state.materialPurities[quenchId];
+    if (getMaterialOwnedQty(quenchId) > 0 && (buckets?.[quenchPurity] ?? 0) <= 0) {
+      const next = pickBestOwnedPurity(buckets, quenchPurity);
+      if (next !== quenchPurity) setQuenchPurity(next);
+    }
+  }, [freeTestMode, quenchId, quenchPurity, state.materialPurities, getMaterialOwnedQty, pickBestOwnedPurity]);
 
   const fuel = useMemo(
     () => HEARTH_FUELS.find((f) => f.id === fuelId) ?? HEARTH_FUELS[0],
@@ -943,6 +1008,9 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
       displayBonus,
       guildBonus,
       quenchId: quench?.id ?? null,
+      fuelPurity,
+      fluxPurity: flux ? fluxPurity : undefined,
+      quenchPurity: quench ? quenchPurity : undefined,
       activeRiskIds,
     });
   }, [
@@ -952,6 +1020,10 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
     state.guildStandings,
     state.fame,
     quench?.id,
+    flux,
+    fuelPurity,
+    fluxPurity,
+    quenchPurity,
     activeRiskIds,
   ]);
 
@@ -963,8 +1035,11 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
         blueprint,
         slots,
         fuel,
+        fuelPurity,
         flux,
+        fluxPurity: flux ? fluxPurity : undefined,
         quench,
+        quenchPurity: quench ? quenchPurity : undefined,
         workshopSynergies: {
           heatRetentionPct: synergies.heatRetentionPct,
           temperPrecisionPct: synergies.temperPrecisionPct,
@@ -984,8 +1059,11 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
       blueprint,
       slots,
       fuel,
+      fuelPurity,
       flux,
+      fluxPurity,
       quench,
+      quenchPurity,
       synergies,
       blacksmithBonus,
       activeMarketEventSpec,
@@ -999,13 +1077,64 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
     ]
   );
 
+  const forgeDuration = useMemo(
+    () =>
+      computeForgeDurationEstimate({
+        blueprint,
+        slots,
+        fuel,
+        fuelPurity,
+        flux,
+        fluxPurity: flux ? fluxPurity : undefined,
+        quench,
+        quenchPurity: quench ? quenchPurity : undefined,
+        activeRiskIds,
+        mainXp: activeMainXp,
+        typeXp: activeTypeXp,
+        blueprintXp: activeBlueprintXp,
+        blacksmithCraftingSpeedPct: blacksmithBonus.craftingSpeedPct,
+      }),
+    [
+      blueprint,
+      slots,
+      fuel,
+      fuelPurity,
+      flux,
+      fluxPurity,
+      quench,
+      quenchPurity,
+      activeRiskIds,
+      activeMainXp,
+      activeTypeXp,
+      activeBlueprintXp,
+      blacksmithBonus.craftingSpeedPct,
+    ]
+  );
+
   const handleQuickResearch = () => {
     const res = startResearch(blueprint.id);
     setForgeStatusMsg(res.message);
   };
 
+  const isWorkshopForgeBusy =
+    !freeTestMode && Boolean(state.activeForgeJob || state.completedForgePickup);
+
   const handleStrikeAnvil = () => {
     if (!freeTestMode) {
+      if (state.activeForgeJob) {
+        setForgeStatusMsg(
+          `Furnace is busy forging ${state.activeForgeJob.blueprintName} (${formatCraftDuration(
+            state.activeForgeJob.remainingSeconds
+          )} left). You can browse blueprints, but cannot start another forge yet.`
+        );
+        return;
+      }
+      if (state.completedForgePickup) {
+        setForgeStatusMsg(
+          `Finished ${state.completedForgePickup.vaultItem.name} is waiting at the furnace workstation — store it or place it on a shelf first.`
+        );
+        return;
+      }
       if (!isBlueprintUnlocked) {
         setForgeStatusMsg(
           `${blueprint.name} is still locked! Start research or switch to Sandbox Free-Test Mode.`
@@ -1026,8 +1155,11 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
       blueprint,
       slots,
       fuel,
+      fuelPurity,
       flux,
+      fluxPurity: flux ? fluxPurity : undefined,
       quench,
+      quenchPurity: quench ? quenchPurity : undefined,
       workshopSynergies: {
         heatRetentionPct: synergies.heatRetentionPct,
         temperPrecisionPct: synergies.temperPrecisionPct,
@@ -1043,7 +1175,6 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
       executionSkill,
       luck: activeLuck,
     });
-    setLastOutcome(result);
 
     if (!freeTestMode) {
       const topOffer = Math.max(...result.buyerValuations.map((b) => b.offerGold));
@@ -1084,9 +1215,11 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
         qty: blueprint.slotQuantities[idx] ?? 1,
         purity: s.purity,
       }));
-      const consumedExtras: Record<string, number> = { [fuel.id]: consumableUnits };
-      if (flux) consumedExtras[flux.id] = 1;
-      if (quench) consumedExtras[quench.id] = 1;
+      const consumedExtras: Record<string, { qty: number; purity?: MaterialPurityId }> = {
+        [fuel.id]: { qty: consumableUnits, purity: fuelPurity },
+      };
+      if (flux) consumedExtras[flux.id] = { qty: 1, purity: fluxPurity };
+      if (quench) consumedExtras[quench.id] = { qty: 1, purity: quenchPurity };
 
       const rawXp = computeForgeRawXp({
         difficulty: blueprint.difficulty,
@@ -1094,25 +1227,32 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
         isRuined: result.qualityClass === 'Ruined',
       });
 
-      dispatch({
-        type: 'RECORD_FORGE',
+      const job: ActiveForgeJob = {
+        id: `fjob_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
         blueprintId: blueprint.id,
+        blueprintName: blueprint.name,
         typeId: blueprint.typeId,
-        consumedSlots,
-        consumedExtras,
+        silhouette: blueprint.silhouette,
+        tier: blueprint.tier,
+        totalSeconds: forgeDuration.totalSeconds,
+        remainingSeconds: forgeDuration.totalSeconds,
         vaultItem: newVaultItem,
         fameGain: result.fameGain,
         mainXpGain: rawXp.mainRawXp,
         typeXpGain: rawXp.typeRawXp,
         blueprintXpGain: rawXp.blueprintRawXp,
         newHammerTier: forgedHammerTier,
-        freeTestMode: false,
-      });
+        slotColors: slots.map((s) => s.material.colorHex),
+        slotMaterialIds: slots.map((s) => s.material.id),
+      };
 
-      setForgeStatusMsg(
-        `Stored ${newVaultItem.name} in your Finished Gear Vault! (+${result.fameGain} Fame · Vault total: ${state.gearVault.length + 1})`
-      );
+      const res = startForgeJob(job, consumedSlots, consumedExtras);
+      setForgeStatusMsg(res.message);
+      if (res.ok) {
+        onRequestClose?.();
+      }
     } else {
+      setLastOutcome(result);
       setForgeStatusMsg('Sandbox Free-Test roll complete (no materials spent, not saved to Vault).');
     }
   };
@@ -1311,6 +1451,54 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
               </div>
             </div>
 
+            {state.activeSmeltJob && (
+              <div className="rounded-xl border border-amber-400/45 bg-[#1C160C] p-3.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 font-semibold text-amber-300">
+                    <Timer className="w-4 h-4 animate-pulse" />
+                    <span>
+                      Crucible Smelting +{state.activeSmeltJob.outputQty}× {state.activeSmeltJob.recipeName}
+                    </span>
+                  </div>
+                  <span className="font-mono tabular-nums font-bold text-amber-200">
+                    {formatCraftDuration(state.activeSmeltJob.remainingSeconds)} left
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-[#0B0D11] overflow-hidden">
+                  <div
+                    className="h-full bg-amber-400 transition-all"
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.round(
+                          ((state.activeSmeltJob.totalSeconds - state.activeSmeltJob.remainingSeconds) /
+                            Math.max(1, state.activeSmeltJob.totalSeconds)) *
+                            100
+                        )
+                      )}%`,
+                    }}
+                  />
+                </div>
+                <div className="text-[11px] text-stone-400">
+                  Crucible is busy on the furnace workstation — you can inspect recipes, but cannot start another alloy smelt until finished.
+                </div>
+              </div>
+            )}
+
+            {state.completedSmeltNotice && (
+              <div className="rounded-xl border border-emerald-500/45 bg-[#102119] px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs text-emerald-200">
+                <span>
+                  Finished smelting <strong>+{state.completedSmeltNotice.outputQty}× {state.completedSmeltNotice.recipeName}</strong> — deposited into your Workshop Silo!
+                </span>
+                <button
+                  onClick={dismissSmeltNotice}
+                  className="text-[11px] font-mono text-emerald-300 hover:text-white cursor-pointer shrink-0"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
             <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">
               {ALLOY_RECIPES.map((rec) => {
                 const outputMat = MATERIALS.find((m) => m.id === rec.outputMaterialId);
@@ -1335,7 +1523,14 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                 const hasFuel = fuelOwned >= 1;
                 const hasFlux = !rec.fluxMaterialId || fluxOwned >= 1;
                 const hasCapacity = cruciblePower >= rec.minFurnaceTier;
-                const canSmelt = hasInputs && hasFuel && hasFlux && hasCapacity;
+                const canSmelt =
+                  !state.activeSmeltJob && hasInputs && hasFuel && hasFlux && hasCapacity;
+                const smeltEst = computeSmeltDurationEstimate({
+                  recipe: rec,
+                  fuel: fuelMat ?? null,
+                  mainXp: state.xp.mainXp,
+                  cruciblePower,
+                });
 
                 return (
                   <div
@@ -1359,9 +1554,15 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                             </div>
                           </div>
                         </div>
-                        <span className="font-mono text-xs font-semibold text-amber-300 shrink-0 tabular-nums">
-                          +{rec.outputQty}×
-                        </span>
+                        <div className="text-right shrink-0">
+                          <div className="font-mono text-xs font-semibold text-amber-300 tabular-nums">
+                            +{rec.outputQty}×
+                          </div>
+                          <div className="font-mono text-[10px] text-sky-300 tabular-nums inline-flex items-center gap-1">
+                            <Timer className="w-3 h-3" />
+                            <span>~{formatCraftDuration(smeltEst.totalSeconds)}</span>
+                          </div>
+                        </div>
                       </div>
 
                       {/* Input Ingredients */}
@@ -1436,17 +1637,25 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                     </div>
 
                     <button
+                      disabled={Boolean(state.activeSmeltJob)}
                       onClick={() => {
-                        const res = smeltAlloy(rec.id);
+                        const res = startSmeltJob(rec.id, smeltEst.totalSeconds);
                         setForgeStatusMsg(res.message);
+                        if (res.ok) {
+                          onRequestClose?.();
+                        }
                       }}
-                      className={`w-full py-2 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                        canSmelt
-                          ? 'bg-amber-500 hover:bg-amber-400 text-[#0B0D11]'
-                          : 'bg-[#12151C] border border-slate-400/20 text-stone-300 hover:border-amber-500/40'
+                      className={`w-full py-2 px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                        state.activeSmeltJob
+                          ? 'bg-[#12151C] border border-slate-400/20 text-stone-500 cursor-not-allowed'
+                          : canSmelt
+                          ? 'bg-amber-500 hover:bg-amber-400 text-[#0B0D11] cursor-pointer'
+                          : 'bg-[#12151C] border border-slate-400/20 text-stone-300 hover:border-amber-500/40 cursor-pointer'
                       }`}
                     >
-                      Smelt +{rec.outputQty}× {rec.name}
+                      {state.activeSmeltJob
+                        ? `Crucible Busy (${formatCraftDuration(state.activeSmeltJob.remainingSeconds)})`
+                        : `Smelt +${rec.outputQty}× ${rec.name} (${formatCraftDuration(smeltEst.totalSeconds)})`}
                     </button>
                   </div>
                 );
@@ -1776,119 +1985,255 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
               })}
 
               {/* Separate 1: Hearth Fuel */}
-              <div className="grid sm:grid-cols-12 gap-2.5 items-center rounded-lg bg-[#181C24] border border-orange-500/25 p-3">
-                <div className="sm:col-span-4 flex items-center gap-2.5">
-                  <MaterialIconSvg material={fuel} className="w-9 h-9 shrink-0" />
-                  <div>
-                    <div className="flex items-center gap-1 text-xs font-semibold text-orange-300">
-                      <Flame className="w-3.5 h-3.5" />
-                      <span>Hearth Fuel</span>
+              {(() => {
+                const fuelOwnedTotal = getMaterialOwnedQty(fuel.id);
+                const fuelPurityOwned = state.materialPurities[fuel.id]?.[fuelPurity] ?? 0;
+                const fuelHint: Record<MaterialPurityId, string> = {
+                  Cracked: '-6° Heat · +4% Slag · +10% Time',
+                  Impure: '-3° Heat · +2% Slag · +5% Time',
+                  Standard: 'Baseline Heat & Burn',
+                  Pure: '+5° Heat · -2% Slag · -6% Time',
+                  Radiant: '+10° Heat · -4% Slag · -12% Time',
+                  Primordial: '+16° Heat · -6% Slag · -18% Time',
+                };
+                return (
+                  <div className="grid sm:grid-cols-12 gap-2.5 items-center rounded-lg bg-[#181C24] border border-orange-500/25 p-3">
+                    <div className="sm:col-span-3 flex items-center gap-2.5">
+                      <MaterialIconSvg material={fuel} className="w-9 h-9 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1 text-xs font-semibold text-orange-300">
+                          <Flame className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">Hearth Fuel</span>
+                        </div>
+                        <div className="text-[11px] text-stone-400">
+                          Needs {consumableUnits}× {!freeTestMode && `(Own ${fuelOwnedTotal})`}
+                        </div>
+                      </div>
                     </div>
-                    <div className="text-[11px] text-stone-400">
-                      Needs {consumableUnits}× {!freeTestMode && `(Own ${getMaterialOwnedQty(fuel.id)})`}
+                    <div className="sm:col-span-5">
+                      <MaterialVisualPicker
+                        selectedMaterial={
+                          freeTestMode || selectableFuels.some((f) => f.id === fuel.id)
+                            ? fuel
+                            : selectableFuels[0] ?? null
+                        }
+                        selectedValueId={fuelId}
+                        materials={selectableFuels}
+                        getOwnedQty={getMaterialOwnedQty}
+                        freeTestMode={freeTestMode}
+                        onSelect={setFuelId}
+                        emptyLabel="No Hearth Fuel owned in Silo"
+                        searchPlaceholder="Search hearth fuel..."
+                      />
+                    </div>
+                    <div className="sm:col-span-4">
+                      <select
+                        value={fuelPurity}
+                        onChange={(e) => setFuelPurity(e.target.value as MaterialPurityId)}
+                        className="w-full px-2.5 py-1.5 min-h-[40px] rounded-md bg-[#0B0D11] border border-slate-400/20 text-xs text-stone-100 focus:outline-none focus:border-amber-500/60"
+                        aria-label="Hearth Fuel Quality"
+                      >
+                        {PURITY_TIERS.map((p) => {
+                          const pCnt = state.materialPurities[fuel.id]?.[p.id] ?? 0;
+                          return (
+                            <option key={p.id} value={p.id}>
+                              Q{p.grade} {p.id} ({fuelHint[p.id]}){!freeTestMode && pCnt > 0 ? ` · Own ${pCnt}` : ''}
+                            </option>
+                          );
+                        })}
+                      </select>
+                      {!freeTestMode && fuelOwnedTotal >= consumableUnits && fuelPurityOwned < consumableUnits && (
+                        <div className="text-[10px] text-amber-300/90 mt-0.5">
+                          Uses available silo grades on strike
+                        </div>
+                      )}
                     </div>
                   </div>
-                </div>
-                <div className="sm:col-span-8">
-                  <MaterialVisualPicker
-                    selectedMaterial={
-                      freeTestMode || selectableFuels.some((f) => f.id === fuel.id)
-                        ? fuel
-                        : selectableFuels[0] ?? null
-                    }
-                    selectedValueId={fuelId}
-                    materials={selectableFuels}
-                    getOwnedQty={getMaterialOwnedQty}
-                    freeTestMode={freeTestMode}
-                    onSelect={setFuelId}
-                    emptyLabel="No Hearth Fuel owned in Silo"
-                    searchPlaceholder="Search hearth fuel..."
-                  />
-                </div>
-              </div>
+                );
+              })()}
 
               {/* Separate 2: Crucible Flux */}
-              <div className="grid sm:grid-cols-12 gap-2.5 items-center rounded-lg bg-[#181C24] border border-slate-400/20 p-3">
-                <div className="sm:col-span-4 flex items-center gap-2.5">
-                  {flux ? (
-                    <MaterialIconSvg material={flux} className="w-9 h-9 shrink-0" />
-                  ) : (
-                    <div className="w-9 h-9 rounded-lg bg-[#0B0D11] border border-slate-400/20 flex items-center justify-center shrink-0">
-                      <FlaskConical className="w-4 h-4 text-stone-500" />
+              {(() => {
+                const fluxOwnedTotal = flux ? getMaterialOwnedQty(flux.id) : 0;
+                const fluxPurityOwned = flux ? (state.materialPurities[flux.id]?.[fluxPurity] ?? 0) : 0;
+                const fluxHint: Record<MaterialPurityId, string> = {
+                  Cracked: '0.72× Slag Mitigation',
+                  Impure: '0.88× Slag Mitigation',
+                  Standard: '1.00× Slag Mitigation',
+                  Pure: '1.24× Slag Mitigation',
+                  Radiant: '1.50× Slag Mitigation',
+                  Primordial: '1.85× Slag Mitigation',
+                };
+                return (
+                  <div className="grid sm:grid-cols-12 gap-2.5 items-center rounded-lg bg-[#181C24] border border-slate-400/20 p-3">
+                    <div className="sm:col-span-3 flex items-center gap-2.5">
+                      {flux ? (
+                        <MaterialIconSvg material={flux} className="w-9 h-9 shrink-0" />
+                      ) : (
+                        <div className="w-9 h-9 rounded-lg bg-[#0B0D11] border border-slate-400/20 flex items-center justify-center shrink-0">
+                          <FlaskConical className="w-4 h-4 text-stone-500" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1 text-xs font-semibold text-stone-200">
+                          <FlaskConical className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+                          <span className="truncate">Crucible Flux</span>
+                        </div>
+                        <div className="text-[11px] text-stone-400">
+                          Reduces slag {flux && !freeTestMode ? `(Own ${fluxOwnedTotal})` : '(Optional)'}
+                        </div>
+                      </div>
                     </div>
-                  )}
-                  <div>
-                    <div className="flex items-center gap-1 text-xs font-semibold text-stone-200">
-                      <FlaskConical className="w-3.5 h-3.5 text-slate-300" />
-                      <span>Crucible Flux</span>
+                    <div className="sm:col-span-5">
+                      <MaterialVisualPicker
+                        selectedMaterial={flux}
+                        selectedValueId={fluxId}
+                        materials={selectableFluxes}
+                        getOwnedQty={getMaterialOwnedQty}
+                        freeTestMode={freeTestMode}
+                        onSelect={setFluxId}
+                        allowNone
+                        noneLabel="No Crucible Flux (0g · Standard Impurity Risk)"
+                        noneIcon={
+                          <div className="w-7 h-7 rounded-md bg-[#181C24] border border-slate-400/20 flex items-center justify-center shrink-0">
+                            <FlaskConical className="w-3.5 h-3.5 text-stone-500" />
+                          </div>
+                        }
+                        emptyLabel="No Crucible Flux owned in Silo"
+                        searchPlaceholder="Search crucible flux..."
+                      />
                     </div>
-                    <div className="text-[11px] text-stone-400">
-                      Reduces slag {flux && !freeTestMode ? `(Own ${getMaterialOwnedQty(flux.id)})` : '(Optional)'}
+                    <div className="sm:col-span-4">
+                      {flux ? (
+                        <>
+                          <select
+                            value={fluxPurity}
+                            onChange={(e) => setFluxPurity(e.target.value as MaterialPurityId)}
+                            className="w-full px-2.5 py-1.5 min-h-[40px] rounded-md bg-[#0B0D11] border border-slate-400/20 text-xs text-stone-100 focus:outline-none focus:border-amber-500/60"
+                            aria-label="Crucible Flux Quality"
+                          >
+                            {PURITY_TIERS.map((p) => {
+                              const pCnt = state.materialPurities[flux.id]?.[p.id] ?? 0;
+                              return (
+                                <option key={p.id} value={p.id}>
+                                  Q{p.grade} {p.id} ({fluxHint[p.id]}){!freeTestMode && pCnt > 0 ? ` · Own ${pCnt}` : ''}
+                                </option>
+                              );
+                            })}
+                          </select>
+                          {!freeTestMode && fluxOwnedTotal >= 1 && fluxPurityOwned < 1 && (
+                            <div className="text-[10px] text-amber-300/90 mt-0.5">
+                              Uses available silo grades on strike
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <select
+                          disabled
+                          value="Standard"
+                          className="w-full px-2.5 py-1.5 min-h-[40px] rounded-md bg-[#0B0D11]/60 border border-slate-400/10 text-xs text-stone-500 cursor-not-allowed"
+                          aria-label="Crucible Flux Quality (None)"
+                        >
+                          <option value="Standard">None (Select Flux first)</option>
+                        </select>
+                      )}
                     </div>
                   </div>
-                </div>
-                <div className="sm:col-span-8">
-                  <MaterialVisualPicker
-                    selectedMaterial={flux}
-                    selectedValueId={fluxId}
-                    materials={selectableFluxes}
-                    getOwnedQty={getMaterialOwnedQty}
-                    freeTestMode={freeTestMode}
-                    onSelect={setFluxId}
-                    allowNone
-                    noneLabel="No Crucible Flux (0g · Standard Impurity Risk)"
-                    noneIcon={
-                      <div className="w-7 h-7 rounded-md bg-[#181C24] border border-slate-400/20 flex items-center justify-center shrink-0">
-                        <FlaskConical className="w-3.5 h-3.5 text-stone-500" />
-                      </div>
-                    }
-                    emptyLabel="No Crucible Flux owned in Silo"
-                    searchPlaceholder="Search crucible flux..."
-                  />
-                </div>
-              </div>
+                );
+              })()}
 
               {/* Separate 3: Quench Medium */}
-              <div className="grid sm:grid-cols-12 gap-2.5 items-center rounded-lg bg-[#181C24] border border-sky-500/25 p-3">
-                <div className="sm:col-span-4 flex items-center gap-2.5">
-                  {quench ? (
-                    <MaterialIconSvg material={quench} className="w-9 h-9 shrink-0" />
-                  ) : (
-                    <div className="w-9 h-9 rounded-lg bg-[#0B0D11] border border-slate-400/20 flex items-center justify-center shrink-0">
-                      <Waves className="w-4 h-4 text-stone-500" />
+              {(() => {
+                const quenchOwnedTotal = quench ? getMaterialOwnedQty(quench.id) : 0;
+                const quenchPurityOwned = quench
+                  ? (state.materialPurities[quench.id]?.[quenchPurity] ?? 0)
+                  : 0;
+                const quenchHint: Record<MaterialPurityId, string> = {
+                  Cracked: '0.74× Crack & Trait Power',
+                  Impure: '0.90× Crack & Trait Power',
+                  Standard: '1.00× Crack & Trait Power',
+                  Pure: '1.22× Crack & Trait Power',
+                  Radiant: '1.46× Crack & Trait Power',
+                  Primordial: '1.75× Crack & Trait Power',
+                };
+                return (
+                  <div className="grid sm:grid-cols-12 gap-2.5 items-center rounded-lg bg-[#181C24] border border-sky-500/25 p-3">
+                    <div className="sm:col-span-3 flex items-center gap-2.5">
+                      {quench ? (
+                        <MaterialIconSvg material={quench} className="w-9 h-9 shrink-0" />
+                      ) : (
+                        <div className="w-9 h-9 rounded-lg bg-[#0B0D11] border border-slate-400/20 flex items-center justify-center shrink-0">
+                          <Waves className="w-4 h-4 text-stone-500" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1 text-xs font-semibold text-sky-300">
+                          <Waves className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">Quench Medium</span>
+                        </div>
+                        <div className="text-[11px] text-stone-400">
+                          Traits vs. cracks{' '}
+                          {quench && !freeTestMode ? `(Own ${quenchOwnedTotal})` : '(Optional)'}
+                        </div>
+                      </div>
                     </div>
-                  )}
-                  <div>
-                    <div className="flex items-center gap-1 text-xs font-semibold text-sky-300">
-                      <Waves className="w-3.5 h-3.5" />
-                      <span>Quench Medium</span>
+                    <div className="sm:col-span-5">
+                      <MaterialVisualPicker
+                        selectedMaterial={quench}
+                        selectedValueId={quenchId}
+                        materials={selectableQuenches}
+                        getOwnedQty={getMaterialOwnedQty}
+                        freeTestMode={freeTestMode}
+                        onSelect={setQuenchId}
+                        allowNone
+                        noneLabel="Plain Water Trough (0g · +0% Trait Bonus)"
+                        noneIcon={
+                          <div className="w-7 h-7 rounded-md bg-[#181C24] border border-slate-400/20 flex items-center justify-center shrink-0">
+                            <Waves className="w-3.5 h-3.5 text-stone-500" />
+                          </div>
+                        }
+                        emptyLabel="No Quench Medium owned in Silo"
+                        searchPlaceholder="Search quench medium..."
+                      />
                     </div>
-                    <div className="text-[11px] text-stone-400">
-                      Traits vs. cracks{' '}
-                      {quench && !freeTestMode ? `(Own ${getMaterialOwnedQty(quench.id)})` : '(Optional)'}
+                    <div className="sm:col-span-4">
+                      {quench ? (
+                        <>
+                          <select
+                            value={quenchPurity}
+                            onChange={(e) => setQuenchPurity(e.target.value as MaterialPurityId)}
+                            className="w-full px-2.5 py-1.5 min-h-[40px] rounded-md bg-[#0B0D11] border border-slate-400/20 text-xs text-stone-100 focus:outline-none focus:border-amber-500/60"
+                            aria-label="Quench Medium Quality"
+                          >
+                            {PURITY_TIERS.map((p) => {
+                              const pCnt = state.materialPurities[quench.id]?.[p.id] ?? 0;
+                              return (
+                                <option key={p.id} value={p.id}>
+                                  Q{p.grade} {p.id} ({quenchHint[p.id]}){!freeTestMode && pCnt > 0 ? ` · Own ${pCnt}` : ''}
+                                </option>
+                              );
+                            })}
+                          </select>
+                          {!freeTestMode && quenchOwnedTotal >= 1 && quenchPurityOwned < 1 && (
+                            <div className="text-[10px] text-amber-300/90 mt-0.5">
+                              Uses available silo grades on strike
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <select
+                          disabled
+                          value="Standard"
+                          className="w-full px-2.5 py-1.5 min-h-[40px] rounded-md bg-[#0B0D11]/60 border border-slate-400/10 text-xs text-stone-500 cursor-not-allowed"
+                          aria-label="Quench Medium Quality (Plain Water)"
+                        >
+                          <option value="Standard">Plain Water (Default Standard)</option>
+                        </select>
+                      )}
                     </div>
                   </div>
-                </div>
-                <div className="sm:col-span-8">
-                  <MaterialVisualPicker
-                    selectedMaterial={quench}
-                    selectedValueId={quenchId}
-                    materials={selectableQuenches}
-                    getOwnedQty={getMaterialOwnedQty}
-                    freeTestMode={freeTestMode}
-                    onSelect={setQuenchId}
-                    allowNone
-                    noneLabel="Plain Water Trough (0g · +0% Trait Bonus)"
-                    noneIcon={
-                      <div className="w-7 h-7 rounded-md bg-[#181C24] border border-slate-400/20 flex items-center justify-center shrink-0">
-                        <Waves className="w-3.5 h-3.5 text-stone-500" />
-                      </div>
-                    }
-                    emptyLabel="No Quench Medium owned in Silo"
-                    searchPlaceholder="Search quench medium..."
-                  />
-                </div>
-              </div>
+                );
+              })()}
             </div>
           </section>
 
@@ -2192,6 +2537,41 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                   }`}
                 >
                   {projection.slagRiskPercent}% Risk
+                </div>
+              </div>
+            </div>
+
+            {/* 5-Factor Forge Duration Forecast */}
+            <div className="rounded-lg bg-[#181C24] border border-amber-500/25 p-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#F3EFE6] flex items-center gap-1.5">
+                  <Timer className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Est. Furnace Forge Time</span>
+                </span>
+                <span className="font-mono tabular-nums text-sm font-bold text-amber-300">
+                  {formatCraftDuration(forgeDuration.totalSeconds)}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-[10.5px] font-mono">
+                <div className="rounded bg-[#12151C] px-2 py-1 flex justify-between gap-1">
+                  <span className="text-stone-400">3-Way XP</span>
+                  <span className="text-emerald-300">-{forgeDuration.breakdown.xpSpeedReductionPct}%</span>
+                </div>
+                <div className="rounded bg-[#12151C] px-2 py-1 flex justify-between gap-1">
+                  <span className="text-stone-400">Blueprint</span>
+                  <span className="text-stone-200">{forgeDuration.breakdown.blueprintSec}s</span>
+                </div>
+                <div className="rounded bg-[#12151C] px-2 py-1 flex justify-between gap-1">
+                  <span className="text-stone-400">Materials</span>
+                  <span className="text-stone-200">+{forgeDuration.breakdown.materialsSec}s</span>
+                </div>
+                <div className="rounded bg-[#12151C] px-2 py-1 flex justify-between gap-1">
+                  <span className="text-stone-400">Fuel Rate</span>
+                  <span className="text-amber-300">{forgeDuration.breakdown.fuelMultiplier}×</span>
+                </div>
+                <div className="rounded bg-[#12151C] px-2 py-1 flex justify-between gap-1 col-span-2 sm:col-span-2">
+                  <span className="text-stone-400">Selected Options ({forgeDuration.breakdown.selectedOptionsCount})</span>
+                  <span className="text-sky-300">+{forgeDuration.breakdown.optionsSec}s</span>
                 </div>
               </div>
             </div>
@@ -2706,6 +3086,84 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                 </div>
               </div>
 
+              {!freeTestMode && state.activeForgeJob && (
+                <div className="rounded-lg border border-amber-400/45 bg-[#1B160D] p-3 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-amber-300 flex items-center gap-1.5">
+                      <Timer className="w-3.5 h-3.5 animate-pulse" />
+                      <span>Forging {state.activeForgeJob.blueprintName}</span>
+                    </span>
+                    <span className="font-mono tabular-nums font-bold text-amber-200">
+                      {formatCraftDuration(state.activeForgeJob.remainingSeconds)} left
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-[#0B0D11] overflow-hidden">
+                    <div
+                      className="h-full bg-amber-400 transition-all"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round(
+                            ((state.activeForgeJob.totalSeconds -
+                              state.activeForgeJob.remainingSeconds) /
+                              Math.max(1, state.activeForgeJob.totalSeconds)) *
+                              100
+                          )
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="text-[11px] text-stone-400">
+                    You can inspect blueprints &amp; recipes, but cannot forge another item until the furnace finishes.
+                  </div>
+                </div>
+              )}
+
+              {!freeTestMode && state.completedForgePickup && (
+                <div className="rounded-lg border border-emerald-500/45 bg-[#102119] p-3 space-y-2 text-xs">
+                  <div className="flex items-center gap-2.5">
+                    <EquipmentSvg
+                      typeId={state.completedForgePickup.vaultItem.typeId}
+                      blueprintId={state.completedForgePickup.vaultItem.blueprintId}
+                      name={state.completedForgePickup.vaultItem.name}
+                      silhouette={state.completedForgePickup.vaultItem.silhouette}
+                      tier={state.completedForgePickup.vaultItem.tier}
+                      slotColors={state.completedForgePickup.vaultItem.slotColors}
+                      slotMaterialIds={state.completedForgePickup.vaultItem.slotMaterialIds}
+                      qualityClass={state.completedForgePickup.vaultItem.qualityClass}
+                      className="w-10 h-10 shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="font-semibold text-emerald-300 truncate">
+                        Finished at Furnace: {state.completedForgePickup.vaultItem.name}
+                      </div>
+                      <div className="text-[11px] text-stone-300">
+                        Collect to Storage or place onto a Shelf in the 3D Shop before starting a new forge.
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      onClick={() => {
+                        const res = collectForgedItem('storage');
+                        setForgeStatusMsg(res.message);
+                      }}
+                      className="px-3 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#0B0D11] font-semibold cursor-pointer"
+                    >
+                      Take to Storage (Vault)
+                    </button>
+                    {onRequestClose && (
+                      <button
+                        onClick={onRequestClose}
+                        className="px-3 py-1.5 rounded-md border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/15 cursor-pointer"
+                      >
+                        Place on 3D Shelf
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {forgeStatusMsg && (
                 <div className="rounded-lg border border-amber-500/35 bg-[#1B160D] px-3 py-2 text-xs text-amber-200">
                   {forgeStatusMsg}
@@ -2714,7 +3172,12 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
 
               <button
                 onClick={handleStrikeAnvil}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0B0D11] font-semibold text-sm transition-colors cursor-pointer"
+                disabled={isWorkshopForgeBusy}
+                className={`w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg font-semibold text-sm transition-colors ${
+                  isWorkshopForgeBusy
+                    ? 'bg-[#181C24] border border-slate-400/20 text-stone-400 cursor-not-allowed'
+                    : 'bg-amber-500 hover:bg-amber-400 text-[#0B0D11] cursor-pointer'
+                }`}
               >
                 <Hammer className="w-4 h-4" />
                 <span>
@@ -2722,7 +3185,11 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                     ? lastOutcome
                       ? 'Re-Roll Sandbox Test'
                       : 'Strike the Anvil (Free Sandbox Test)'
-                    : 'Forge Item & Store in Vault'}
+                    : state.activeForgeJob
+                    ? `Forging on Furnace (${formatCraftDuration(state.activeForgeJob.remainingSeconds)} left)`
+                    : state.completedForgePickup
+                    ? 'Collect Finished Item First'
+                    : `Forge Item (${formatCraftDuration(forgeDuration.totalSeconds)})`}
                 </span>
               </button>
           </section>

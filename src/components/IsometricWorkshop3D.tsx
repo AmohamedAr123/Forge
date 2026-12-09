@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import type { TextureQuality } from './shopEnvironment3D';
 
 export type StationType =
   | 'furnace'
@@ -108,11 +109,13 @@ function gridToWorld(g: number): number {
   return (g - (GRID_SIZE - 1) / 2) * TILE_SIZE;
 }
 
-function createMedievalFloorTexture(): THREE.CanvasTexture {
+function createMedievalFloorTexture(size: TextureQuality = 256): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
+  canvas.width = size;
+  canvas.height = size;
   const ctx = canvas.getContext('2d')!;
+  ctx.save();
+  ctx.scale(size / 512, size / 512);
 
   ctx.fillStyle = '#181A20';
   ctx.fillRect(0, 0, 512, 512);
@@ -129,6 +132,7 @@ function createMedievalFloorTexture(): THREE.CanvasTexture {
       ctx.strokeRect(x + 2.5, y + 2.5, step - 5, step - 5);
     }
   }
+  ctx.restore();
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -489,7 +493,7 @@ export function IsometricWorkshop3D({
     };
 
     // Medieval Flagstone Floor & Interactive Grid Tiles
-    const floorTex = createMedievalFloorTexture();
+    const floorTex = createMedievalFloorTexture(256);
     floorTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
 
     const floorSize = GRID_SIZE * TILE_SIZE;

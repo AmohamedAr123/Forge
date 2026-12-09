@@ -14,7 +14,7 @@ export interface ShopEnvironmentMaterials {
   leatherMat: THREE.MeshStandardMaterial;
 }
 
-export type TextureQuality = 'high' | 'performance';
+export type TextureQuality = 256 | 512 | 1024;
 
 function seededRand(seed: number): number {
   const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
@@ -22,21 +22,22 @@ function seededRand(seed: number): number {
 }
 
 function createFlagstoneTextures(maxAniso: number, quality: TextureQuality) {
-  const isHigh = quality === 'high';
-  const size = isHigh ? 1024 : 512;
+  const size = quality;
+  const enableBump = quality >= 512;
+  const enableRough = quality >= 1024;
   const albedo = document.createElement('canvas');
   albedo.width = size;
   albedo.height = size;
   const ctx = albedo.getContext('2d')!;
 
-  const bump = isHigh ? document.createElement('canvas') : null;
+  const bump = enableBump ? document.createElement('canvas') : null;
   if (bump) {
     bump.width = size;
     bump.height = size;
   }
   const bCtx = bump ? bump.getContext('2d') : null;
 
-  const rough = isHigh ? document.createElement('canvas') : null;
+  const rough = enableRough ? document.createElement('canvas') : null;
   if (rough) {
     rough.width = size;
     rough.height = size;
@@ -67,8 +68,8 @@ function createFlagstoneTextures(maxAniso: number, quality: TextureQuality) {
       const jitterW = (seededRand(s) - 0.5) * 10 * scale;
       const x = col * cellW + rowOffset + 4 * scale;
       const y = row * cellH + 4 * scale;
-      const w = cellW - 8 * scale + jitterW;
-      const h = cellH - 8 * scale;
+      const w = Math.max(4, cellW - 8 * scale + jitterW);
+      const h = Math.max(4, cellH - 8 * scale);
 
       const shade = 26 + Math.floor(seededRand(s + 3) * 18);
       const warm = Math.floor(seededRand(s + 9) * 6);
@@ -79,16 +80,16 @@ function createFlagstoneTextures(maxAniso: number, quality: TextureQuality) {
 
       ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.roundRect(x, y, w, h, 6 * scale);
+      ctx.roundRect(x, y, w, h, Math.max(1.5, 6 * scale));
       ctx.fill();
 
-      const speckles = isHigh ? 18 : 8;
+      const speckles = quality >= 1024 ? 18 : quality >= 512 ? 10 : 5;
       for (let d = 0; d < speckles; d++) {
-        const dx = x + 4 * scale + seededRand(s + d * 5) * Math.max(4, w - 8 * scale);
-        const dy = y + 4 * scale + seededRand(s + d * 7) * Math.max(4, h - 8 * scale);
+        const dx = x + 4 * scale + seededRand(s + d * 5) * Math.max(2, w - 8 * scale);
+        const dy = y + 4 * scale + seededRand(s + d * 7) * Math.max(2, h - 8 * scale);
         const light = seededRand(s + d * 11) > 0.5;
         ctx.fillStyle = light ? 'rgba(203,213,225,0.08)' : 'rgba(5,7,11,0.18)';
-        ctx.fillRect(dx, dy, 3 * scale, 2 * scale);
+        ctx.fillRect(dx, dy, Math.max(1, 3 * scale), Math.max(1, 2 * scale));
       }
 
       ctx.strokeStyle = 'rgba(226,232,240,0.08)';
@@ -103,7 +104,7 @@ function createFlagstoneTextures(maxAniso: number, quality: TextureQuality) {
         const bh = 165 + Math.floor(seededRand(s + 2) * 55);
         bCtx.fillStyle = `rgb(${bh},${bh},${bh})`;
         bCtx.beginPath();
-        bCtx.roundRect(x + 2, y + 2, w - 4, h - 4, 6 * scale);
+        bCtx.roundRect(x + scale, y + scale, Math.max(2, w - 2 * scale), Math.max(2, h - 2 * scale), Math.max(1.5, 6 * scale));
         bCtx.fill();
       }
 
@@ -111,7 +112,7 @@ function createFlagstoneTextures(maxAniso: number, quality: TextureQuality) {
         const rv = 155 + Math.floor(seededRand(s + 4) * 55);
         rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
         rCtx.beginPath();
-        rCtx.roundRect(x + 2, y + 2, w - 4, h - 4, 6 * scale);
+        rCtx.roundRect(x + scale, y + scale, Math.max(2, w - 2 * scale), Math.max(2, h - 2 * scale), Math.max(1.5, 6 * scale));
         rCtx.fill();
       }
     }
@@ -143,14 +144,14 @@ function createFlagstoneTextures(maxAniso: number, quality: TextureQuality) {
 }
 
 function createAshlarWallTextures(maxAniso: number, quality: TextureQuality) {
-  const isHigh = quality === 'high';
-  const size = isHigh ? 1024 : 512;
+  const size = quality;
+  const enableBump = quality >= 512;
   const albedo = document.createElement('canvas');
   albedo.width = size;
   albedo.height = size;
   const ctx = albedo.getContext('2d')!;
 
-  const bump = isHigh ? document.createElement('canvas') : null;
+  const bump = enableBump ? document.createElement('canvas') : null;
   if (bump) {
     bump.width = size;
     bump.height = size;
@@ -175,8 +176,8 @@ function createAshlarWallTextures(maxAniso: number, quality: TextureQuality) {
       const s = row * 41 + col * 19;
       const x = col * colW + shift + 4 * scale;
       const y = row * rowH + 4 * scale;
-      const w = colW - 8 * scale;
-      const h = rowH - 8 * scale;
+      const w = Math.max(4, colW - 8 * scale);
+      const h = Math.max(4, rowH - 8 * scale);
 
       const base = 32 + Math.floor(seededRand(s) * 18);
       const wg = ctx.createLinearGradient(x, y, x, y + h);
@@ -186,16 +187,16 @@ function createAshlarWallTextures(maxAniso: number, quality: TextureQuality) {
       ctx.fillRect(x, y, w, h);
 
       ctx.fillStyle = 'rgba(255,255,255,0.035)';
-      const chiselLines = isHigh ? 10 : 5;
+      const chiselLines = quality >= 1024 ? 10 : quality >= 512 ? 6 : 3;
       for (let k = 0; k < chiselLines; k++) {
-        const sy = y + 6 * scale + seededRand(s + k * 3) * (h - 12 * scale);
-        ctx.fillRect(x + 6 * scale, sy, w - 12 * scale, Math.max(1, 2 * scale));
+        const sy = y + 6 * scale + seededRand(s + k * 3) * Math.max(2, h - 12 * scale);
+        ctx.fillRect(x + 6 * scale, sy, Math.max(2, w - 12 * scale), Math.max(1, 2 * scale));
       }
 
       if (bCtx) {
         const bh = 160 + Math.floor(seededRand(s + 5) * 65);
         bCtx.fillStyle = `rgb(${bh},${bh},${bh})`;
-        bCtx.fillRect(x + 2, y + 2, w - 4, h - 4);
+        bCtx.fillRect(x + scale, y + scale, Math.max(2, w - 2 * scale), Math.max(2, h - 2 * scale));
       }
     }
   }
@@ -217,35 +218,37 @@ function createAshlarWallTextures(maxAniso: number, quality: TextureQuality) {
   return { map, bumpMap };
 }
 
-function createRichWoodTexture(maxAniso: number): THREE.CanvasTexture {
-  const size = 512;
+function createRichWoodTexture(maxAniso: number, quality: TextureQuality): THREE.CanvasTexture {
+  const size = quality;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
+  const s = size / 512;
 
   ctx.fillStyle = '#4B301D';
   ctx.fillRect(0, 0, size, size);
 
-  const plankH = 64;
-  for (let p = 0; p < size / plankH; p++) {
+  const plankCount = 8;
+  const plankH = size / plankCount;
+  for (let p = 0; p < plankCount; p++) {
     const y = p * plankH;
     const tone = ((p % 3) - 1) * 8;
     ctx.fillStyle = `rgb(${75 + tone}, ${48 + Math.round(tone * 0.6)}, ${29 + Math.round(tone * 0.4)})`;
-    ctx.fillRect(0, y + 1, size, plankH - 2);
+    ctx.fillRect(0, y + 1, size, Math.max(2, plankH - 2));
 
-    for (let g = 0; g < 14; g++) {
-      const gy = y + 4 + seededRand(p * 17 + g) * (plankH - 8);
+    for (let g = 0; g < 12; g++) {
+      const gy = y + 4 * s + seededRand(p * 17 + g) * Math.max(2, plankH - 8 * s);
       ctx.strokeStyle = g % 2 === 0 ? 'rgba(24,12,5,0.28)' : 'rgba(245,190,130,0.08)';
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = Math.max(1, 1.5 * s);
       ctx.beginPath();
       ctx.moveTo(0, gy);
-      ctx.bezierCurveTo(size * 0.33, gy + (g % 3) - 1, size * 0.66, gy - (g % 2), size, gy);
+      ctx.bezierCurveTo(size * 0.33, gy + ((g % 3) - 1) * s, size * 0.66, gy - (g % 2) * s, size, gy);
       ctx.stroke();
     }
 
     ctx.fillStyle = '#1D1008';
-    ctx.fillRect(0, y + plankH - 2, size, 2);
+    ctx.fillRect(0, y + plankH - Math.max(1, 2 * s), size, Math.max(1, 2 * s));
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -255,32 +258,35 @@ function createRichWoodTexture(maxAniso: number): THREE.CanvasTexture {
   return tex;
 }
 
-function createRunnerRugTexture(maxAniso: number): THREE.CanvasTexture {
-  const w = 512;
-  const h = 1024;
+function createRunnerRugTexture(maxAniso: number, quality: TextureQuality): THREE.CanvasTexture {
+  const w = quality;
+  const h = quality;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
 
+  ctx.save();
+  ctx.scale(w / 512, h / 1024);
+
   ctx.fillStyle = '#5C1419';
-  ctx.fillRect(0, 0, w, h);
+  ctx.fillRect(0, 0, 512, 1024);
 
   ctx.strokeStyle = '#D97706';
   ctx.lineWidth = 16;
-  ctx.strokeRect(20, 20, w - 40, h - 40);
+  ctx.strokeRect(20, 20, 472, 984);
   ctx.strokeStyle = '#2A0A0D';
   ctx.lineWidth = 6;
-  ctx.strokeRect(38, 38, w - 76, h - 76);
+  ctx.strokeRect(38, 38, 436, 948);
 
-  for (let y = 110; y < h - 80; y += 160) {
+  for (let y = 110; y < 944; y += 160) {
     ctx.strokeStyle = '#F59E0B';
     ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.moveTo(w / 2, y - 48);
-    ctx.lineTo(w / 2 + 72, y);
-    ctx.lineTo(w / 2, y + 48);
-    ctx.lineTo(w / 2 - 72, y);
+    ctx.moveTo(256, y - 48);
+    ctx.lineTo(256 + 72, y);
+    ctx.lineTo(256, y + 48);
+    ctx.lineTo(256 - 72, y);
     ctx.closePath();
     ctx.stroke();
 
@@ -289,9 +295,10 @@ function createRunnerRugTexture(maxAniso: number): THREE.CanvasTexture {
   }
 
   ctx.fillStyle = 'rgba(0,0,0,0.14)';
-  for (let y = 0; y < h; y += 6) {
-    ctx.fillRect(0, y, w, 2);
+  for (let y = 0; y < 1024; y += 6) {
+    ctx.fillRect(0, y, 512, 2);
   }
+  ctx.restore();
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -453,7 +460,7 @@ export function mergeAndFreezeStaticGroup(
 export function buildShopEnvironment(
   scene: THREE.Scene,
   maxAniso: number,
-  initialQuality: TextureQuality = 'performance',
+  initialQuality: TextureQuality = 256,
   initialExpansionLevel: 0 | 1 | 2 = 0
 ): {
   mats: ShopEnvironmentMaterials;
@@ -474,15 +481,14 @@ export function buildShopEnvironment(
   let currentQuality: TextureQuality = initialQuality;
   let activeFloorMaps = createFlagstoneTextures(maxAniso, initialQuality);
   let activeWallMaps = createAshlarWallTextures(maxAniso, initialQuality);
-
-  const woodTex = track(createRichWoodTexture(maxAniso));
-  const rugTex = track(createRunnerRugTexture(maxAniso));
+  let activeWoodTex = createRichWoodTexture(maxAniso, initialQuality);
+  let activeRugTex = createRunnerRugTexture(maxAniso, initialQuality);
 
   const floorMat = track(
     new THREE.MeshStandardMaterial({
       map: activeFloorMaps.map,
       bumpMap: activeFloorMaps.bumpMap,
-      bumpScale: initialQuality === 'high' ? 0.035 : 0,
+      bumpScale: initialQuality === 1024 ? 0.035 : initialQuality === 512 ? 0.02 : 0,
       roughnessMap: activeFloorMaps.roughnessMap,
       roughness: 0.9,
       metalness: 0.06,
@@ -492,7 +498,7 @@ export function buildShopEnvironment(
     new THREE.MeshStandardMaterial({
       map: activeFloorMaps.map,
       bumpMap: activeFloorMaps.bumpMap,
-      bumpScale: initialQuality === 'high' ? 0.035 : 0,
+      bumpScale: initialQuality === 1024 ? 0.035 : initialQuality === 512 ? 0.02 : 0,
       color: 0xcbd5e1,
       roughness: 0.88,
       metalness: 0.06,
@@ -502,14 +508,14 @@ export function buildShopEnvironment(
     new THREE.MeshStandardMaterial({
       map: activeWallMaps.map,
       bumpMap: activeWallMaps.bumpMap,
-      bumpScale: initialQuality === 'high' ? 0.04 : 0,
+      bumpScale: initialQuality === 1024 ? 0.04 : initialQuality === 512 ? 0.025 : 0,
       roughness: 0.88,
       metalness: 0.05,
     })
   );
-  const timberMat = track(new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.72, metalness: 0.06 }));
-  const darkWoodMat = track(new THREE.MeshStandardMaterial({ map: woodTex, color: 0x8b6e56, roughness: 0.76, metalness: 0.05 }));
-  const ceilingMat = track(new THREE.MeshStandardMaterial({ map: woodTex, color: 0x453224, roughness: 0.88 }));
+  const timberMat = track(new THREE.MeshStandardMaterial({ map: activeWoodTex, roughness: 0.72, metalness: 0.06 }));
+  const darkWoodMat = track(new THREE.MeshStandardMaterial({ map: activeWoodTex, color: 0x8b6e56, roughness: 0.76, metalness: 0.05 }));
+  const ceilingMat = track(new THREE.MeshStandardMaterial({ map: activeWoodTex, color: 0x453224, roughness: 0.88 }));
   const stoneTrimMat = track(new THREE.MeshStandardMaterial({ color: 0x3b404d, roughness: 0.82, metalness: 0.1 }));
   const ironMat = track(new THREE.MeshStandardMaterial({ color: 0x222730, roughness: 0.36, metalness: 0.88 }));
   const steelMat = track(new THREE.MeshStandardMaterial({ color: 0xbac6d2, roughness: 0.2, metalness: 0.94 }));
@@ -534,7 +540,7 @@ export function buildShopEnvironment(
       metalness: 0.25,
     })
   );
-  const rugMat = track(new THREE.MeshStandardMaterial({ map: rugTex, roughness: 0.92, metalness: 0.02 }));
+  const rugMat = track(new THREE.MeshStandardMaterial({ map: activeRugTex, roughness: 0.92, metalness: 0.02 }));
   const sootMat = track(
     new THREE.MeshStandardMaterial({
       color: 0x0b0c10,
@@ -978,25 +984,40 @@ export function buildShopEnvironment(
 
     disposeFloorMaps();
     disposeWallMaps();
+    activeWoodTex.dispose();
+    activeRugTex.dispose();
 
     activeFloorMaps = createFlagstoneTextures(maxAniso, quality);
     activeWallMaps = createAshlarWallTextures(maxAniso, quality);
+    activeWoodTex = createRichWoodTexture(maxAniso, quality);
+    activeRugTex = createRunnerRugTexture(maxAniso, quality);
 
+    const floorBump = quality === 1024 ? 0.035 : quality === 512 ? 0.02 : 0;
     floorMat.map = activeFloorMaps.map;
     floorMat.bumpMap = activeFloorMaps.bumpMap;
-    floorMat.bumpScale = quality === 'high' ? 0.035 : 0;
+    floorMat.bumpScale = floorBump;
     floorMat.roughnessMap = activeFloorMaps.roughnessMap;
     floorMat.needsUpdate = true;
 
     wingFloorMat.map = activeFloorMaps.map;
     wingFloorMat.bumpMap = activeFloorMaps.bumpMap;
-    wingFloorMat.bumpScale = quality === 'high' ? 0.035 : 0;
+    wingFloorMat.bumpScale = floorBump;
     wingFloorMat.needsUpdate = true;
 
     wallMat.map = activeWallMaps.map;
     wallMat.bumpMap = activeWallMaps.bumpMap;
-    wallMat.bumpScale = quality === 'high' ? 0.04 : 0;
+    wallMat.bumpScale = quality === 1024 ? 0.04 : quality === 512 ? 0.025 : 0;
     wallMat.needsUpdate = true;
+
+    timberMat.map = activeWoodTex;
+    timberMat.needsUpdate = true;
+    darkWoodMat.map = activeWoodTex;
+    darkWoodMat.needsUpdate = true;
+    ceilingMat.map = activeWoodTex;
+    ceilingMat.needsUpdate = true;
+
+    rugMat.map = activeRugTex;
+    rugMat.needsUpdate = true;
   };
 
   return {
@@ -1019,6 +1040,8 @@ export function buildShopEnvironment(
     cleanup: () => {
       disposeFloorMaps();
       disposeWallMaps();
+      activeWoodTex.dispose();
+      activeRugTex.dispose();
       disposables.forEach((d) => d.dispose());
     },
   };

@@ -48,7 +48,7 @@ function readInitialNpcTextureQuality(): NpcTextureQuality {
   } catch {
     // ignore storage errors
   }
-  return 1024;
+  return 256;
 }
 
 let currentNpcTextureQuality: NpcTextureQuality = readInitialNpcTextureQuality();

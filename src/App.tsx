@@ -295,7 +295,12 @@ function AppShell() {
             </div>
           </div>
 
-          {activeTab === 'sandbox' && <ForgeSandboxView initialBlueprint={sandboxBlueprint} />}
+          {activeTab === 'sandbox' && (
+            <ForgeSandboxView
+              initialBlueprint={sandboxBlueprint}
+              onRequestClose={() => handleNavigate('shop')}
+            />
+          )}
           {activeTab === 'blueprints' && (
             <BlueprintsView
               onSendToSimulator={handleSendToSimulator}

@@ -10,6 +10,7 @@ import {
   Compass,
   Crown,
   FastForward,
+  Flame,
   FlaskConical,
   Gamepad2,
   Gavel,
@@ -105,8 +106,9 @@ import type {
   MaterialPurityId,
   QualityClassId,
 } from '../types/wiki';
-import { QUALITY_CEILING_BREAKTHROUGH, QUALITY_VALUE_MULT } from '../utils/forgeSimulator';
+import { QUALITY_CEILING_BREAKTHROUGH, QUALITY_VALUE_MULT, formatCraftDuration } from '../utils/forgeSimulator';
 import { getMainXpRequiredForNextLevel } from '../utils/progressionXp';
+import { ForgeSandboxView } from './ForgeSandboxView';
 
 export type ShopRouteTarget =
   | 'shop'
@@ -180,6 +182,8 @@ export function FirstPersonShopView({
     upgradeShopExpansion,
     assignShelfGear,
     refreshHirePool,
+    collectForgedItem,
+    dismissSmeltNotice,
   } = useGameState();
   const vaultGear = state.gearVault;
   const textureQuality = state.textureQuality;
@@ -196,11 +200,18 @@ export function FirstPersonShopView({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [resetNonce, setResetNonce] = useState(0);
   const [npcTexQuality, setNpcTexQualityState] = useState<NpcTextureQuality>(() =>
-    getNpcTextureQuality()
+    state.textureQualityExplicit ? getNpcTextureQuality() : state.textureQuality
   );
   const [liveFps, setLiveFps] = useState<number>(60);
   const [telemetryOpen, setTelemetryOpen] = useState<boolean>(false);
   const [perfStats, setPerfStats] = useState<RenderPerfStats | null>(null);
+
+  useEffect(() => {
+    if (!state.textureQualityExplicit && getNpcTextureQuality() !== state.textureQuality) {
+      setNpcTextureQuality(state.textureQuality);
+      setNpcTexQualityState(state.textureQuality);
+    }
+  }, [state.textureQuality, state.textureQualityExplicit]);
 
   // Camera sensitivity & Invert Y (persisted)
   const [lookSensitivity, setLookSensitivity] = useState<number>(() => {
@@ -293,6 +304,12 @@ export function FirstPersonShopView({
   const [gemAltarOpen, setGemAltarOpen] = useState(false);
   const [recruitShopOpen, setRecruitShopOpen] = useState(false);
   const [recruitFeedback, setRecruitFeedback] = useState<string | null>(null);
+  const [forgeOpen, setForgeOpen] = useState(false);
+  const [forgeInitialTab, setForgeInitialTab] = useState<'bench' | 'crucible'>('bench');
+  const [pickupModalOpen, setPickupModalOpen] = useState(false);
+  const [pickupFeedback, setPickupFeedback] = useState<string | null>(null);
+  const furnaceOverlayRef = useRef<HTMLDivElement | null>(null);
+  const furnaceFallbackRef = useRef<HTMLDivElement | null>(null);
 
   // Wayfarer's 16-Biome Travel Store [J]
   const [biomeTravelOpen, setBiomeTravelOpen] = useState(false);
@@ -336,7 +353,16 @@ export function FirstPersonShopView({
     gemAltarOpen ||
     recruitShopOpen ||
     biomeTravelOpen ||
+    forgeOpen ||
+    pickupModalOpen ||
     externalModalOpen;
+
+  const hasFurnaceStatus = Boolean(
+    state.activeForgeJob ||
+      state.completedForgePickup ||
+      state.activeSmeltJob ||
+      state.completedSmeltNotice
+  );
 
   useEffect(() => {
     setCounterFeedback(null);
@@ -357,8 +383,12 @@ export function FirstPersonShopView({
         setResearchModalOpen(false);
         setFurnitureShopOpen(false);
         setActiveShelfId(null);
+        setGemAltarOpen(false);
         setRecruitShopOpen(false);
         setBiomeTravelOpen(false);
+        setForgeOpen(false);
+        setPickupModalOpen(false);
+        setPickupFeedback(null);
         setMoveMode(false);
         setSelectedMoveTarget(null);
         relockRef.current?.();
@@ -543,6 +573,9 @@ export function FirstPersonShopView({
     setGemAltarOpen(false);
     setRecruitShopOpen(false);
     setBiomeTravelOpen(false);
+    setForgeOpen(false);
+    setPickupModalOpen(false);
+    setPickupFeedback(null);
     relockRef.current?.();
   };
 
@@ -595,7 +628,16 @@ export function FirstPersonShopView({
     } else if (id === 'shop_counter') {
       setCounterOpen(true);
     } else if (id === 'forge_anvil') {
-      onNavigateView('sandbox');
+      if (state.completedForgePickup) {
+        setPickupFeedback(null);
+        setPickupModalOpen(true);
+      } else if (state.activeSmeltJob && !state.activeForgeJob) {
+        setForgeInitialTab('crucible');
+        setForgeOpen(true);
+      } else {
+        setForgeInitialTab('bench');
+        setForgeOpen(true);
+      }
     } else if (id === 'drafting_desk') {
       setResearchFocusTypeId(activeCustomer.typeId);
       setResearchModalOpen(true);
@@ -827,6 +869,9 @@ export function FirstPersonShopView({
         onHoverChange={setHoveredInfo}
         onInteract={handleStationInteract}
         npcTraits={activeCustomer.npc.traits}
+        furnaceActive={Boolean(state.activeForgeJob || state.activeSmeltJob)}
+        furnaceOverlayRef={hasFurnaceStatus ? furnaceOverlayRef : undefined}
+        furnaceFallbackRef={hasFurnaceStatus ? furnaceFallbackRef : undefined}
         onFpsUpdate={setLiveFps}
         onPerfStatsUpdate={telemetryOpen ? setPerfStats : undefined}
       />
@@ -1056,15 +1101,16 @@ export function FirstPersonShopView({
         <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
           <div
             className="inline-flex items-center gap-0.5 rounded-lg border border-slate-400/20 bg-[#12151C] p-0.5 shadow-lg whitespace-nowrap shrink-0"
-            title="Live NPC Modular Texture Resolution (1024 / 512 / 256)"
+            title="All 3D Texture Resolutions (256 Default / 512 / 1024)"
           >
             <span className="px-1.5 text-[10px] font-mono text-stone-400">Tex:</span>
-            {([1024, 512, 256] as const).map((q) => {
-              const active = npcTexQuality === q;
+            {([256, 512, 1024] as const).map((q) => {
+              const active = textureQuality === q && npcTexQuality === q;
               return (
                 <button
                   key={q}
                   onClick={() => {
+                    setTextureQuality(q);
                     setNpcTextureQuality(q);
                     setNpcTexQualityState(q);
                   }}
@@ -1323,31 +1369,32 @@ export function FirstPersonShopView({
                 <Layers className="w-3.5 h-3.5 text-amber-400" />
                 <span>3D Texture Resolution</span>
               </span>
-              <span className="font-mono text-[11px] text-amber-300">
-                {textureQuality === 'high' ? '1024p PBR' : '512p Fast'}
+              <span className="font-mono text-[11px] text-amber-300 tabular-nums">
+                {textureQuality}×{textureQuality}
+                {textureQuality === 256 ? ' (Default)' : ''}
               </span>
             </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                onClick={() => setTextureQuality('high')}
-                className={`min-h-[32px] rounded-md border text-[11px] font-medium cursor-pointer ${
-                  textureQuality === 'high'
-                    ? 'border-amber-500 bg-amber-500 text-[#0B0D11] font-semibold'
-                    : 'border-slate-400/20 bg-[#181C24] text-stone-300 hover:text-stone-100'
-                }`}
-              >
-                High (1024p)
-              </button>
-              <button
-                onClick={() => setTextureQuality('performance')}
-                className={`min-h-[32px] rounded-md border text-[11px] font-medium cursor-pointer ${
-                  textureQuality === 'performance'
-                    ? 'border-amber-500 bg-amber-500 text-[#0B0D11] font-semibold'
-                    : 'border-slate-400/20 bg-[#181C24] text-stone-300 hover:text-stone-100'
-                }`}
-              >
-                Perf (512p)
-              </button>
+            <div className="grid grid-cols-3 gap-1.5">
+              {([256, 512, 1024] as const).map((res) => {
+                const active = textureQuality === res;
+                return (
+                  <button
+                    key={res}
+                    onClick={() => {
+                      setTextureQuality(res);
+                      setNpcTextureQuality(res);
+                      setNpcTexQualityState(res);
+                    }}
+                    className={`min-h-[32px] rounded-md border text-[11px] font-mono cursor-pointer transition-colors ${
+                      active
+                        ? 'border-amber-500 bg-amber-500 text-[#0B0D11] font-semibold'
+                        : 'border-slate-400/20 bg-[#181C24] text-stone-300 hover:text-stone-100'
+                    }`}
+                  >
+                    {res === 256 ? '256 (Def)' : `${res}p`}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -1431,6 +1478,252 @@ export function FirstPersonShopView({
         </>
       )}
 
+      {/* 3D Projected Furnace Workstation Timer & Finished Pickup Overlay */}
+      {hasFurnaceStatus && !anyModalOpen && (
+        <>
+          <div
+            ref={furnaceOverlayRef}
+            onPointerDown={(e) => e.stopPropagation()}
+            style={{ opacity: 0, pointerEvents: 'none' }}
+            className="absolute top-0 left-0 z-20 w-[264px] transition-opacity duration-150"
+          >
+            <div className="rounded-xl border border-amber-500/45 bg-[#12151C]/95 p-2.5 shadow-2xl space-y-2">
+              {state.completedForgePickup && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Finished Forging!</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-amber-300 tabular-nums">
+                      {state.completedForgePickup.vaultItem.qualityClass}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 rounded-lg bg-[#0B0D11]/90 border border-emerald-500/25 p-1.5">
+                    <EquipmentSvg
+                      typeId={state.completedForgePickup.vaultItem.typeId}
+                      silhouette={state.completedForgePickup.vaultItem.silhouette}
+                      slotColors={state.completedForgePickup.vaultItem.slotColors}
+                      slotMaterialIds={state.completedForgePickup.vaultItem.slotMaterialIds}
+                      qualityClass={state.completedForgePickup.vaultItem.qualityClass}
+                      className="w-10 h-10 shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[11px] font-semibold text-[#F3EFE6] truncate">
+                        {state.completedForgePickup.vaultItem.name}
+                      </div>
+                      <div className="text-[10px] font-mono text-stone-400 tabular-nums">
+                        {state.completedForgePickup.vaultItem.primaryStatLabel}{' '}
+                        {state.completedForgePickup.vaultItem.power} ·{' '}
+                        {state.completedForgePickup.vaultItem.estimatedValue}g
+                      </div>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      onClick={() => {
+                        setPickupFeedback(null);
+                        setPickupModalOpen(true);
+                      }}
+                      className="min-h-[30px] px-2 rounded-md bg-amber-500 hover:bg-amber-400 text-[#0B0D11] text-[11px] font-semibold cursor-pointer"
+                    >
+                      Put on Shelf
+                    </button>
+                    <button
+                      onClick={() => {
+                        collectForgedItem('storage');
+                        relockRef.current?.();
+                      }}
+                      className="min-h-[30px] px-2 rounded-md border border-slate-400/25 bg-[#181C24] hover:border-amber-500/50 text-stone-200 text-[11px] font-medium cursor-pointer"
+                    >
+                      Store in Vault
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {state.activeForgeJob && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1 font-semibold text-amber-300">
+                      <Flame className="w-3.5 h-3.5 shrink-0" />
+                      <span>Forging Item</span>
+                    </span>
+                    <span className="font-mono font-bold text-[#F3EFE6] tabular-nums">
+                      {formatCraftDuration(state.activeForgeJob.remainingSeconds)}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-stone-300 truncate">
+                    {state.activeForgeJob.blueprintName}
+                  </div>
+                  <div className="h-1.5 rounded-full bg-[#0B0D11] overflow-hidden border border-slate-400/15">
+                    <div
+                      className="h-full bg-gradient-to-r from-orange-500 to-amber-300 transition-all duration-500"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.max(
+                            3,
+                            Math.round(
+                              ((state.activeForgeJob.totalSeconds -
+                                state.activeForgeJob.remainingSeconds) /
+                                Math.max(1, state.activeForgeJob.totalSeconds)) *
+                                100
+                            )
+                          )
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                  <button
+                    onClick={() => {
+                      setForgeInitialTab('bench');
+                      setForgeOpen(true);
+                    }}
+                    className="w-full min-h-[26px] rounded bg-[#181C24] hover:bg-[#1E232D] border border-slate-400/20 text-[10px] font-medium text-stone-300 cursor-pointer"
+                  >
+                    Open Forge Bench
+                  </button>
+                </div>
+              )}
+
+              {state.activeSmeltJob && (
+                <div className="space-y-1.5 pt-1 border-t border-slate-400/15 first:pt-0 first:border-t-0">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1 font-semibold text-orange-300">
+                      <FlaskConical className="w-3.5 h-3.5 shrink-0" />
+                      <span>Crucible Smelt</span>
+                    </span>
+                    <span className="font-mono font-bold text-[#F3EFE6] tabular-nums">
+                      {formatCraftDuration(state.activeSmeltJob.remainingSeconds)}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-stone-300 truncate">
+                    {state.activeSmeltJob.outputQty}× {state.activeSmeltJob.recipeName}
+                  </div>
+                  <div className="h-1.5 rounded-full bg-[#0B0D11] overflow-hidden border border-slate-400/15">
+                    <div
+                      className="h-full bg-gradient-to-r from-amber-500 to-orange-300 transition-all duration-500"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.max(
+                            3,
+                            Math.round(
+                              ((state.activeSmeltJob.totalSeconds -
+                                state.activeSmeltJob.remainingSeconds) /
+                                Math.max(1, state.activeSmeltJob.totalSeconds)) *
+                                100
+                            )
+                          )
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                  <button
+                    onClick={() => {
+                      setForgeInitialTab('crucible');
+                      setForgeOpen(true);
+                    }}
+                    className="w-full min-h-[26px] rounded bg-[#181C24] hover:bg-[#1E232D] border border-slate-400/20 text-[10px] font-medium text-stone-300 cursor-pointer"
+                  >
+                    Inspect Crucible
+                  </button>
+                </div>
+              )}
+
+              {state.completedSmeltNotice && (
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-400/15 first:pt-0 first:border-t-0 text-[11px]">
+                  <span className="text-emerald-300 truncate">
+                    Smelted {state.completedSmeltNotice.outputQty}×{' '}
+                    {state.completedSmeltNotice.recipeName}
+                  </span>
+                  <button
+                    onClick={() => dismissSmeltNotice()}
+                    className="px-1.5 py-0.5 rounded bg-[#181C24] border border-slate-400/20 text-[10px] text-stone-300 hover:text-stone-100 cursor-pointer shrink-0"
+                  >
+                    Ok
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Off-Screen Compact Furnace Status Fallback (Bottom-Right) */}
+          <div
+            ref={furnaceFallbackRef}
+            onPointerDown={(e) => e.stopPropagation()}
+            style={{ opacity: 0, pointerEvents: 'none' }}
+            className="absolute right-3 bottom-20 z-20 w-60 rounded-xl border border-amber-500/40 bg-[#12151C]/95 p-2.5 shadow-2xl transition-opacity duration-150 space-y-1.5"
+          >
+            {state.completedForgePickup ? (
+              <>
+                <div className="flex items-center justify-between text-[11px] font-semibold text-emerald-300">
+                  <span>Furnace Ready!</span>
+                  <span className="font-mono text-amber-300">
+                    {state.completedForgePickup.vaultItem.qualityClass}
+                  </span>
+                </div>
+                <div className="text-xs font-medium text-[#F3EFE6] truncate">
+                  {state.completedForgePickup.vaultItem.name}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    onClick={() => {
+                      setPickupFeedback(null);
+                      setPickupModalOpen(true);
+                    }}
+                    className="min-h-[28px] rounded bg-amber-500 text-[#0B0D11] text-[10px] font-semibold cursor-pointer"
+                  >
+                    Shelf / Collect
+                  </button>
+                  <button
+                    onClick={() => {
+                      collectForgedItem('storage');
+                      relockRef.current?.();
+                    }}
+                    className="min-h-[28px] rounded border border-slate-400/25 bg-[#181C24] text-stone-200 text-[10px] cursor-pointer"
+                  >
+                    Vault
+                  </button>
+                </div>
+              </>
+            ) : state.activeForgeJob ? (
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="text-amber-300 truncate">
+                  Forging {state.activeForgeJob.blueprintName}
+                </span>
+                <span className="font-mono font-bold text-[#F3EFE6] tabular-nums shrink-0">
+                  {formatCraftDuration(state.activeForgeJob.remainingSeconds)}
+                </span>
+              </div>
+            ) : state.activeSmeltJob ? (
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="text-orange-300 truncate">
+                  Smelting {state.activeSmeltJob.recipeName}
+                </span>
+                <span className="font-mono font-bold text-[#F3EFE6] tabular-nums shrink-0">
+                  {formatCraftDuration(state.activeSmeltJob.remainingSeconds)}
+                </span>
+              </div>
+            ) : state.completedSmeltNotice ? (
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-emerald-300 truncate">
+                  Smelted {state.completedSmeltNotice.outputQty}×{' '}
+                  {state.completedSmeltNotice.recipeName}
+                </span>
+                <button
+                  onClick={() => dismissSmeltNotice()}
+                  className="px-1.5 py-0.5 rounded bg-[#181C24] border border-slate-400/20 text-[10px] text-stone-200 cursor-pointer"
+                >
+                  Ok
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </>
+      )}
+
       {/* Tappable Gaze Interaction Prompt (No Bottom Dock!) */}
       {hoveredInfo && !anyModalOpen && (
         <div className="absolute left-1/2 -translate-x-1/2 bottom-4 z-20">
@@ -1438,9 +1731,20 @@ export function FirstPersonShopView({
             onClick={() => handleStationInteract(hoveredInfo.id, hoveredInfo.townNpc)}
             className="rounded-lg border border-amber-400 bg-[#12151C] hover:bg-[#1B1E29] px-4 min-h-[44px] py-1.5 text-center shadow-2xl cursor-pointer whitespace-nowrap"
           >
-            <div className="text-xs font-semibold text-amber-300">{hoveredInfo.title}</div>
+            <div className="text-xs font-semibold text-amber-300">
+              {hoveredInfo.id === 'forge_anvil' && state.completedForgePickup
+                ? `Finished: ${state.completedForgePickup.vaultItem.name}`
+                : hoveredInfo.id === 'forge_anvil' && state.activeForgeJob
+                ? `Forging ${state.activeForgeJob.blueprintName}`
+                : hoveredInfo.title}
+            </div>
             <div className="text-[11px] font-mono text-stone-200">
-              Click or Press [F] · {hoveredInfo.actionLabel}
+              Click or Press [F] ·{' '}
+              {hoveredInfo.id === 'forge_anvil' && state.completedForgePickup
+                ? 'Collect for Shelf or Storage'
+                : hoveredInfo.id === 'forge_anvil' && state.activeForgeJob
+                ? `Inspect Bench (${formatCraftDuration(state.activeForgeJob.remainingSeconds)} left)`
+                : hoveredInfo.actionLabel}
             </div>
           </button>
         </div>
@@ -2931,8 +3235,9 @@ export function FirstPersonShopView({
                     ) : (
                       <button
                         onClick={() => {
-                          closeAllModalsAndRelock();
-                          onNavigateView('sandbox');
+                          setActiveShelfId(null);
+                          setForgeInitialTab('bench');
+                          setForgeOpen(true);
                         }}
                         className="inline-flex items-center gap-1.5 px-3 min-h-[34px] rounded bg-amber-500 text-[#0B0D11] text-xs font-semibold cursor-pointer"
                       >
@@ -3811,6 +4116,213 @@ export function FirstPersonShopView({
           </div>
         );
       })()}
+
+      {/* IN-WORLD MODAL: COLLECT FINISHED FORGED ITEM (SHELF OR STORAGE) */}
+      {pickupModalOpen && state.completedForgePickup && (
+        <div className="absolute inset-0 z-30 bg-[#07090D]/88 flex items-center justify-center p-2 sm:p-4">
+          <div className="w-full max-w-2xl max-h-[90dvh] rounded-xl border border-emerald-500/40 bg-[#12151C] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-4 py-3 border-b border-slate-400/15 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+                <div className="min-w-0">
+                  <h2 className="font-display text-base sm:text-lg font-bold text-[#F3EFE6] truncate">
+                    Collect Finished Forged Item
+                  </h2>
+                  <p className="text-[11px] text-stone-400 truncate">
+                    Choose a display shelf slot inside your shop or send directly to Gear Vault storage.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={closeAllModalsAndRelock}
+                className="w-9 h-9 flex items-center justify-center rounded-lg border border-slate-400/20 text-stone-300 hover:text-stone-100 cursor-pointer shrink-0"
+                aria-label="Close Finished Item Pickup"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 overflow-y-auto space-y-4">
+              {(() => {
+                const finishedItem = state.completedForgePickup.vaultItem;
+                const displayFixtures = state.shopFurniture.filter((f) => f.slotCapacity > 0);
+                return (
+                  <>
+                    <div className="rounded-xl border border-amber-500/30 bg-[#181C24] p-3.5 flex flex-wrap items-center gap-3.5">
+                      <EquipmentSvg
+                        typeId={finishedItem.typeId}
+                        silhouette={finishedItem.silhouette}
+                        slotColors={finishedItem.slotColors}
+                        slotMaterialIds={finishedItem.slotMaterialIds}
+                        qualityClass={finishedItem.qualityClass}
+                        className="w-16 h-16 shrink-0"
+                      />
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-display text-base font-bold text-[#F3EFE6]">
+                            {finishedItem.name}
+                          </span>
+                          <span className="text-xs font-mono text-amber-300">
+                            {finishedItem.qualityClass}
+                          </span>
+                        </div>
+                        <div className="text-xs font-mono text-stone-300 tabular-nums">
+                          {finishedItem.primaryStatLabel} {finishedItem.power} · Weight{' '}
+                          {finishedItem.weightKg}kg · Durability {finishedItem.durability}/
+                          {finishedItem.maxDurability} · Est. {finishedItem.estimatedValue}g
+                        </div>
+                        {finishedItem.emergedTraits.length > 0 && (
+                          <div className="text-[11px] text-emerald-300">
+                            Traits: {finishedItem.emergedTraits.join(' · ')}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {pickupFeedback && (
+                      <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                        {pickupFeedback}
+                      </div>
+                    )}
+
+                    <button
+                      onClick={() => {
+                        collectForgedItem('storage');
+                        setPickupModalOpen(false);
+                        relockRef.current?.();
+                      }}
+                      className="w-full min-h-[44px] rounded-xl bg-amber-500 hover:bg-amber-400 text-[#0B0D11] font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Package className="w-4 h-4" />
+                      <span>Take to Storage (Gear Vault)</span>
+                    </button>
+
+                    <div className="space-y-2.5 pt-2 border-t border-slate-400/15">
+                      <div className="flex items-center justify-between text-xs font-semibold text-stone-200">
+                        <span>Or Place Directly on a Shop Display Shelf</span>
+                        <span className="font-mono text-[11px] text-stone-400">
+                          {displayFixtures.length} Fixture{displayFixtures.length === 1 ? '' : 's'}
+                        </span>
+                      </div>
+
+                      {displayFixtures.length > 0 ? (
+                        <div className="space-y-2">
+                          {displayFixtures.map((fixture) => {
+                            const catalog = SHOP_FURNITURE_CATALOG.find(
+                              (c) => c.kind === fixture.kind
+                            );
+                            return (
+                              <div
+                                key={fixture.id}
+                                className="rounded-lg border border-slate-400/20 bg-[#181C24] p-3 space-y-2"
+                              >
+                                <div className="flex items-center justify-between text-xs">
+                                  <span className="font-semibold text-[#F3EFE6]">
+                                    {catalog?.name ?? fixture.kind}
+                                  </span>
+                                  <span className="font-mono text-[11px] text-amber-300">
+                                    {fixture.slotCapacity} Slot{fixture.slotCapacity === 1 ? '' : 's'}
+                                  </span>
+                                </div>
+                                <div className="grid sm:grid-cols-2 gap-1.5">
+                                  {Array.from({ length: fixture.slotCapacity }).map((_, slotIdx) => {
+                                    const occupiedId = fixture.displayedGearIds[slotIdx];
+                                    const occupiedGear = occupiedId
+                                      ? vaultGear.find((g) => g.id === occupiedId) ?? null
+                                      : null;
+                                    return (
+                                      <button
+                                        key={slotIdx}
+                                        onClick={() => {
+                                          const res = collectForgedItem('shelf', fixture.id, slotIdx);
+                                          if (res.ok) {
+                                            setPickupModalOpen(false);
+                                            relockRef.current?.();
+                                          } else {
+                                            setPickupFeedback(res.message);
+                                          }
+                                        }}
+                                        className="min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-400/20 bg-[#12151C] hover:border-amber-400 text-left flex items-center justify-between gap-2 text-xs cursor-pointer"
+                                      >
+                                        <div className="min-w-0">
+                                          <div className="font-semibold text-amber-300">
+                                            Place in Slot {slotIdx + 1}
+                                          </div>
+                                          <div className="text-[10px] text-stone-400 truncate">
+                                            {occupiedGear
+                                              ? `Replaces ${occupiedGear.name} (to Vault)`
+                                              : 'Empty display slot'}
+                                          </div>
+                                        </div>
+                                        <span className="text-[10px] font-mono text-emerald-300 shrink-0">
+                                          Place
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="rounded-lg border border-slate-400/15 bg-[#181C24] p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-stone-400">
+                          <span>No display shelves installed in your shop yet.</span>
+                          <button
+                            onClick={() => {
+                              setPickupModalOpen(false);
+                              setFurnitureShopTab('display');
+                              setFurnitureShopOpen(true);
+                            }}
+                            className="px-2.5 py-1 rounded bg-[#12151C] border border-amber-500/40 text-amber-300 hover:text-amber-200 cursor-pointer"
+                          >
+                            Buy Display Shelf
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* IN-WORLD MODAL: STONE HEARTH & MASTER ANVIL (FORGE BENCH & CRUCIBLE) */}
+      {forgeOpen && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="absolute inset-0 z-30 bg-[#07090D]/90 flex items-center justify-center p-2 sm:p-4"
+        >
+          <div className="w-full max-w-6xl max-h-[92dvh] rounded-xl border border-amber-500/35 bg-[#0B0D11] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-4 py-2.5 border-b border-slate-400/15 bg-[#12151C] flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Flame className="w-4 h-4 text-amber-400 shrink-0" />
+                <span className="font-display text-sm sm:text-base font-bold text-[#F3EFE6] truncate">
+                  Stone Hearth &amp; Master Anvil
+                </span>
+              </div>
+              <button
+                onClick={closeAllModalsAndRelock}
+                className="w-8 h-8 flex items-center justify-center rounded-lg border border-slate-400/20 text-stone-300 hover:text-stone-100 cursor-pointer shrink-0"
+                aria-label="Close Forge Window"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-3 sm:p-5">
+              <ForgeSandboxView
+                initialTab={forgeInitialTab}
+                onRequestClose={() => {
+                  setForgeOpen(false);
+                  relockRef.current?.();
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

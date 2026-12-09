@@ -1,8 +1,10 @@
 import { PURITY_TIERS, QUALITY_CLASSES, RISK_MODIFIERS } from '../data/systemsAndLore';
 import type {
+  AlloyRecipe,
   Blueprint,
   BlueprintSlotKind,
   BlueprintSlotSpec,
+  BlueprintTier,
   ElementType,
   EquipmentTypeId,
   MarketEventSpec,
@@ -28,8 +30,11 @@ export interface ForgeSimInputs {
   blueprint: Blueprint;
   slots: SlotSelection[];
   fuel: Material;
+  fuelPurity?: MaterialPurityId;
   flux?: Material | null;
+  fluxPurity?: MaterialPurityId;
   quench?: Material | null;
+  quenchPurity?: MaterialPurityId;
   workshopSynergies?: ForgeSynergyModifiers;
   blacksmithBonus?: {
     craftingSpeedPct: number;
@@ -377,23 +382,116 @@ function getBaseWeaponSpeedAndRange(typeId: EquipmentTypeId): { speed: number; r
   }
 }
 
-function getFuelMaxHeat(fuel: Material): number {
-  if (fuel.id === 'wood_charcoal') return 55;
-  if (fuel.id === 'deep_coal') return 82;
-  if (fuel.id === 'dragon_coke') return 100;
-  if (fuel.id === 'world_soul_coal') return 116;
-  return 78;
+const CONSUMABLE_PURITY_EFFECT: Record<
+  MaterialPurityId,
+  {
+    fuelHeatDelta: number;
+    fuelSlagDelta: number;
+    fuelTimeMult: number;
+    temperBonus: number;
+    fluxScale: number;
+    quenchScale: number;
+    luckDelta: number;
+  }
+> = {
+  Cracked: {
+    fuelHeatDelta: -6,
+    fuelSlagDelta: 4,
+    fuelTimeMult: 1.1,
+    temperBonus: -2.5,
+    fluxScale: 0.72,
+    quenchScale: 0.74,
+    luckDelta: -2,
+  },
+  Impure: {
+    fuelHeatDelta: -3,
+    fuelSlagDelta: 2,
+    fuelTimeMult: 1.05,
+    temperBonus: -1.0,
+    fluxScale: 0.88,
+    quenchScale: 0.9,
+    luckDelta: -1,
+  },
+  Standard: {
+    fuelHeatDelta: 0,
+    fuelSlagDelta: 0,
+    fuelTimeMult: 1.0,
+    temperBonus: 0,
+    fluxScale: 1.0,
+    quenchScale: 1.0,
+    luckDelta: 0,
+  },
+  Pure: {
+    fuelHeatDelta: 5,
+    fuelSlagDelta: -2,
+    fuelTimeMult: 0.94,
+    temperBonus: 2.0,
+    fluxScale: 1.24,
+    quenchScale: 1.22,
+    luckDelta: 2,
+  },
+  Radiant: {
+    fuelHeatDelta: 10,
+    fuelSlagDelta: -4,
+    fuelTimeMult: 0.88,
+    temperBonus: 4.0,
+    fluxScale: 1.5,
+    quenchScale: 1.46,
+    luckDelta: 4,
+  },
+  Primordial: {
+    fuelHeatDelta: 16,
+    fuelSlagDelta: -6,
+    fuelTimeMult: 0.82,
+    temperBonus: 6.5,
+    fluxScale: 1.85,
+    quenchScale: 1.75,
+    luckDelta: 7,
+  },
+};
+
+function getFuelMaxHeat(fuel: Material, fuelPurity: MaterialPurityId = 'Standard'): number {
+  let base = 78;
+  if (fuel.id === 'peat_fuel') base = 46;
+  else if (fuel.id === 'wood_charcoal') base = 55;
+  else if (fuel.id === 'deep_coal') base = 82;
+  else if (fuel.id === 'dragon_coke') base = 100;
+  else if (fuel.id === 'world_soul_coal') base = 116;
+  return base + (CONSUMABLE_PURITY_EFFECT[fuelPurity]?.fuelHeatDelta ?? 0);
 }
 
-function getFluxMitigation(flux?: Material | null): { slagReduction: number; instabilityScale: number } {
+function getFluxMitigation(
+  flux?: Material | null,
+  fluxPurity: MaterialPurityId = 'Standard'
+): { slagReduction: number; instabilityScale: number } {
   if (!flux) return { slagReduction: 0, instabilityScale: 1.0 };
-  if (flux.id === 'nether_sulfur') return { slagReduction: 16, instabilityScale: 0.65 };
-  if (flux.id === 'borax_flux') return { slagReduction: 12, instabilityScale: 0.72 };
-  if (flux.id === 'limestone_flux') return { slagReduction: 5, instabilityScale: 0.88 };
-  return { slagReduction: Math.max(0, -flux.instability), instabilityScale: 0.85 };
+  const scale = CONSUMABLE_PURITY_EFFECT[fluxPurity]?.fluxScale ?? 1.0;
+  let baseSlag = Math.max(0, -flux.instability);
+  let baseInstab = 0.85;
+  if (flux.id === 'nether_sulfur') {
+    baseSlag = 16;
+    baseInstab = 0.65;
+  } else if (flux.id === 'borax_flux') {
+    baseSlag = 12;
+    baseInstab = 0.72;
+  } else if (flux.id === 'limestone_flux') {
+    baseSlag = 5;
+    baseInstab = 0.88;
+  }
+  const tightenedInstab = Math.max(
+    0.42,
+    Math.min(0.98, baseInstab - (scale - 1) * 0.12)
+  );
+  return {
+    slagReduction: Number((baseSlag * scale).toFixed(1)),
+    instabilityScale: Number(tightenedInstab.toFixed(2)),
+  };
 }
 
-function getQuenchModifiers(quench?: Material | null): {
+function getQuenchModifiers(
+  quench?: Material | null,
+  quenchPurity: MaterialPurityId = 'Standard'
+): {
   crackMitigation: number;
   traitAwakenBonus: number;
   overheatRelief: number;
@@ -402,23 +500,47 @@ function getQuenchModifiers(quench?: Material | null): {
   if (!quench) {
     return { crackMitigation: 0, traitAwakenBonus: 0, overheatRelief: 0, preventsObsidianChip: false };
   }
+  const scale = CONSUMABLE_PURITY_EFFECT[quenchPurity]?.quenchScale ?? 1.0;
+  const grade = PURITY_GRADE_SPECS[quenchPurity]?.grade ?? 3;
+  const extraRelief = Math.max(0, (grade - 3) * 2);
+
   if (quench.id === 'glacial_amber') {
-    return { crackMitigation: 20, traitAwakenBonus: 24, overheatRelief: 10, preventsObsidianChip: true };
+    return {
+      crackMitigation: Number((20 * scale).toFixed(1)),
+      traitAwakenBonus: Math.round(24 * scale),
+      overheatRelief: 10 + extraRelief,
+      preventsObsidianChip: true,
+    };
   }
   if (quench.id === 'star_tallow') {
-    return { crackMitigation: 15, traitAwakenBonus: 16, overheatRelief: 4, preventsObsidianChip: true };
+    return {
+      crackMitigation: Number((15 * scale).toFixed(1)),
+      traitAwakenBonus: Math.round(16 * scale),
+      overheatRelief: 4 + extraRelief,
+      preventsObsidianChip: true,
+    };
   }
   if (quench.id === 'tempering_oil') {
-    return { crackMitigation: 9, traitAwakenBonus: 9, overheatRelief: 0, preventsObsidianChip: true };
+    return {
+      crackMitigation: Number((9 * scale).toFixed(1)),
+      traitAwakenBonus: Math.round(9 * scale),
+      overheatRelief: extraRelief,
+      preventsObsidianChip: true,
+    };
   }
   if (quench.id === 'cold_brine') {
-    return { crackMitigation: 4, traitAwakenBonus: 5, overheatRelief: 0, preventsObsidianChip: false };
+    return {
+      crackMitigation: Number((4 * scale).toFixed(1)),
+      traitAwakenBonus: Math.round(5 * scale),
+      overheatRelief: extraRelief,
+      preventsObsidianChip: grade >= 5,
+    };
   }
   return {
-    crackMitigation: Math.max(0, -quench.instability),
-    traitAwakenBonus: 6,
-    overheatRelief: 0,
-    preventsObsidianChip: false,
+    crackMitigation: Number((Math.max(0, -quench.instability) * scale).toFixed(1)),
+    traitAwakenBonus: Math.round(6 * scale),
+    overheatRelief: extraRelief,
+    preventsObsidianChip: grade >= 5,
   };
 }
 
@@ -437,6 +559,9 @@ export function computeWorkshopLuck(params: {
   displayBonus: number; // from Arcane Pedestals & showcased Epic+ gear
   guildBonus: number; // from Arcanum + Cartel standing
   quenchId?: string | null;
+  fuelPurity?: MaterialPurityId;
+  fluxPurity?: MaterialPurityId;
+  quenchPurity?: MaterialPurityId;
   activeRiskIds?: string[];
 }): WorkshopLuckBreakdown {
   const baseLuck = 8;
@@ -446,10 +571,20 @@ export function computeWorkshopLuck(params: {
     Math.min(18, Math.floor(Math.max(0, params.fame) / 180)) +
     Math.min(8, Math.max(0, Math.round(params.guildBonus)));
   let catalystLuck = 0;
-  if (params.quenchId === 'glacial_amber') catalystLuck += 12;
-  else if (params.quenchId === 'star_tallow') catalystLuck += 9;
-  else if (params.quenchId === 'tempering_oil') catalystLuck += 4;
-  else if (params.quenchId === 'cold_brine') catalystLuck += 2;
+  const qScale = params.quenchPurity
+    ? CONSUMABLE_PURITY_EFFECT[params.quenchPurity]?.quenchScale ?? 1.0
+    : 1.0;
+  if (params.quenchId === 'glacial_amber') catalystLuck += Math.round(12 * qScale);
+  else if (params.quenchId === 'star_tallow') catalystLuck += Math.round(9 * qScale);
+  else if (params.quenchId === 'tempering_oil') catalystLuck += Math.round(4 * qScale);
+  else if (params.quenchId === 'cold_brine') catalystLuck += Math.round(2 * qScale);
+
+  if (params.fuelPurity) {
+    catalystLuck += Math.round((CONSUMABLE_PURITY_EFFECT[params.fuelPurity]?.luckDelta ?? 0) * 0.5);
+  }
+  if (params.fluxPurity) {
+    catalystLuck += Math.round((CONSUMABLE_PURITY_EFFECT[params.fluxPurity]?.luckDelta ?? 0) * 0.5);
+  }
 
   const risks = params.activeRiskIds ?? [];
   if (risks.includes('volatile_flux')) catalystLuck += 6;
@@ -826,8 +961,11 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     blueprint,
     slots,
     fuel,
+    fuelPurity = 'Standard',
     flux = null,
+    fluxPurity = 'Standard',
     quench = null,
+    quenchPurity = 'Standard',
     workshopSynergies,
     blacksmithBonus,
     mainXp,
@@ -838,10 +976,14 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
   } = input;
 
   const consumableUnits = Math.max(1, Math.ceil(blueprint.difficulty / 28));
+  const fuelEff = CONSUMABLE_PURITY_EFFECT[fuelPurity];
+  const fluxEff = CONSUMABLE_PURITY_EFFECT[fluxPurity];
+  const quenchEff = CONSUMABLE_PURITY_EFFECT[quenchPurity];
+
   let materialCost =
-    fuel.baseMarketCost * consumableUnits +
-    (flux ? flux.baseMarketCost : 0) +
-    (quench ? quench.baseMarketCost : 0);
+    Math.round(fuel.baseMarketCost * consumableUnits * PURITY_COST_MULT[fuelPurity]) +
+    (flux ? Math.round(flux.baseMarketCost * PURITY_COST_MULT[fluxPurity]) : 0) +
+    (quench ? Math.round(quench.baseMarketCost * PURITY_COST_MULT[quenchPurity]) : 0);
 
   let avgStatFactor = 0;
   let totalWeightRaw = 0;
@@ -849,8 +991,8 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
   let maxMaterialHeat = 0;
   let totalUnits = 0;
 
-  const quenchMod = getQuenchModifiers(quench);
-  const fluxMod = getFluxMitigation(flux);
+  const quenchMod = getQuenchModifiers(quench, quenchPurity);
+  const fluxMod = getFluxMitigation(flux, fluxPurity);
   const heatSyn = workshopSynergies?.heatRetentionPct ?? 0;
   const temperSyn = workshopSynergies?.temperPrecisionPct ?? 0;
   const staffQualityBonus = blacksmithBonus?.qualityBonusPct ?? 0;
@@ -998,12 +1140,15 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     }
   }
 
-  const fuelMaxHeat = Math.min(120, getFuelMaxHeat(fuel) + Math.floor(heatSyn * 0.18) + quenchMod.overheatRelief);
+  const fuelMaxHeat = Math.min(
+    125,
+    getFuelMaxHeat(fuel, fuelPurity) + Math.floor(heatSyn * 0.18) + quenchMod.overheatRelief
+  );
 
   let heatMatchWarning: string | null = null;
   let heatPenalty = 0;
   if (maxMaterialHeat > fuelMaxHeat + heatToleranceGrace) {
-    heatMatchWarning = `${fuel.name} (cap ${fuelMaxHeat}°) struggles to reach ${maxMaterialHeat}° needed for slotted materials (+22% Slag risk).`;
+    heatMatchWarning = `${fuel.name} (${fuelPurity}, cap ${fuelMaxHeat}°) struggles to reach ${maxMaterialHeat}° needed for slotted materials (+22% Slag risk).`;
     heatPenalty = 22;
   }
 
@@ -1020,6 +1165,7 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     11 +
     meanInstability * 0.85 +
     fuel.instability +
+    fuelEff.fuelSlagDelta +
     riskSlag +
     heatPenalty +
     bandSlagDelta +
@@ -1075,6 +1221,10 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
       Number((hammerTier * 2.4 + Math.min(8, staffQualityBonus * 0.16) + Math.min(3, (heatSyn + temperSyn) * 0.05)).toFixed(1))
     )
   );
+  const consumableTemperMod =
+    fuelEff.temperBonus * 0.5 +
+    (flux ? fluxEff.temperBonus * 0.4 : 0) +
+    (quench ? quenchEff.temperBonus * 0.65 : 0);
   const temperScore = Math.max(
     0,
     Math.min(
@@ -1084,37 +1234,69 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
           (executionSkill / 100) * 18 +
           (quenchMod.traitAwakenBonus / 24) * 9 +
           Math.min(5, temperSyn * 0.15) +
-          Math.min(3, fluxMod.slagReduction * 0.2) -
+          Math.min(3, fluxMod.slagReduction * 0.2) +
+          consumableTemperMod -
           (heatPenalty > 0 ? 8 : 0)
         ).toFixed(1)
       )
     )
   );
+  const consumablePurityList: MaterialPurityId[] = [fuelPurity];
+  if (flux) consumablePurityList.push(fluxPurity);
+  if (quench) consumablePurityList.push(quenchPurity);
+  const consumableWeight = 0.35;
+  const totalPurityWeight = denom + consumablePurityList.length * consumableWeight;
+
   const avgPurityMastery =
-    slots.reduce((acc, s, idx) => acc + PURITY_MASTERY_BONUS[s.purity] * (blueprint.slotQuantities[idx] ?? 1), 0) / denom;
+    (slots.reduce(
+      (acc, s, idx) => acc + PURITY_MASTERY_BONUS[s.purity] * (blueprint.slotQuantities[idx] ?? 1),
+      0
+    ) +
+      consumablePurityList.reduce(
+        (acc, p) => acc + PURITY_MASTERY_BONUS[p] * consumableWeight,
+        0
+      )) /
+    totalPurityWeight;
   const avgPurityGrade = Number(
     (
-      slots.reduce(
-        (acc, s, idx) => acc + PURITY_GRADE_SPECS[s.purity].grade * (blueprint.slotQuantities[idx] ?? 1),
+      (slots.reduce(
+        (acc, s, idx) =>
+          acc + PURITY_GRADE_SPECS[s.purity].grade * (blueprint.slotQuantities[idx] ?? 1),
         0
-      ) / denom
+      ) +
+        consumablePurityList.reduce(
+          (acc, p) => acc + PURITY_GRADE_SPECS[p].grade * consumableWeight,
+          0
+        )) /
+      totalPurityWeight
     ).toFixed(2)
   );
   const purityClassMultiplier = Number(
     (
-      slots.reduce(
+      (slots.reduce(
         (acc, s, idx) =>
-          acc + PURITY_GRADE_SPECS[s.purity].classBreakthroughMult * (blueprint.slotQuantities[idx] ?? 1),
+          acc +
+          PURITY_GRADE_SPECS[s.purity].classBreakthroughMult * (blueprint.slotQuantities[idx] ?? 1),
         0
-      ) / denom
+      ) +
+        consumablePurityList.reduce(
+          (acc, p) => acc + PURITY_GRADE_SPECS[p].classBreakthroughMult * consumableWeight,
+          0
+        )) /
+      totalPurityWeight
     ).toFixed(2)
   );
   const purityBellShift =
-    slots.reduce(
+    (slots.reduce(
       (acc, s, idx) =>
         acc + PURITY_GRADE_SPECS[s.purity].bellCurveShift * (blueprint.slotQuantities[idx] ?? 1),
       0
-    ) / denom;
+    ) +
+      consumablePurityList.reduce(
+        (acc, p) => acc + PURITY_GRADE_SPECS[p].bellCurveShift * consumableWeight,
+        0
+      )) /
+    totalPurityWeight;
   const avgMaterialTier =
     slots.reduce((acc, s, idx) => acc + s.material.tier * (blueprint.slotQuantities[idx] ?? 1), 0) / denom;
   const riskScore = Math.max(
@@ -1814,10 +1996,11 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
     blueprint,
     slots,
     quench = null,
+    quenchPurity = 'Standard',
     marketEvent,
   } = input;
 
-  const quenchMod = getQuenchModifiers(quench);
+  const quenchMod = getQuenchModifiers(quench, quenchPurity);
 
   const totalProb = proj.classForecasts.reduce((acc, cf) => acc + cf.probabilityPct, 0);
   const fateRoll = Math.random() * Math.max(1, totalProb);
@@ -1978,3 +2161,225 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
 export function getPurityMultiplierInfo(id: MaterialPurityId) {
   return PURITY_TIERS.find((p) => p.id === id) ?? PURITY_TIERS[2];
 }
+
+export interface ForgeDurationEstimate {
+  totalSeconds: number;
+  breakdown: {
+    blueprintSec: number;
+    materialsSec: number;
+    optionsSec: number;
+    selectedOptionsCount: number;
+    fuelMultiplier: number;
+    fuelLabel: string;
+    xpSpeedMultiplier: number;
+    xpSpeedReductionPct: number;
+    readinessSec: number;
+  };
+}
+
+export interface SmeltDurationEstimate {
+  totalSeconds: number;
+  fuelLabel: string;
+  xpSpeedReductionPct: number;
+  crucibleSpeedPct: number;
+}
+
+const BLUEPRINT_TIER_BASE_SEC: Record<BlueprintTier, number> = {
+  Starter: 0,
+  Apprentice: 3,
+  Journeyman: 6,
+  Veteran: 10,
+  Master: 15,
+  Mythic: 22,
+};
+
+const FUEL_SPEED_FACTOR: Record<string, { mult: number; label: string }> = {
+  peat_fuel: { mult: 1.08, label: 'Slow Steady Burn (+8%)' },
+  wood_charcoal: { mult: 1.0, label: 'Standard Burn (1.00×)' },
+  deep_coal: { mult: 0.86, label: 'High-Heat Coal (-14%)' },
+  dragon_coke: { mult: 0.72, label: 'Rapid Dragon-Coke (-28%)' },
+  world_soul_coal: { mult: 0.6, label: 'Star-Flame Soul Coal (-40%)' },
+};
+
+export function formatCraftDuration(totalSeconds: number): string {
+  const secs = Math.max(0, Math.ceil(totalSeconds));
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  if (m <= 0) return `${s}s`;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+export function computeForgeDurationEstimate(params: {
+  blueprint: Blueprint;
+  slots: SlotSelection[];
+  fuel: Material;
+  fuelPurity?: MaterialPurityId;
+  flux?: Material | null;
+  fluxPurity?: MaterialPurityId;
+  quench?: Material | null;
+  quenchPurity?: MaterialPurityId;
+  activeRiskIds: string[];
+  mainXp: number;
+  typeXp: number;
+  blueprintXp: number;
+  blacksmithCraftingSpeedPct?: number;
+}): ForgeDurationEstimate {
+  const {
+    blueprint,
+    slots,
+    fuel,
+    fuelPurity = 'Standard',
+    flux = null,
+    fluxPurity = 'Standard',
+    quench = null,
+    quenchPurity = 'Standard',
+    activeRiskIds,
+    mainXp,
+    typeXp,
+    blueprintXp,
+    blacksmithCraftingSpeedPct = 0,
+  } = params;
+
+  // 1. Blueprint Difficulty & Tier
+  const blueprintSec =
+    8 +
+    (blueprint.difficulty / 100) * 24 +
+    (BLUEPRINT_TIER_BASE_SEC[blueprint.tier] ?? 4);
+
+  // 2. Materials Used (tier, density, slot volume & peak heat)
+  const slotCount = Math.max(1, slots.length);
+  const avgMatTier =
+    slots.reduce((sum, s) => sum + s.material.tier, 0) / slotCount;
+  const avgDensity =
+    slots.reduce((sum, s) => sum + Math.max(0.4, s.material.density), 0) / slotCount;
+  const maxMatHeat = slots.reduce((mx, s) => Math.max(mx, s.material.optimalHeat), 35);
+  const totalSlotQty = blueprint.slotQuantities.reduce((sum, q) => sum + q, 0);
+  const puritySec = slots.reduce((sum, s) => {
+    if (s.purity === 'Pure') return sum + 0.9;
+    if (s.purity === 'Radiant') return sum + 1.5;
+    if (s.purity === 'Primordial') return sum + 2.4;
+    if (s.purity === 'Cracked') return sum + 0.5;
+    return sum;
+  }, 0);
+  const materialsSec =
+    (avgMatTier - 1) * 2.4 +
+    totalSlotQty * 0.65 +
+    Math.max(0, avgDensity - 0.85) * 6 +
+    Math.max(0, maxMatHeat - 45) * 0.08 +
+    puritySec;
+
+  // 3. Selected Options Count (Flux, Quench, Risk Modifiers, Special Purity slots & consumables)
+  let selectedOptionsCount = activeRiskIds.length;
+  let optionsSec = activeRiskIds.length * 3.0;
+  if (flux) {
+    selectedOptionsCount += 1;
+    optionsSec += 2.2 + Math.max(0, flux.tier - 1) * 0.4;
+    if (fluxPurity !== 'Standard') {
+      selectedOptionsCount += 1;
+      optionsSec += 0.6;
+    }
+  }
+  if (quench) {
+    selectedOptionsCount += 1;
+    optionsSec += 2.0 + Math.max(0, quench.tier - 1) * 0.4;
+    if (quenchPurity !== 'Standard') {
+      selectedOptionsCount += 1;
+      optionsSec += 0.6;
+    }
+  }
+  if (fuelPurity !== 'Standard') {
+    selectedOptionsCount += 1;
+  }
+  const specialPuritySlots = slots.filter((s) => s.purity !== 'Standard').length;
+  selectedOptionsCount += specialPuritySlots;
+
+  // 4. Fuel Type, Quality & Thermal Match
+  const fuelSpec = FUEL_SPEED_FACTOR[fuel.id] ?? {
+    mult: Math.max(0.65, 1.08 - fuel.tier * 0.08),
+    label: `${fuel.name} (${fuel.optimalHeat}°)`,
+  };
+  const fuelQualityTimeMult = CONSUMABLE_PURITY_EFFECT[fuelPurity]?.fuelTimeMult ?? 1.0;
+  const effectiveFuelHeat = getFuelMaxHeat(fuel, fuelPurity);
+  const heatShortfall = Math.max(0, maxMatHeat - effectiveFuelHeat);
+  const shortfallPenaltyMult = heatShortfall > 0 ? 1 + Math.min(0.45, heatShortfall * 0.01) : 1;
+  const fuelMultiplier = Number(
+    (fuelSpec.mult * fuelQualityTimeMult * shortfallPenaltyMult).toFixed(2)
+  );
+  const fuelLabel =
+    heatShortfall > 0
+      ? `${fuel.name} (${fuelPurity}, Under-heated +${Math.round((shortfallPenaltyMult - 1) * 100)}%)`
+      : `${fuel.name} (${fuelPurity})`;
+
+  // 5. Player Experience in the 3 Ways (Main Level, Type Level, Blueprint Level) + Blacksmith Speed
+  const mainRatio = Math.min(1, Math.max(0, mainXp) / 200);
+  const typeRatio = Math.min(1, Math.max(0, typeXp) / 200);
+  const bpRatio = Math.min(1, Math.max(0, blueprintXp) / 150);
+  const xpSpeedReduction =
+    mainRatio * 0.2 +
+    typeRatio * 0.22 +
+    bpRatio * 0.24 +
+    Math.min(0.18, Math.max(0, blacksmithCraftingSpeedPct) / 260);
+  const xpSpeedMultiplier = Math.max(0.38, 1 - xpSpeedReduction);
+
+  // Under-level penalty if tackling blueprint far above player's Main/Type XP
+  const mainGap = Math.max(0, blueprint.recommendedMainXp - mainXp);
+  const typeGap = Math.max(0, blueprint.recommendedTypeXp - typeXp);
+  const readinessSec = Math.min(14, (mainGap * 0.12 + typeGap * 0.14));
+
+  const rawSeconds =
+    (blueprintSec + materialsSec + optionsSec + readinessSec) *
+    fuelMultiplier *
+    xpSpeedMultiplier;
+
+  const totalSeconds = Math.max(5, Math.min(150, Math.round(rawSeconds)));
+
+  return {
+    totalSeconds,
+    breakdown: {
+      blueprintSec: Math.round(blueprintSec),
+      materialsSec: Math.round(materialsSec),
+      optionsSec: Math.round(optionsSec),
+      selectedOptionsCount,
+      fuelMultiplier,
+      fuelLabel,
+      xpSpeedMultiplier: Number(xpSpeedMultiplier.toFixed(2)),
+      xpSpeedReductionPct: Math.round((1 - xpSpeedMultiplier) * 100),
+      readinessSec: Math.round(readinessSec),
+    },
+  };
+}
+
+export function computeSmeltDurationEstimate(params: {
+  recipe: AlloyRecipe;
+  fuel: Material | null;
+  mainXp: number;
+  cruciblePower: number;
+}): SmeltDurationEstimate {
+  const { recipe, fuel, mainXp, cruciblePower } = params;
+  const baseSec =
+    8 +
+    recipe.minFurnaceTier * 4 +
+    recipe.inputRequirements.reduce((s, r) => s + r.qty, 0) * 1.4 +
+    (recipe.fluxMaterialId ? 2 : 0) +
+    (recipe.heatBand.includes('High') || recipe.heatBand.includes('Extreme') ? 4 : 2);
+
+  const fuelSpec = fuel
+    ? FUEL_SPEED_FACTOR[fuel.id] ?? {
+        mult: Math.max(0.68, 1.06 - fuel.tier * 0.08),
+        label: fuel.name,
+      }
+    : { mult: 1.0, label: 'Standard Fuel' };
+
+  const xpReduction = Math.min(0.32, (Math.max(0, mainXp) / 200) * 0.32);
+  const excessTier = Math.max(0, cruciblePower - recipe.minFurnaceTier);
+  const crucibleReduction = Math.min(0.28, excessTier * 0.07);
+  const totalMult = fuelSpec.mult * Math.max(0.45, 1 - xpReduction - crucibleReduction);
+
+  return {
+    totalSeconds: Math.max(5, Math.min(90, Math.round(baseSec * totalMult))),
+    fuelLabel: fuelSpec.label,
+    xpSpeedReductionPct: Math.round(xpReduction * 100),
+    crucibleSpeedPct: Math.round(crucibleReduction * 100),
+  };
+}
+

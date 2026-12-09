@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { generateRandomNpc, type GeneratedNpc, type NpcRole } from '../data/npcParts';
-import { mergeAndFreezeStaticGroup, type ShopEnvironmentMaterials } from './shopEnvironment3D';
+import { mergeAndFreezeStaticGroup, type ShopEnvironmentMaterials, type TextureQuality } from './shopEnvironment3D';
 import { buildShopCustomer3D, type ShopCustomerRig } from './shopNpc3D';
 
 export interface WalkingNpcActor {
@@ -36,11 +36,13 @@ function seededRand(seed: number): number {
   return x - Math.floor(x);
 }
 
-function createSkyDomeTexture(): THREE.CanvasTexture {
+function createSkyDomeTexture(quality: TextureQuality): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 512;
+  canvas.width = quality;
+  canvas.height = quality;
   const ctx = canvas.getContext('2d')!;
+  ctx.save();
+  ctx.scale(quality / 1024, quality / 512);
 
   const g = ctx.createLinearGradient(0, 0, 0, 512);
   g.addColorStop(0, '#070B16');
@@ -70,33 +72,45 @@ function createSkyDomeTexture(): THREE.CanvasTexture {
   ctx.beginPath();
   ctx.arc(790, 124, 19, 0, Math.PI * 2);
   ctx.fill();
+  ctx.restore();
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
-function createCobblePlazaTextures(maxAniso: number) {
-  const size = 512;
+function createCobblePlazaTextures(maxAniso: number, quality: TextureQuality) {
+  const size = quality;
+  const enableBump = quality >= 512;
   const albedo = document.createElement('canvas');
   albedo.width = size;
   albedo.height = size;
   const ctx = albedo.getContext('2d')!;
+  ctx.save();
+  ctx.scale(size / 512, size / 512);
 
-  const bump = document.createElement('canvas');
-  bump.width = size;
-  bump.height = size;
-  const bCtx = bump.getContext('2d')!;
+  const bump = enableBump ? document.createElement('canvas') : null;
+  if (bump) {
+    bump.width = size;
+    bump.height = size;
+  }
+  const bCtx = bump ? bump.getContext('2d') : null;
+  if (bCtx) {
+    bCtx.save();
+    bCtx.scale(size / 512, size / 512);
+  }
 
   ctx.fillStyle = '#141720';
-  ctx.fillRect(0, 0, size, size);
-  bCtx.fillStyle = '#202020';
-  bCtx.fillRect(0, 0, size, size);
+  ctx.fillRect(0, 0, 512, 512);
+  if (bCtx) {
+    bCtx.fillStyle = '#202020';
+    bCtx.fillRect(0, 0, 512, 512);
+  }
 
   const rows = 10;
   const cols = 10;
-  const cw = size / cols;
-  const ch = size / rows;
+  const cw = 512 / cols;
+  const ch = 512 / rows;
 
   for (let r = 0; r < rows; r++) {
     const shift = (r % 2) * (cw * 0.5);
@@ -118,13 +132,17 @@ function createCobblePlazaTextures(maxAniso: number) {
       ctx.lineWidth = 1;
       ctx.stroke();
 
-      const bh = 160 + Math.floor(seededRand(s + 2) * 65);
-      bCtx.fillStyle = `rgb(${bh},${bh},${bh})`;
-      bCtx.beginPath();
-      bCtx.roundRect(x + 1, y + 1, w - 2, h - 2, 5);
-      bCtx.fill();
+      if (bCtx) {
+        const bh = 160 + Math.floor(seededRand(s + 2) * 65);
+        bCtx.fillStyle = `rgb(${bh},${bh},${bh})`;
+        bCtx.beginPath();
+        bCtx.roundRect(x + 1, y + 1, w - 2, h - 2, 5);
+        bCtx.fill();
+      }
     }
   }
+  ctx.restore();
+  bCtx?.restore();
 
   const map = new THREE.CanvasTexture(albedo);
   map.colorSpace = THREE.SRGBColorSpace;
@@ -132,19 +150,24 @@ function createCobblePlazaTextures(maxAniso: number) {
   map.repeat.set(9, 8);
   map.anisotropy = maxAniso;
 
-  const bumpMap = new THREE.CanvasTexture(bump);
-  bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.repeat.set(9, 8);
-  bumpMap.anisotropy = maxAniso;
+  let bumpMap: THREE.CanvasTexture | null = null;
+  if (bump) {
+    bumpMap = new THREE.CanvasTexture(bump);
+    bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
+    bumpMap.repeat.set(9, 8);
+    bumpMap.anisotropy = maxAniso;
+  }
 
   return { map, bumpMap };
 }
 
-function createAwningTexture(stripeHex: string, maxAniso: number): THREE.CanvasTexture {
+function createAwningTexture(stripeHex: string, maxAniso: number, quality: TextureQuality): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 256;
+  canvas.width = quality;
+  canvas.height = quality;
   const ctx = canvas.getContext('2d')!;
+  ctx.save();
+  ctx.scale(quality / 512, quality / 256);
   const stripes = 8;
   const sw = 512 / stripes;
   for (let i = 0; i < stripes; i++) {
@@ -153,17 +176,26 @@ function createAwningTexture(stripeHex: string, maxAniso: number): THREE.CanvasT
   }
   ctx.fillStyle = '#D97706';
   ctx.fillRect(0, 232, 512, 24);
+  ctx.restore();
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
   return tex;
 }
 
-function createSignTexture(title: string, sub: string, maxAniso: number, bgHex = '#2B1B10'): THREE.CanvasTexture {
+function createSignTexture(
+  title: string,
+  sub: string,
+  maxAniso: number,
+  bgHex = '#2B1B10',
+  quality: TextureQuality = 256
+): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 192;
+  canvas.width = quality;
+  canvas.height = quality;
   const ctx = canvas.getContext('2d')!;
+  ctx.save();
+  ctx.scale(quality / 512, quality / 192);
   ctx.fillStyle = bgHex;
   ctx.fillRect(0, 0, 512, 192);
   ctx.strokeStyle = '#D97706';
@@ -176,6 +208,7 @@ function createSignTexture(title: string, sub: string, maxAniso: number, bgHex =
   ctx.fillStyle = '#CBD5E1';
   ctx.font = '24px Georgia, serif';
   ctx.fillText(sub, 256, 138);
+  ctx.restore();
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
@@ -204,7 +237,8 @@ export function buildOutsideWorld(
   scene: THREE.Scene,
   mats: ShopEnvironmentMaterials,
   maxAniso: number,
-  initialExpansionLevel: 0 | 1 | 2 = 0
+  initialExpansionLevel: 0 | 1 | 2 = 0,
+  initialQuality: TextureQuality = 256
 ): {
   walkingNpcs: WalkingNpcActor[];
   storeHitbox: THREE.Mesh;
@@ -214,6 +248,7 @@ export function buildOutsideWorld(
   aabbObstacles: AabbObstacle[];
   circleObstacles: CircleObstacle[];
   setExpansionLevel: (level: 0 | 1 | 2) => void;
+  setTextureQuality: (quality: TextureQuality) => void;
   setOutsideDetailVisible: (visible: boolean) => void;
   getVisibleNpcCount: () => number;
   update: (elapsed: number, delta: number, playerX: number, playerZ: number) => void;
@@ -228,10 +263,7 @@ export function buildOutsideWorld(
     disposables.push(m);
     return m;
   };
-  const trackTex = <T extends THREE.Texture>(t: T): T => {
-    disposables.push(t);
-    return t;
-  };
+  let currentQuality: TextureQuality = initialQuality;
 
   const townAabbObstacles: AabbObstacle[] = [];
   const aabbObstacles: AabbObstacle[] = [];
@@ -241,8 +273,8 @@ export function buildOutsideWorld(
   scene.add(staticTownGroup);
 
   // 1. Twilight Sky Dome & Larger Guild District Ground
-  const skyTex = trackTex(createSkyDomeTexture());
-  const skyMat = trackMat(new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false }));
+  let activeSkyTex = createSkyDomeTexture(initialQuality);
+  const skyMat = trackMat(new THREE.MeshBasicMaterial({ map: activeSkyTex, side: THREE.BackSide, fog: false }));
   const skyDome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(110, 24, 16)), skyMat);
   skyDome.updateMatrixWorld(true);
   skyDome.matrixAutoUpdate = false;
@@ -256,14 +288,12 @@ export function buildOutsideWorld(
   meadow.receiveShadow = true;
   scene.add(meadow);
 
-  const cobbleMaps = createCobblePlazaTextures(maxAniso);
-  trackTex(cobbleMaps.map);
-  trackTex(cobbleMaps.bumpMap);
+  let activeCobbleMaps = createCobblePlazaTextures(maxAniso, initialQuality);
   const plazaMat = trackMat(
     new THREE.MeshStandardMaterial({
-      map: cobbleMaps.map,
-      bumpMap: cobbleMaps.bumpMap,
-      bumpScale: 0.04,
+      map: activeCobbleMaps.map,
+      bumpMap: activeCobbleMaps.bumpMap,
+      bumpScale: initialQuality >= 512 ? 0.04 : 0,
       roughness: 0.88,
       metalness: 0.06,
     })
@@ -316,8 +346,8 @@ export function buildOutsideWorld(
   scene.add(westNorthWingRoof);
 
   // Hanging Smithy Sign
-  const signTex = trackTex(createSignTexture('EMBER & ANVIL', 'Master Smithy', maxAniso));
-  const signBoardMat = trackMat(new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.72 }));
+  let activeSignTex = createSignTexture('EMBER & ANVIL', 'Master Smithy', maxAniso, '#2B1B10', initialQuality);
+  const signBoardMat = trackMat(new THREE.MeshStandardMaterial({ map: activeSignTex, roughness: 0.72 }));
   const signPost = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 3.1, 0.14)), mats.timberMat);
   signPost.position.set(-2.55, 1.55, 5.4);
   const signArm = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.1, 0.08, 0.08)), mats.ironMat);
@@ -366,10 +396,10 @@ export function buildOutsideWorld(
   storeGroup.position.set(-10.8, 0, 14.2);
   storeGroup.rotation.y = Math.PI / 2;
 
-  const awningTex = trackTex(createAwningTexture('#881337', maxAniso));
-  const awningMat = trackMat(new THREE.MeshStandardMaterial({ map: awningTex, roughness: 0.85, side: THREE.DoubleSide }));
-  const storeSignTex = trackTex(createSignTexture("ALDER'S EMPORIUM", 'Ores & Forged Gear', maxAniso));
-  const storeSignMat = trackMat(new THREE.MeshStandardMaterial({ map: storeSignTex, roughness: 0.72 }));
+  let activeAwningTex = createAwningTexture('#881337', maxAniso, initialQuality);
+  const awningMat = trackMat(new THREE.MeshStandardMaterial({ map: activeAwningTex, roughness: 0.85, side: THREE.DoubleSide }));
+  let activeStoreSignTex = createSignTexture("ALDER'S EMPORIUM", 'Ores & Forged Gear', maxAniso, '#2B1B10', initialQuality);
+  const storeSignMat = trackMat(new THREE.MeshStandardMaterial({ map: activeStoreSignTex, roughness: 0.72 }));
 
   const stallDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.4, 0.14, 2.8)), mats.timberMat);
   stallDeck.position.y = 0.07;
@@ -468,10 +498,10 @@ export function buildOutsideWorld(
   furnShopGroup.position.set(11.4, 0, 13.8);
   furnShopGroup.rotation.y = -Math.PI / 2;
 
-  const furnAwningTex = trackTex(createAwningTexture('#14532D', maxAniso));
-  const furnAwningMat = trackMat(new THREE.MeshStandardMaterial({ map: furnAwningTex, roughness: 0.84, side: THREE.DoubleSide }));
-  const furnSignTex = trackTex(createSignTexture("BORIN'S JOINERY", 'Shelves & Workstations', maxAniso, '#17251A'));
-  const furnSignMat = trackMat(new THREE.MeshStandardMaterial({ map: furnSignTex, roughness: 0.72 }));
+  let activeFurnAwningTex = createAwningTexture('#14532D', maxAniso, initialQuality);
+  const furnAwningMat = trackMat(new THREE.MeshStandardMaterial({ map: activeFurnAwningTex, roughness: 0.84, side: THREE.DoubleSide }));
+  let activeFurnSignTex = createSignTexture("BORIN'S JOINERY", 'Shelves & Workstations', maxAniso, '#17251A', initialQuality);
+  const furnSignMat = trackMat(new THREE.MeshStandardMaterial({ map: activeFurnSignTex, roughness: 0.72 }));
 
   const fWorkshopBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.6, 3.1, 4.0)), plasterMat);
   fWorkshopBody.position.set(0, 1.55, -0.8);
@@ -545,8 +575,8 @@ export function buildOutsideWorld(
   recruitGroup.position.set(-12.6, 0, 26.8);
   recruitGroup.rotation.y = Math.PI / 2;
 
-  const recSignTex = trackTex(createSignTexture('GUILD RECRUITMENT', 'Hire Smiths & Hunters', maxAniso, '#3B0D14'));
-  const recSignMat = trackMat(new THREE.MeshStandardMaterial({ map: recSignTex, roughness: 0.72 }));
+  let activeRecSignTex = createSignTexture('GUILD RECRUITMENT', 'Hire Smiths & Hunters', maxAniso, '#3B0D14', initialQuality);
+  const recSignMat = trackMat(new THREE.MeshStandardMaterial({ map: activeRecSignTex, roughness: 0.72 }));
 
   const rStoneBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.2, 2.0, 5.2)), mats.stoneTrimMat);
   rStoneBase.position.set(0, 1.0, -0.4);
@@ -603,8 +633,8 @@ export function buildOutsideWorld(
   biomeGateGroup.position.set(7.6, 0, 33.5);
   biomeGateGroup.rotation.y = -Math.PI * 0.72;
 
-  const portalSignTex = trackTex(createSignTexture('BIOME TRAVEL GATE', '16 Realms & Raids', maxAniso, '#0F1B2E'));
-  const portalSignMat = trackMat(new THREE.MeshStandardMaterial({ map: portalSignTex, roughness: 0.68 }));
+  let activePortalSignTex = createSignTexture('BIOME TRAVEL GATE', '16 Realms & Raids', maxAniso, '#0F1B2E', initialQuality);
+  const portalSignMat = trackMat(new THREE.MeshStandardMaterial({ map: activePortalSignTex, roughness: 0.68 }));
   const portalGlowMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x0ea5e9,
@@ -1256,6 +1286,63 @@ export function buildOutsideWorld(
     return count;
   };
 
+  const disposeOutsideTextures = () => {
+    activeSkyTex.dispose();
+    activeCobbleMaps.map.dispose();
+    activeCobbleMaps.bumpMap?.dispose();
+    activeSignTex.dispose();
+    activeAwningTex.dispose();
+    activeStoreSignTex.dispose();
+    activeFurnAwningTex.dispose();
+    activeFurnSignTex.dispose();
+    activeRecSignTex.dispose();
+    activePortalSignTex.dispose();
+  };
+
+  const setTextureQuality = (quality: TextureQuality) => {
+    if (quality === currentQuality) return;
+    currentQuality = quality;
+    disposeOutsideTextures();
+
+    activeSkyTex = createSkyDomeTexture(quality);
+    skyMat.map = activeSkyTex;
+    skyMat.needsUpdate = true;
+
+    activeCobbleMaps = createCobblePlazaTextures(maxAniso, quality);
+    plazaMat.map = activeCobbleMaps.map;
+    plazaMat.bumpMap = activeCobbleMaps.bumpMap;
+    plazaMat.bumpScale = quality >= 512 ? 0.04 : 0;
+    plazaMat.needsUpdate = true;
+
+    activeSignTex = createSignTexture('EMBER & ANVIL', 'Master Smithy', maxAniso, '#2B1B10', quality);
+    signBoardMat.map = activeSignTex;
+    signBoardMat.needsUpdate = true;
+
+    activeAwningTex = createAwningTexture('#881337', maxAniso, quality);
+    awningMat.map = activeAwningTex;
+    awningMat.needsUpdate = true;
+
+    activeStoreSignTex = createSignTexture("ALDER'S EMPORIUM", 'Ores & Forged Gear', maxAniso, '#2B1B10', quality);
+    storeSignMat.map = activeStoreSignTex;
+    storeSignMat.needsUpdate = true;
+
+    activeFurnAwningTex = createAwningTexture('#14532D', maxAniso, quality);
+    furnAwningMat.map = activeFurnAwningTex;
+    furnAwningMat.needsUpdate = true;
+
+    activeFurnSignTex = createSignTexture("BORIN'S JOINERY", 'Shelves & Workstations', maxAniso, '#17251A', quality);
+    furnSignMat.map = activeFurnSignTex;
+    furnSignMat.needsUpdate = true;
+
+    activeRecSignTex = createSignTexture('GUILD RECRUITMENT', 'Hire Smiths & Hunters', maxAniso, '#3B0D14', quality);
+    recSignMat.map = activeRecSignTex;
+    recSignMat.needsUpdate = true;
+
+    activePortalSignTex = createSignTexture('BIOME TRAVEL GATE', '16 Realms & Raids', maxAniso, '#0F1B2E', quality);
+    portalSignMat.map = activePortalSignTex;
+    portalSignMat.needsUpdate = true;
+  };
+
   return {
     walkingNpcs,
     storeHitbox,
@@ -1265,6 +1352,7 @@ export function buildOutsideWorld(
     aabbObstacles,
     circleObstacles,
     setExpansionLevel,
+    setTextureQuality,
     setOutsideDetailVisible,
     getVisibleNpcCount,
     update,
@@ -1274,6 +1362,7 @@ export function buildOutsideWorld(
       quartermasterRig.cleanup();
       wayfarerRig.cleanup();
       walkingNpcs.forEach((w) => w.rig.cleanup());
+      disposeOutsideTextures();
       disposables.forEach((d) => d.dispose());
     },
   };

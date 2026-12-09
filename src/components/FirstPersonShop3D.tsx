@@ -170,6 +170,9 @@ interface FirstPersonShop3DProps {
   onHoverChange: (info: ShopInteractableInfo | null) => void;
   onInteract: (id: ShopInteractableId, townNpc?: GeneratedNpc) => void;
   npcTraits?: NpcTraits;
+  furnaceActive?: boolean;
+  furnaceOverlayRef?: MutableRefObject<HTMLDivElement | null>;
+  furnaceFallbackRef?: MutableRefObject<HTMLDivElement | null>;
   onFpsUpdate?: (fps: number) => void;
   onPerfStatsUpdate?: (stats: RenderPerfStats) => void;
   relockRef?: MutableRefObject<(() => void) | null>;
@@ -183,6 +186,7 @@ const _right = new THREE.Vector3();
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _tmpPropBox = new THREE.Box3();
 const _tmpPropSize = new THREE.Vector3();
+const _projVec = new THREE.Vector3();
 
 function rotateXZ(x: number, z: number, rotY: number): [number, number] {
   const c = Math.cos(rotY);
@@ -240,7 +244,7 @@ export function FirstPersonShop3D({
   resetNonce = 0,
   pointerLockWanted,
   modalOpen = false,
-  textureQuality = 'performance',
+  textureQuality = 256,
   shopExpansionLevel = 0,
   coreStationTransforms = DEFAULT_CORE_STATION_TRANSFORMS,
   shopFurniture = [],
@@ -259,6 +263,9 @@ export function FirstPersonShop3D({
   onHoverChange,
   onInteract,
   npcTraits = DEFAULT_NPC_TRAITS,
+  furnaceActive = false,
+  furnaceOverlayRef,
+  furnaceFallbackRef,
   onFpsUpdate,
   onPerfStatsUpdate,
   relockRef,
@@ -298,6 +305,12 @@ export function FirstPersonShop3D({
   coreTransformsRef.current = coreStationTransforms;
   const vaultGearRef = useRef(vaultGear);
   vaultGearRef.current = vaultGear;
+  const furnaceActiveRef = useRef(furnaceActive);
+  furnaceActiveRef.current = furnaceActive;
+  const furnaceOverlayRefRef = useRef(furnaceOverlayRef);
+  furnaceOverlayRefRef.current = furnaceOverlayRef;
+  const furnaceFallbackRefRef = useRef(furnaceFallbackRef);
+  furnaceFallbackRefRef.current = furnaceFallbackRef;
 
   const initialTraitsRef = useRef(npcTraits);
   initialTraitsRef.current = npcTraits;
@@ -467,15 +480,26 @@ export function FirstPersonShop3D({
       initialTextureQualityRef.current,
       shopExpansionLevelRef.current
     );
-    setTextureQualityFnRef.current = env.setTextureQuality;
 
-    const stationsData = buildAllShopStations(env.mats, maxAniso, coreTransformsRef.current);
+    const stationsData = buildAllShopStations(
+      env.mats,
+      maxAniso,
+      coreTransformsRef.current,
+      initialTextureQualityRef.current
+    );
     const outside = buildOutsideWorld(
       scene,
       env.mats,
       maxAniso,
-      shopExpansionLevelRef.current
+      shopExpansionLevelRef.current,
+      initialTextureQualityRef.current
     );
+
+    setTextureQualityFnRef.current = (q) => {
+      env.setTextureQuality(q);
+      stationsData.setTextureQuality(q);
+      outside.setTextureQuality(q);
+    };
 
     setExpansionLevelFnRef.current = (level) => {
       env.setExpansionLevel(level);
@@ -1449,7 +1473,9 @@ export function FirstPersonShop3D({
 
       const forgeTf = coreTransformsRef.current.forge_anvil;
       if (showIndoorLights) {
-        hearthLight.intensity = 4.2 + Math.sin(elapsed * 7.5) * 0.65 + Math.cos(elapsed * 13) * 0.25;
+        const activeBoost = furnaceActiveRef.current ? 1.85 : 0;
+        hearthLight.intensity =
+          4.2 + activeBoost + Math.sin(elapsed * 7.5) * 0.65 + Math.cos(elapsed * 13) * 0.25;
         chandelierLight.intensity = 2.35 + Math.sin(elapsed * 4.2) * 0.2;
         for (let i = 0; i < env.torches.length; i++) {
           env.torches[i].intensity = 1.75 + Math.sin(elapsed * 8.2 + i * 1.9) * 0.28;
@@ -1502,15 +1528,16 @@ export function FirstPersonShop3D({
       }
 
       if (showIndoorLights) {
+        const sparkRate = furnaceActiveRef.current ? 1.45 : 1.0;
         for (let i = 0; i < sparkCount; i++) {
           const s = sparkSeeds[i];
-          const phase = (elapsed * s.speed + s.offset) % 1;
+          const phase = (elapsed * s.speed * sparkRate + s.offset) % 1;
           dummy.position.set(
             forgeTf.x - 0.2 + s.rx * 0.48 + Math.sin(elapsed * 3 + i) * 0.08,
-            0.95 + phase * 1.7,
+            0.95 + phase * (furnaceActiveRef.current ? 2.05 : 1.7),
             forgeTf.z - 0.5 + s.rz * 0.65
           );
-          const sc = 1 - phase * 0.7;
+          const sc = (1 - phase * 0.7) * (furnaceActiveRef.current ? 1.25 : 1.0);
           dummy.scale.set(sc, sc, sc);
           dummy.updateMatrix();
           sparkMesh.setMatrixAt(i, dummy.matrix);
@@ -1525,6 +1552,49 @@ export function FirstPersonShop3D({
       }
 
       renderer.render(scene, camera);
+
+      const overlayEl = furnaceOverlayRefRef.current?.current;
+      const fallbackEl = furnaceFallbackRefRef.current?.current;
+      if ((overlayEl || fallbackEl) && container) {
+        const cw = container.clientWidth;
+        const ch = container.clientHeight;
+        let onScreen = false;
+        if (cw > 0 && ch > 0 && !modalOpenRef.current && forgeTf) {
+          const [fxOff, fzOff] = rotateXZ(0.0, -0.25, forgeTf.rotY);
+          _projVec.set(forgeTf.x + fxOff, 2.55, forgeTf.z + fzOff).project(camera);
+          if (
+            _projVec.z >= -1 &&
+            _projVec.z <= 1 &&
+            Math.abs(_projVec.x) <= 0.96 &&
+            Math.abs(_projVec.y) <= 0.96
+          ) {
+            const rawPx = (_projVec.x * 0.5 + 0.5) * cw;
+            const rawPy = (-_projVec.y * 0.5 + 0.5) * ch;
+            const px = Math.max(132, Math.min(cw - 132, rawPx));
+            const py = Math.max(118, Math.min(ch - 20, rawPy));
+            if (overlayEl) {
+              overlayEl.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) translate(-50%, -100%)`;
+              overlayEl.style.opacity = '1';
+              overlayEl.style.pointerEvents = 'auto';
+            }
+            if (fallbackEl) {
+              fallbackEl.style.opacity = '0';
+              fallbackEl.style.pointerEvents = 'none';
+            }
+            onScreen = true;
+          }
+        }
+        if (!onScreen) {
+          if (overlayEl) {
+            overlayEl.style.opacity = '0';
+            overlayEl.style.pointerEvents = 'none';
+          }
+          if (fallbackEl) {
+            fallbackEl.style.opacity = modalOpenRef.current ? '0' : '1';
+            fallbackEl.style.pointerEvents = modalOpenRef.current ? 'none' : 'auto';
+          }
+        }
+      }
 
       fpsFrames += 1;
       const nowPostMs = performance.now();
