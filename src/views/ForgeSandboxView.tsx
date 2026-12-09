@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   FlaskConical,
   Flame,
   Gavel,
@@ -25,7 +26,13 @@ import { ALL_BLUEPRINTS, EQUIPMENT_TYPES } from '../data/blueprints';
 import { getMaxGemSlotsForTier } from '../data/enchantmentGems';
 import { ALLOY_RECIPES, MATERIALS } from '../data/materials';
 import { PURITY_TIERS, QUALITY_CLASSES, RISK_MODIFIERS } from '../data/systemsAndLore';
-import type { Blueprint, EquipmentTypeId, MaterialFamily, MaterialPurityId } from '../types/wiki';
+import type {
+  Blueprint,
+  EquipmentTypeId,
+  Material,
+  MaterialFamily,
+  MaterialPurityId,
+} from '../types/wiki';
 import {
   computeForgeProjection,
   computeWorkshopLuck,
@@ -103,6 +110,526 @@ function formatRange(r: ProjectedStatRange, suffix = '', prefix = ''): string {
   return `${signMin}${r.min}${suffix} – ${signMax}${r.max}${suffix}`;
 }
 
+function useDropdownDismiss(onClose: () => void, isOpen: boolean) {
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        onClose();
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onClose]);
+
+  return containerRef;
+}
+
+function EquipmentTypeVisualPicker({
+  value,
+  onChange,
+  unlockedSet,
+  freeTestMode,
+}: {
+  value: EquipmentTypeId;
+  onChange: (typeId: EquipmentTypeId) => void;
+  unlockedSet: Set<string>;
+  freeTestMode: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+
+  const handleClose = useCallback(() => {
+    setOpen(false);
+    setQuery('');
+  }, []);
+
+  const ref = useDropdownDismiss(handleClose, open);
+
+  const countsByType = useMemo(() => {
+    const map: Record<string, { total: number; unlocked: number }> = {};
+    for (const b of ALL_BLUEPRINTS) {
+      if (!map[b.typeId]) map[b.typeId] = { total: 0, unlocked: 0 };
+      map[b.typeId].total += 1;
+      if (unlockedSet.has(b.id)) map[b.typeId].unlocked += 1;
+    }
+    return map;
+  }, [unlockedSet]);
+
+  const selectedSpec = EQUIPMENT_TYPES.find((t) => t.id === value) ?? EQUIPMENT_TYPES[0];
+  const selectedCounts = countsByType[selectedSpec.id] ?? { total: 0, unlocked: 0 };
+
+  const filteredTypes = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return EQUIPMENT_TYPES;
+    return EQUIPMENT_TYPES.filter(
+      (t) => t.name.toLowerCase().includes(q) || t.group.toLowerCase().includes(q)
+    );
+  }, [query]);
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => {
+          setOpen((prev) => !prev);
+          setQuery('');
+        }}
+        className="w-full px-2.5 py-1.5 min-h-[42px] rounded-lg bg-[#0B0D11] border border-slate-400/20 hover:border-amber-500/50 focus:outline-none focus:border-amber-500/60 flex items-center justify-between gap-2 text-left cursor-pointer transition-colors"
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <EquipmentSvg typeId={selectedSpec.id} className="w-7 h-7 shrink-0" />
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-stone-100 truncate">
+              {selectedSpec.name}
+            </div>
+            <div className="text-[10px] text-stone-400 truncate">
+              {selectedSpec.group} ·{' '}
+              {freeTestMode
+                ? `${selectedCounts.total}`
+                : `${selectedCounts.unlocked}/${selectedCounts.total} unlocked`}
+            </div>
+          </div>
+        </div>
+        <ChevronDown
+          className={`w-4 h-4 text-stone-400 shrink-0 transition-transform ${
+            open ? 'rotate-180 text-amber-400' : ''
+          }`}
+        />
+      </button>
+
+      {open && (
+        <div className="absolute left-0 right-0 mt-1.5 bg-[#12151C] border border-amber-500/30 shadow-2xl rounded-xl max-h-72 overflow-y-auto z-50">
+          {EQUIPMENT_TYPES.length > 6 && (
+            <div className="sticky top-0 bg-[#12151C] p-2 border-b border-slate-400/15 z-10">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search equipment type..."
+                  autoFocus
+                  className="w-full pl-8 pr-2.5 py-1.5 rounded-md bg-[#0B0D11] border border-slate-400/20 text-xs text-stone-100 placeholder:text-stone-500 focus:outline-none focus:border-amber-500/60"
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="p-1.5 space-y-1">
+            {filteredTypes.length === 0 ? (
+              <div className="px-3 py-4 text-center text-xs text-stone-400">
+                No matching equipment types.
+              </div>
+            ) : (
+              filteredTypes.map((t) => {
+                const counts = countsByType[t.id] ?? { total: 0, unlocked: 0 };
+                const active = t.id === value;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      onChange(t.id);
+                      handleClose();
+                    }}
+                    className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-amber-500/15 border border-amber-500/45'
+                        : 'hover:bg-[#181C24] border border-transparent'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <EquipmentSvg typeId={t.id} className="w-7 h-7 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-stone-100 truncate">
+                          {t.name}
+                        </div>
+                        <div className="text-[10px] text-stone-400 truncate">
+                          {t.group} · {counts.total}
+                        </div>
+                      </div>
+                    </div>
+                    {!freeTestMode && (
+                      <span
+                        className={`font-mono tabular-nums text-[10px] shrink-0 ${
+                          counts.unlocked > 0 ? 'text-emerald-400' : 'text-stone-500'
+                        }`}
+                      >
+                        {counts.unlocked}/{counts.total}
+                      </span>
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BlueprintVisualPicker({
+  selectedBlueprint,
+  blueprints,
+  unlockedSet,
+  freeTestMode,
+  onSelect,
+}: {
+  selectedBlueprint: Blueprint;
+  blueprints: Blueprint[];
+  unlockedSet: Set<string>;
+  freeTestMode: boolean;
+  onSelect: (bp: Blueprint) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+
+  const handleClose = useCallback(() => {
+    setOpen(false);
+    setQuery('');
+  }, []);
+
+  const ref = useDropdownDismiss(handleClose, open);
+
+  const filteredBlueprints = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return blueprints;
+    return blueprints.filter(
+      (b) => b.name.toLowerCase().includes(q) || b.tier.toLowerCase().includes(q)
+    );
+  }, [blueprints, query]);
+
+  if (!freeTestMode && blueprints.length === 0) {
+    return (
+      <div className="w-full px-3 py-2 min-h-[42px] rounded-lg bg-[#0B0D11] border border-slate-400/15 flex items-center gap-2 text-xs text-stone-400 opacity-85">
+        <Lock className="w-4 h-4 text-stone-500 shrink-0" />
+        <span className="truncate">
+          No unlocked blueprints — unlock one in Research
+        </span>
+      </div>
+    );
+  }
+
+  const isSelectedUnlocked = unlockedSet.has(selectedBlueprint.id);
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => {
+          setOpen((prev) => !prev);
+          setQuery('');
+        }}
+        className="w-full px-2.5 py-1.5 min-h-[42px] rounded-lg bg-[#0B0D11] border border-slate-400/20 hover:border-amber-500/50 focus:outline-none focus:border-amber-500/60 flex items-center justify-between gap-2 text-left cursor-pointer transition-colors"
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <EquipmentSvg
+            typeId={selectedBlueprint.typeId}
+            blueprint={selectedBlueprint}
+            name={selectedBlueprint.name}
+            silhouette={selectedBlueprint.silhouette}
+            tier={selectedBlueprint.tier}
+            className="w-8 h-8 shrink-0"
+          />
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              {freeTestMode && !isSelectedUnlocked && (
+                <Lock className="w-3 h-3 text-stone-500 shrink-0" />
+              )}
+              <span className="text-xs font-semibold text-stone-100 truncate">
+                {selectedBlueprint.name}
+              </span>
+            </div>
+            <div className="text-[10px] font-mono text-stone-400 truncate tabular-nums">
+              {selectedBlueprint.tier} · Diff {selectedBlueprint.difficulty} ·{' '}
+              {selectedBlueprint.maxMaterialSlots} Slots
+            </div>
+          </div>
+        </div>
+        <ChevronDown
+          className={`w-4 h-4 text-stone-400 shrink-0 transition-transform ${
+            open ? 'rotate-180 text-amber-400' : ''
+          }`}
+        />
+      </button>
+
+      {open && (
+        <div className="absolute left-0 right-0 mt-1.5 bg-[#12151C] border border-amber-500/30 shadow-2xl rounded-xl max-h-72 overflow-y-auto z-50">
+          {blueprints.length > 6 && (
+            <div className="sticky top-0 bg-[#12151C] p-2 border-b border-slate-400/15 z-10">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search blueprint..."
+                  autoFocus
+                  className="w-full pl-8 pr-2.5 py-1.5 rounded-md bg-[#0B0D11] border border-slate-400/20 text-xs text-stone-100 placeholder:text-stone-500 focus:outline-none focus:border-amber-500/60"
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="p-1.5 space-y-1">
+            {filteredBlueprints.length === 0 ? (
+              <div className="px-3 py-4 text-center text-xs text-stone-400">
+                No matching blueprints.
+              </div>
+            ) : (
+              filteredBlueprints.map((b) => {
+                const active = b.id === selectedBlueprint.id;
+                const unlocked = unlockedSet.has(b.id);
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => {
+                      onSelect(b);
+                      handleClose();
+                    }}
+                    className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-amber-500/15 border border-amber-500/45'
+                        : 'hover:bg-[#181C24] border border-transparent'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <EquipmentSvg
+                        typeId={b.typeId}
+                        blueprint={b}
+                        name={b.name}
+                        silhouette={b.silhouette}
+                        tier={b.tier}
+                        className="w-8 h-8 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {!unlocked && (
+                            <Lock className="w-3 h-3 text-stone-500 shrink-0" />
+                          )}
+                          <span className="text-xs font-semibold text-stone-100 truncate">
+                            {b.name}
+                          </span>
+                        </div>
+                        <div className="text-[10px] font-mono text-stone-400 truncate tabular-nums">
+                          {b.tier} · Diff {b.difficulty} · {b.maxMaterialSlots} Slots
+                        </div>
+                      </div>
+                    </div>
+                    <span className="text-[10px] font-mono text-amber-300 shrink-0 tabular-nums">
+                      {b.tier}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MaterialVisualPicker({
+  selectedMaterial,
+  selectedValueId,
+  materials,
+  getOwnedQty,
+  freeTestMode,
+  onSelect,
+  allowNone = false,
+  noneLabel = 'None',
+  noneIcon,
+  emptyLabel = 'None owned in Silo',
+  searchPlaceholder = 'Search material, tier, or stat...',
+}: {
+  selectedMaterial: Material | null;
+  selectedValueId: string;
+  materials: Material[];
+  getOwnedQty: (id: string) => number;
+  freeTestMode: boolean;
+  onSelect: (id: string) => void;
+  allowNone?: boolean;
+  noneLabel?: string;
+  noneIcon?: ReactNode;
+  emptyLabel?: string;
+  searchPlaceholder?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+
+  const handleClose = useCallback(() => {
+    setOpen(false);
+    setQuery('');
+  }, []);
+
+  const ref = useDropdownDismiss(handleClose, open);
+
+  const filteredMaterials = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return materials;
+    return materials.filter(
+      (m) =>
+        m.name.toLowerCase().includes(q) ||
+        m.family.toLowerCase().includes(q) ||
+        `tier ${m.tier}`.includes(q) ||
+        m.statBiases.some((sb) => sb.toLowerCase().includes(q))
+    );
+  }, [materials, query]);
+
+  const noOwnedChoices = !freeTestMode && !allowNone && materials.length === 0;
+  const selectedOwned = selectedMaterial ? getOwnedQty(selectedMaterial.id) : 0;
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => {
+          setOpen((prev) => !prev);
+          setQuery('');
+        }}
+        className={`w-full px-2.5 py-1.5 min-h-[40px] rounded-md bg-[#0B0D11] border focus:outline-none flex items-center justify-between gap-2 text-left cursor-pointer transition-colors ${
+          noOwnedChoices
+            ? 'border-rose-500/35 text-rose-300'
+            : 'border-slate-400/20 hover:border-amber-500/50 focus:border-amber-500/60'
+        }`}
+      >
+        {noOwnedChoices ? (
+          <div className="flex items-center gap-2 min-w-0">
+            <Package className="w-4 h-4 text-rose-400 shrink-0" />
+            <span className="text-xs text-rose-300 truncate">{emptyLabel}</span>
+          </div>
+        ) : selectedMaterial ? (
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <MaterialIconSvg material={selectedMaterial} className="w-7 h-7 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-semibold text-stone-100 truncate">
+                {selectedMaterial.name}
+              </div>
+              <div className="text-[10px] font-mono text-stone-400 truncate tabular-nums">
+                T{selectedMaterial.tier} · {selectedMaterial.family.split(' ')[0]} ·{' '}
+                <span className={selectedOwned > 0 || freeTestMode ? 'text-emerald-300' : 'text-rose-400'}>
+                  {freeTestMode ? 'Free-Test' : `Own ${selectedOwned}`}
+                </span>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            {noneIcon}
+            <span className="text-xs text-stone-300 truncate">{noneLabel}</span>
+          </div>
+        )}
+        <ChevronDown
+          className={`w-3.5 h-3.5 text-stone-400 shrink-0 transition-transform ${
+            open ? 'rotate-180 text-amber-400' : ''
+          }`}
+        />
+      </button>
+
+      {open && (
+        <div className="absolute left-0 right-0 mt-1.5 bg-[#12151C] border border-amber-500/30 shadow-2xl rounded-xl max-h-72 overflow-y-auto z-50 min-w-[260px]">
+          {materials.length > 6 && (
+            <div className="sticky top-0 bg-[#12151C] p-2 border-b border-slate-400/15 z-10">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={searchPlaceholder}
+                  autoFocus
+                  className="w-full pl-8 pr-2.5 py-1.5 rounded-md bg-[#0B0D11] border border-slate-400/20 text-xs text-stone-100 placeholder:text-stone-500 focus:outline-none focus:border-amber-500/60"
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="p-1.5 space-y-1">
+            {allowNone && (
+              <button
+                type="button"
+                onClick={() => {
+                  onSelect('none');
+                  handleClose();
+                }}
+                className={`w-full px-2.5 py-2 rounded-lg flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
+                  selectedValueId === 'none'
+                    ? 'bg-amber-500/15 border border-amber-500/45'
+                    : 'hover:bg-[#181C24] border border-transparent'
+                }`}
+              >
+                {noneIcon}
+                <span className="text-xs text-stone-200 truncate">{noneLabel}</span>
+              </button>
+            )}
+
+            {filteredMaterials.length === 0 ? (
+              <div className="px-3 py-4 text-center text-xs text-stone-400">
+                {materials.length === 0
+                  ? `${emptyLabel}. Gather on expeditions or smelt in the Crucible.`
+                  : 'No materials match your search.'}
+              </div>
+            ) : (
+              filteredMaterials.map((m) => {
+                const qty = getOwnedQty(m.id);
+                const active = m.id === selectedValueId;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      onSelect(m.id);
+                      handleClose();
+                    }}
+                    className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-amber-500/15 border border-amber-500/45'
+                        : 'hover:bg-[#181C24] border border-transparent'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <MaterialIconSvg material={m} className="w-8 h-8 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-stone-100 truncate">
+                          {m.name}
+                        </div>
+                        <div className="text-[10px] text-stone-400 truncate">
+                          Tier {m.tier} · {m.statBiases[0]}
+                          {m.optimalHeat > 0 ? ` · ${m.optimalHeat}°` : ''}
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`font-mono tabular-nums text-[11px] font-semibold shrink-0 ${
+                        qty > 0 ? 'text-emerald-300' : 'text-stone-500'
+                      }`}
+                    >
+                      Own {qty}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
   const {
     state,
@@ -157,10 +684,110 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
     [selectedType]
   );
 
-  const blueprint = useMemo(
-    () => ALL_BLUEPRINTS.find((b) => b.id === blueprintId) ?? blueprintsInType[0],
-    [blueprintId, blueprintsInType]
+  const unlockedSet = useMemo(
+    () => new Set(state.unlockedBlueprintIds),
+    [state.unlockedBlueprintIds]
   );
+
+  const selectableBlueprints = useMemo(
+    () =>
+      freeTestMode
+        ? blueprintsInType
+        : blueprintsInType.filter((b) => unlockedSet.has(b.id)),
+    [freeTestMode, blueprintsInType, unlockedSet]
+  );
+
+  const blueprint = useMemo(
+    () =>
+      ALL_BLUEPRINTS.find((b) => b.id === blueprintId) ??
+      selectableBlueprints[0] ??
+      blueprintsInType[0],
+    [blueprintId, selectableBlueprints, blueprintsInType]
+  );
+
+  const getMaterialOwnedQty = useCallback(
+    (matId: string): number => {
+      const buckets = state.materialPurities[matId];
+      const puritySum = buckets
+        ? ALL_PURITY_IDS.reduce((sum, pid) => sum + (buckets[pid] ?? 0), 0)
+        : 0;
+      return Math.max(puritySum, state.materials[matId] ?? 0);
+    },
+    [state.materialPurities, state.materials]
+  );
+
+  const selectableFuels = useMemo(
+    () =>
+      freeTestMode
+        ? HEARTH_FUELS
+        : HEARTH_FUELS.filter((f) => getMaterialOwnedQty(f.id) > 0),
+    [freeTestMode, getMaterialOwnedQty]
+  );
+  const selectableFluxes = useMemo(
+    () =>
+      freeTestMode
+        ? CRUCIBLE_FLUXES
+        : CRUCIBLE_FLUXES.filter((f) => getMaterialOwnedQty(f.id) > 0),
+    [freeTestMode, getMaterialOwnedQty]
+  );
+  const selectableQuenches = useMemo(
+    () =>
+      freeTestMode
+        ? QUENCH_MEDIA
+        : QUENCH_MEDIA.filter((q) => getMaterialOwnedQty(q.id) > 0),
+    [freeTestMode, getMaterialOwnedQty]
+  );
+
+  // Auto-select owned materials/consumables and unlocked blueprint when in Workshop Mode
+  useEffect(() => {
+    if (freeTestMode) return;
+    if (selectableBlueprints.length > 0 && !unlockedSet.has(blueprint.id)) {
+      const firstUnlocked = selectableBlueprints[0];
+      setBlueprintId(firstUnlocked.id);
+      setSlots(defaultSlotsForBlueprint(firstUnlocked));
+    }
+  }, [freeTestMode, selectableBlueprints, unlockedSet, blueprint.id]);
+
+  useEffect(() => {
+    if (freeTestMode) return;
+    let changed = false;
+    const nextSlots = slots.map((slot, idx) => {
+      if (getMaterialOwnedQty(slot.material.id) > 0) return slot;
+      const spec = blueprint.slotSpecs[idx];
+      const firstOwned = CRAFT_MATERIALS.find(
+        (m) => isMaterialAllowedForSlot(m, spec) && getMaterialOwnedQty(m.id) > 0
+      );
+      if (firstOwned && firstOwned.id !== slot.material.id) {
+        changed = true;
+        return { ...slot, material: firstOwned };
+      }
+      return slot;
+    });
+    if (changed) {
+      setSlots(nextSlots);
+    }
+  }, [freeTestMode, slots, blueprint.slotSpecs, getMaterialOwnedQty]);
+
+  useEffect(() => {
+    if (freeTestMode) return;
+    if (getMaterialOwnedQty(fuelId) <= 0 && selectableFuels.length > 0) {
+      setFuelId(selectableFuels[0].id);
+    }
+  }, [freeTestMode, fuelId, selectableFuels, getMaterialOwnedQty]);
+
+  useEffect(() => {
+    if (freeTestMode) return;
+    if (fluxId !== 'none' && getMaterialOwnedQty(fluxId) <= 0) {
+      setFluxId(selectableFluxes[0]?.id ?? 'none');
+    }
+  }, [freeTestMode, fluxId, selectableFluxes, getMaterialOwnedQty]);
+
+  useEffect(() => {
+    if (freeTestMode) return;
+    if (quenchId !== 'none' && getMaterialOwnedQty(quenchId) <= 0) {
+      setQuenchId(selectableQuenches[0]?.id ?? 'none');
+    }
+  }, [freeTestMode, quenchId, selectableQuenches, getMaterialOwnedQty]);
 
   const fuel = useMemo(
     () => HEARTH_FUELS.find((f) => f.id === fuelId) ?? HEARTH_FUELS[0],
@@ -175,10 +802,6 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
     [quenchId]
   );
 
-  const unlockedSet = useMemo(
-    () => new Set(state.unlockedBlueprintIds),
-    [state.unlockedBlueprintIds]
-  );
   const isBlueprintUnlocked = unlockedSet.has(blueprint.id);
   const prereqStatus = useMemo(
     () => checkBlueprintResearchPrereqs(blueprint, state),
@@ -187,7 +810,7 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
 
   // Active XP & Hammer either comes from live player progression or Sandbox sliders
   const activeMainXp = freeTestMode ? sandboxMainXp : state.xp.mainXp;
-  const activeTypeXp = freeTestMode ? sandboxTypeXp : state.xp.typeXp[blueprint.typeId] ?? 2;
+  const activeTypeXp = freeTestMode ? sandboxTypeXp : state.xp.typeXp[blueprint.typeId] ?? 1;
   const activeBlueprintXp = freeTestMode
     ? sandboxBlueprintXp
     : state.xp.blueprintXp[blueprint.id] ?? 0;
@@ -211,14 +834,14 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
   const missingMaterials = useMemo(() => {
     const missing: { name: string; need: number; have: number }[] = [];
     for (const [matId, need] of Object.entries(requiredInventory)) {
-      const have = state.materials[matId] ?? 0;
+      const have = getMaterialOwnedQty(matId);
       if (have < need) {
         const mat = MATERIALS.find((m) => m.id === matId);
         missing.push({ name: mat?.name ?? matId, need, have });
       }
     }
     return missing;
-  }, [requiredInventory, state.materials]);
+  }, [requiredInventory, getMaterialOwnedQty]);
 
   const handleSelectBlueprint = (bp: Blueprint) => {
     setSelectedType(bp.typeId);
@@ -230,7 +853,11 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
 
   const handleTypeChange = (typeId: EquipmentTypeId) => {
     setSelectedType(typeId);
-    const first = ALL_BLUEPRINTS.find((b) => b.typeId === typeId) ?? ALL_BLUEPRINTS[0];
+    const inType = ALL_BLUEPRINTS.filter((b) => b.typeId === typeId);
+    const first =
+      (!freeTestMode ? inType.find((b) => unlockedSet.has(b.id)) : undefined) ??
+      inType[0] ??
+      ALL_BLUEPRINTS[0];
     setBlueprintId(first.id);
     setSlots(defaultSlotsForBlueprint(first));
     setLastOutcome(null);
@@ -969,40 +1596,25 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                 <label className="block text-xs text-stone-400 mb-1">
                   Equipment Type ({EQUIPMENT_TYPES.length})
                 </label>
-                <select
+                <EquipmentTypeVisualPicker
                   value={selectedType}
-                  onChange={(e) => handleTypeChange(e.target.value as EquipmentTypeId)}
-                  className="w-full px-3 py-2 rounded-lg bg-[#0B0D11] border border-slate-400/20 text-sm text-stone-100 focus:outline-none focus:border-amber-500/60"
-                >
-                  {EQUIPMENT_TYPES.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={handleTypeChange}
+                  unlockedSet={unlockedSet}
+                  freeTestMode={freeTestMode}
+                />
               </div>
               <div>
                 <label className="block text-xs text-stone-400 mb-1">
-                  Blueprint ({blueprintsInType.length} in Type)
+                  Blueprint ({selectableBlueprints.length}{' '}
+                  {freeTestMode ? 'in Type' : 'Unlocked'})
                 </label>
-                <select
-                  value={blueprint.id}
-                  onChange={(e) => {
-                    const found = blueprintsInType.find((b) => b.id === e.target.value);
-                    if (found) handleSelectBlueprint(found);
-                  }}
-                  className="w-full px-3 py-2 rounded-lg bg-[#0B0D11] border border-slate-400/20 text-sm text-stone-100 focus:outline-none focus:border-amber-500/60"
-                >
-                  {blueprintsInType.map((b) => {
-                    const unl = unlockedSet.has(b.id);
-                    return (
-                      <option key={b.id} value={b.id}>
-                        {unl ? '✓ ' : '🔒 '}
-                        {b.name} ({b.tier} · Diff {b.difficulty})
-                      </option>
-                    );
-                  })}
-                </select>
+                <BlueprintVisualPicker
+                  selectedBlueprint={blueprint}
+                  blueprints={selectableBlueprints}
+                  unlockedSet={unlockedSet}
+                  freeTestMode={freeTestMode}
+                  onSelect={handleSelectBlueprint}
+                />
               </div>
             </div>
 
@@ -1084,9 +1696,16 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                 const allowedMaterials = CRAFT_MATERIALS.filter((m) =>
                   isMaterialAllowedForSlot(m, spec)
                 );
-                const owned = state.materials[slot.material.id] ?? 0;
+                const selectableMaterials = freeTestMode
+                  ? allowedMaterials
+                  : allowedMaterials.filter((m) => getMaterialOwnedQty(m.id) > 0);
+                const owned = getMaterialOwnedQty(slot.material.id);
                 const purityOwned = state.materialPurities[slot.material.id]?.[slot.purity] ?? 0;
                 const enough = freeTestMode || owned >= qty;
+                const displaySelectedMaterial =
+                  freeTestMode || selectableMaterials.some((m) => m.id === slot.material.id)
+                    ? slot.material
+                    : selectableMaterials[0] ?? null;
                 return (
                   <div
                     key={idx}
@@ -1096,7 +1715,7 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                         : 'bg-[#181C24] border-slate-400/10'
                     }`}
                   >
-                    <div className="sm:col-span-4 flex items-center gap-2.5">
+                    <div className="sm:col-span-3 flex items-center gap-2.5 min-w-0">
                       <MaterialIconSvg material={slot.material} className="w-9 h-9 shrink-0" />
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
@@ -1116,18 +1735,16 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                       </div>
                     </div>
 
-                    <div className="sm:col-span-4">
-                      <select
-                        value={slot.material.id}
-                        onChange={(e) => updateSlotMaterial(idx, e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded-md bg-[#0B0D11] border border-slate-400/20 text-xs text-stone-100 focus:outline-none focus:border-amber-500/60"
-                      >
-                        {allowedMaterials.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.name} ({m.family.split(' ')[0]} · Own {state.materials[m.id] ?? 0})
-                          </option>
-                        ))}
-                      </select>
+                    <div className="sm:col-span-5">
+                      <MaterialVisualPicker
+                        selectedMaterial={displaySelectedMaterial}
+                        selectedValueId={displaySelectedMaterial?.id ?? ''}
+                        materials={selectableMaterials}
+                        getOwnedQty={getMaterialOwnedQty}
+                        freeTestMode={freeTestMode}
+                        onSelect={(matId) => updateSlotMaterial(idx, matId)}
+                        emptyLabel={`No owned ${spec?.label ?? 'slot'} material`}
+                      />
                     </div>
 
                     <div className="sm:col-span-4">
@@ -1136,7 +1753,7 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                         onChange={(e) =>
                           updateSlotPurity(idx, e.target.value as MaterialPurityId)
                         }
-                        className="w-full px-2.5 py-1.5 rounded-md bg-[#0B0D11] border border-slate-400/20 text-xs text-stone-100 focus:outline-none focus:border-amber-500/60"
+                        className="w-full px-2.5 py-1.5 min-h-[40px] rounded-md bg-[#0B0D11] border border-slate-400/20 text-xs text-stone-100 focus:outline-none focus:border-amber-500/60"
                       >
                         {PURITY_TIERS.map((p) => {
                           const pCnt = state.materialPurities[slot.material.id]?.[p.id] ?? 0;
@@ -1168,23 +1785,25 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                       <span>Hearth Fuel</span>
                     </div>
                     <div className="text-[11px] text-stone-400">
-                      Needs {consumableUnits}× {!freeTestMode && `(Own ${state.materials[fuel.id] ?? 0})`}
+                      Needs {consumableUnits}× {!freeTestMode && `(Own ${getMaterialOwnedQty(fuel.id)})`}
                     </div>
                   </div>
                 </div>
                 <div className="sm:col-span-8">
-                  <select
-                    value={fuelId}
-                    onChange={(e) => setFuelId(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded-md bg-[#0B0D11] border border-slate-400/20 text-xs text-stone-100 focus:outline-none focus:border-amber-500/60"
-                  >
-                    {HEARTH_FUELS.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.name} — {f.statBiases[0]} ({f.baseMarketCost}g · Own{' '}
-                        {state.materials[f.id] ?? 0})
-                      </option>
-                    ))}
-                  </select>
+                  <MaterialVisualPicker
+                    selectedMaterial={
+                      freeTestMode || selectableFuels.some((f) => f.id === fuel.id)
+                        ? fuel
+                        : selectableFuels[0] ?? null
+                    }
+                    selectedValueId={fuelId}
+                    materials={selectableFuels}
+                    getOwnedQty={getMaterialOwnedQty}
+                    freeTestMode={freeTestMode}
+                    onSelect={setFuelId}
+                    emptyLabel="No Hearth Fuel owned in Silo"
+                    searchPlaceholder="Search hearth fuel..."
+                  />
                 </div>
               </div>
 
@@ -1204,24 +1823,28 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                       <span>Crucible Flux</span>
                     </div>
                     <div className="text-[11px] text-stone-400">
-                      Reduces slag {flux && !freeTestMode ? `(Own ${state.materials[flux.id] ?? 0})` : '(Optional)'}
+                      Reduces slag {flux && !freeTestMode ? `(Own ${getMaterialOwnedQty(flux.id)})` : '(Optional)'}
                     </div>
                   </div>
                 </div>
                 <div className="sm:col-span-8">
-                  <select
-                    value={fluxId}
-                    onChange={(e) => setFluxId(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded-md bg-[#0B0D11] border border-slate-400/20 text-xs text-stone-100 focus:outline-none focus:border-amber-500/60"
-                  >
-                    <option value="none">No Crucible Flux (0g · Standard Impurity Risk)</option>
-                    {CRUCIBLE_FLUXES.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.name} — {f.statBiases[0]} ({f.baseMarketCost}g · Own{' '}
-                        {state.materials[f.id] ?? 0})
-                      </option>
-                    ))}
-                  </select>
+                  <MaterialVisualPicker
+                    selectedMaterial={flux}
+                    selectedValueId={fluxId}
+                    materials={selectableFluxes}
+                    getOwnedQty={getMaterialOwnedQty}
+                    freeTestMode={freeTestMode}
+                    onSelect={setFluxId}
+                    allowNone
+                    noneLabel="No Crucible Flux (0g · Standard Impurity Risk)"
+                    noneIcon={
+                      <div className="w-7 h-7 rounded-md bg-[#181C24] border border-slate-400/20 flex items-center justify-center shrink-0">
+                        <FlaskConical className="w-3.5 h-3.5 text-stone-500" />
+                      </div>
+                    }
+                    emptyLabel="No Crucible Flux owned in Silo"
+                    searchPlaceholder="Search crucible flux..."
+                  />
                 </div>
               </div>
 
@@ -1242,24 +1865,28 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
                     </div>
                     <div className="text-[11px] text-stone-400">
                       Traits vs. cracks{' '}
-                      {quench && !freeTestMode ? `(Own ${state.materials[quench.id] ?? 0})` : '(Optional)'}
+                      {quench && !freeTestMode ? `(Own ${getMaterialOwnedQty(quench.id)})` : '(Optional)'}
                     </div>
                   </div>
                 </div>
                 <div className="sm:col-span-8">
-                  <select
-                    value={quenchId}
-                    onChange={(e) => setQuenchId(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded-md bg-[#0B0D11] border border-slate-400/20 text-xs text-stone-100 focus:outline-none focus:border-amber-500/60"
-                  >
-                    <option value="none">Plain Water Trough (0g · +0% Trait Bonus)</option>
-                    {QUENCH_MEDIA.map((q) => (
-                      <option key={q.id} value={q.id}>
-                        {q.name} — {q.statBiases.join(', ')} ({q.baseMarketCost}g · Own{' '}
-                        {state.materials[q.id] ?? 0})
-                      </option>
-                    ))}
-                  </select>
+                  <MaterialVisualPicker
+                    selectedMaterial={quench}
+                    selectedValueId={quenchId}
+                    materials={selectableQuenches}
+                    getOwnedQty={getMaterialOwnedQty}
+                    freeTestMode={freeTestMode}
+                    onSelect={setQuenchId}
+                    allowNone
+                    noneLabel="Plain Water Trough (0g · +0% Trait Bonus)"
+                    noneIcon={
+                      <div className="w-7 h-7 rounded-md bg-[#181C24] border border-slate-400/20 flex items-center justify-center shrink-0">
+                        <Waves className="w-3.5 h-3.5 text-stone-500" />
+                      </div>
+                    }
+                    emptyLabel="No Quench Medium owned in Silo"
+                    searchPlaceholder="Search quench medium..."
+                  />
                 </div>
               </div>
             </div>

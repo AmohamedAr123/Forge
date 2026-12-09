@@ -635,6 +635,9 @@ function getSharedModularMaterial(
             roughness: 0.78,
             metalness: 0.05,
             side: THREE.DoubleSide,
+            polygonOffset: true,
+            polygonOffsetFactor: -2,
+            polygonOffsetUnits: -2,
             vertexColors: meta.vertexColors,
           });
         })
@@ -650,6 +653,9 @@ function getSharedModularMaterial(
             roughness: 0.72,
             metalness: 0,
             side: THREE.DoubleSide,
+            polygonOffset: true,
+            polygonOffsetFactor: -2,
+            polygonOffsetUnits: -2,
             vertexColors: meta.vertexColors,
           });
         });
@@ -663,6 +669,9 @@ function getSharedModularMaterial(
             roughness: 0.78,
             metalness: 0.05,
             side: THREE.DoubleSide,
+            polygonOffset: true,
+            polygonOffsetFactor: -2,
+            polygonOffsetUnits: -2,
             vertexColors: meta.vertexColors,
           });
         })
@@ -678,6 +687,9 @@ function getSharedModularMaterial(
             roughness: 0.71,
             metalness: 0,
             side: THREE.DoubleSide,
+            polygonOffset: true,
+            polygonOffsetFactor: -2,
+            polygonOffsetUnits: -2,
             vertexColors: meta.vertexColors,
           });
         });
@@ -1556,23 +1568,39 @@ export function buildShopCustomer3D(
       });
 
       const headBone = boneByName.get('Head');
+      const headCenterY = headBone
+        ? new THREE.Vector3().setFromMatrixPosition(headBone.matrixWorld).y + 0.05
+        : 1.58;
       const hoodObjects: THREE.Object3D[] = [];
       const attachModularPart = (
         partGltf: GLTF | null,
-        opts: { isHood?: boolean; isFaceDetail?: boolean; scaleXZ?: number; castShadowPart?: boolean } = {}
+        opts: {
+          isHood?: boolean;
+          isFaceDetail?: boolean;
+          scaleXZ?: number;
+          scaleY?: number;
+          castShadowPart?: boolean;
+        } = {}
       ) => {
         if (!partGltf) return;
-        const { isHood = false, isFaceDetail = false, scaleXZ = 1, castShadowPart = false } = opts;
+        const {
+          isHood = false,
+          isFaceDetail = false,
+          scaleXZ = 1,
+          scaleY = 1,
+          castShadowPart = false,
+        } = opts;
         const cloned = SkeletonUtils.clone(partGltf.scene);
         cloned.updateMatrixWorld(true);
 
-        const xzScaleMat =
-          scaleXZ !== 1
-            ? new THREE.Matrix4()
-                .makeTranslation(0, 0, -0.015)
-                .multiply(new THREE.Matrix4().makeScale(scaleXZ, 1, scaleXZ))
-                .multiply(new THREE.Matrix4().makeTranslation(0, 0, 0.015))
-            : null;
+        const needsScale = scaleXZ !== 1 || scaleY !== 1;
+        const scalePivotY = scaleY !== 1 ? headCenterY : 0;
+        const xzScaleMat = needsScale
+          ? new THREE.Matrix4()
+              .makeTranslation(0, scalePivotY, -0.015)
+              .multiply(new THREE.Matrix4().makeScale(scaleXZ, scaleY, scaleXZ))
+              .multiply(new THREE.Matrix4().makeTranslation(0, -scalePivotY, 0.015))
+          : null;
 
         const skinnedToMove: THREE.SkinnedMesh[] = [];
         const staticToMove: THREE.Mesh[] = [];
@@ -1607,7 +1635,7 @@ export function buildShopCustomer3D(
             });
 
             if (
-              scaleXZ === 1 &&
+              !needsScale &&
               masterSkeleton &&
               skeletonsShareRestPose(remappedBones, adjustedInverses, masterSkeleton)
             ) {
@@ -1634,14 +1662,16 @@ export function buildShopCustomer3D(
           if (headBone) {
             const localMatrix = headBone.matrixWorld.clone().invert().multiply(mesh.matrixWorld);
             localMatrix.decompose(mesh.position, mesh.quaternion, mesh.scale);
-            if (scaleXZ !== 1) {
+            if (needsScale) {
               mesh.scale.x *= scaleXZ;
+              mesh.scale.y *= scaleY;
               mesh.scale.z *= scaleXZ;
             }
             headBone.add(mesh);
           } else {
-            if (scaleXZ !== 1) {
+            if (needsScale) {
               mesh.scale.x *= scaleXZ;
+              mesh.scale.y *= scaleY;
               mesh.scale.z *= scaleXZ;
             }
             masterArmature.add(mesh);
@@ -1668,7 +1698,10 @@ export function buildShopCustomer3D(
         attachRiggedFallbackBody(boneByName, loadout, traits, isFemale, hoodObjects);
       }
       attachModularPart(eyesAndEyebrowsGltf, { isFaceDetail: true });
-      attachModularPart(hairGltf, { scaleXZ: loadout.hasHood ? 0.95 : 1 });
+      attachModularPart(
+        hairGltf,
+        loadout.hasHood ? { scaleXZ: 0.95 } : { scaleXZ: 1.045, scaleY: 1.025 }
+      );
       attachModularPart(beardGltf);
 
       bodyScene.traverse((obj) => {
