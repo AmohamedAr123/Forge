@@ -1,5 +1,17 @@
-import { createContext, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { PlacedStation, StationType } from '../components/IsometricWorkshop3D';
+import type { SaveStatus, WorldMeta } from '../types/save';
+import { buildWorldMeta, createWorldId, saveStorage } from '../utils/saveStorage';
 import { ALL_BLUEPRINTS, STARTER_BLUEPRINTS } from '../data/blueprints';
 import {
   applyGemsToStatsAndPower,
@@ -1440,13 +1452,14 @@ export function evaluateCommissionItemMatch(
 }
 
 const UNIFIED_STORAGE_KEY = 'ember_anvil_gamestate_v1';
+const LEGACY_MIGRATED_FLAG_KEY = 'ember_anvil_legacy_migrated_v1';
 const STARTER_IDS = STARTER_BLUEPRINTS.map((b) => b.id);
 
-function loadInitialGameState(): GameState {
+export function createDefaultGameState(): GameState {
   const { materials, materialPurities } = buildInitialMaterialMaps();
   const initialRotation = rollRareShopRotation(1);
 
-  const baseState: GameState = {
+  return {
     gold: 480,
     fame: 120,
     guildXp: 0,
@@ -1511,7 +1524,7 @@ function loadInitialGameState(): GameState {
     dailySalesTrack: 0,
     lastLedger: null,
     ledgerHistory: [],
-    textureQuality: 256,
+    textureQuality: 512,
     textureQualityExplicit: false,
     shopExpansionLevel: 0,
     coreStationTransforms: { ...DEFAULT_CORE_STATION_TRANSFORMS },
@@ -1541,285 +1554,292 @@ function loadInitialGameState(): GameState {
     activeSmeltJob: null,
     completedSmeltNotice: null,
   };
+}
 
-  try {
-    const unifiedRaw = localStorage.getItem(UNIFIED_STORAGE_KEY);
-    if (unifiedRaw) {
-      const parsed = JSON.parse(unifiedRaw) as Partial<GameState>;
-      if (parsed && typeof parsed.gold === 'number') {
-        const validBpIds = new Set(ALL_BLUEPRINTS.map((b) => b.id));
-        const mergedUnlocked = Array.from(
-          new Set([
-            ...STARTER_IDS,
-            ...(Array.isArray(parsed.unlockedBlueprintIds)
-              ? parsed.unlockedBlueprintIds.filter((id) => validBpIds.has(id))
-              : []),
-          ])
-        );
-        const loadedMaterials =
-          parsed.materials && typeof parsed.materials === 'object'
-            ? parsed.materials
-            : baseState.materials;
-
-        // Ensure materialPurities covers every material key
-        const loadedPurities: Record<string, PurityBuckets> =
-          parsed.materialPurities && typeof parsed.materialPurities === 'object'
-            ? { ...parsed.materialPurities }
-            : {};
-        for (const [mId, total] of Object.entries(loadedMaterials)) {
-          if (!loadedPurities[mId]) {
-            loadedPurities[mId] = { ...emptyPurityBuckets(), Standard: total };
-          }
-        }
-
-        const hydratedVault = Array.isArray(parsed.gearVault)
-          ? parsed.gearVault.map((g) => hydrateVaultItem(g))
-          : [];
-
-        const forgedMax: Record<string, number> = {};
-        if (parsed.forgedBlueprintMaxQuality && typeof parsed.forgedBlueprintMaxQuality === 'object') {
-          for (const [bpId, order] of Object.entries(parsed.forgedBlueprintMaxQuality)) {
-            if (validBpIds.has(bpId) && typeof order === 'number') {
-              forgedMax[bpId] = order;
-            }
-          }
-        }
-        hydratedVault.forEach((g) => {
-          if (g.blueprintId && validBpIds.has(g.blueprintId) && g.qualityClass !== 'Ruined') {
-            forgedMax[g.blueprintId] = Math.max(
-              forgedMax[g.blueprintId] ?? 0,
-              getQualityTierOrder(g.qualityClass)
-            );
-          }
-        });
-
-        const parsedActiveResearch =
-          parsed.activeResearch && validBpIds.has(parsed.activeResearch.blueprintId)
-            ? {
-                ...parsed.activeResearch,
-                researchXpPaid: parsed.activeResearch.researchXpPaid ?? 0,
-              }
-            : null;
-        const parsedQueue = Array.isArray(parsed.researchQueue)
-          ? parsed.researchQueue
-              .filter((q) => validBpIds.has(q.blueprintId))
-              .map((q) => ({ ...q, researchXpPaid: q.researchXpPaid ?? 0 }))
-          : [];
-
-        const loadedGuildXp =
-          typeof parsed.guildXp === 'number'
-            ? Math.max(0, parsed.guildXp)
-            : Math.max(0, Math.round(((typeof parsed.fame === 'number' ? parsed.fame : 120) - 120) * 2));
-        const loadedGuildLevel = getGuildLevelFromXp(loadedGuildXp);
-
-        const isUntouchedLegacyStarterSave =
-          (parsed.day ?? 1) === 1 &&
-          hydratedVault.length === 0 &&
-          parsed.xp?.mainXp === 14 &&
-          parsed.xp?.researchPoints === 16 &&
-          (parsed.xp?.mainProgress ?? 0) === 0 &&
-          !parsedActiveResearch &&
-          parsedQueue.length === 0;
-
-        return {
-          ...baseState,
-          gold: Math.max(0, parsed.gold),
-          fame: Math.max(0, typeof parsed.fame === 'number' ? parsed.fame : baseState.fame),
-          guildXp: loadedGuildXp,
-          guildLevel: loadedGuildLevel,
-          day: Math.max(1, typeof parsed.day === 'number' ? parsed.day : baseState.day),
-          xp: {
-            mainXp: isUntouchedLegacyStarterSave
-              ? baseState.xp.mainXp
-              : parsed.xp?.mainXp ?? baseState.xp.mainXp,
-            typeXp: isUntouchedLegacyStarterSave
-              ? baseState.xp.typeXp
-              : parsed.xp?.typeXp && typeof parsed.xp.typeXp === 'object'
-                ? (Object.fromEntries(
-                    Object.entries(parsed.xp.typeXp).filter(([k]) => k !== 'jewelry')
-                  ) as Partial<Record<EquipmentTypeId, number>>)
-                : baseState.xp.typeXp,
-            blueprintXp: parsed.xp?.blueprintXp ?? {},
-            mainProgress: typeof parsed.xp?.mainProgress === 'number' ? parsed.xp.mainProgress : 0,
-            typeProgress:
-              parsed.xp?.typeProgress && typeof parsed.xp.typeProgress === 'object'
-                ? (Object.fromEntries(
-                    Object.entries(parsed.xp.typeProgress).filter(([k]) => k !== 'jewelry')
-                  ) as Partial<Record<EquipmentTypeId, number>>)
-                : {},
-            blueprintProgress:
-              parsed.xp?.blueprintProgress && typeof parsed.xp.blueprintProgress === 'object'
-                ? parsed.xp.blueprintProgress
-                : {},
-            researchPoints: isUntouchedLegacyStarterSave
-              ? 0
-              : typeof parsed.xp?.researchPoints === 'number'
-                ? Math.max(0, Math.floor(parsed.xp.researchPoints))
-                : Math.max(0, Math.max(0, (parsed.xp?.mainXp ?? 1) - 1) * 12),
-            hammerTier: Math.max(1, Math.min(10, parsed.xp?.hammerTier ?? baseState.xp.hammerTier)),
-          },
-          materials: loadedMaterials,
-          materialPurities: loadedPurities,
-          gemInventory: (() => {
-            const raw = parsed.gemInventory;
-            const out: Record<string, number> = {};
-            if (raw && typeof raw === 'object') {
-              for (const [k, v] of Object.entries(raw)) {
-                const parsedKey = parseGemStorageKey(k);
-                if (parsedKey && ENCHANTMENT_GEM_BY_ID[parsedKey.gemId] && typeof v === 'number' && v > 0) {
-                  out[k] = Math.floor(v);
-                }
-              }
-            }
-            return out;
-          })(),
-          unlockedBlueprintIds: mergedUnlocked,
-          forgedBlueprintMaxQuality: forgedMax,
-          activeResearch: parsedActiveResearch,
-          researchQueue: parsedQueue,
-          refiningJobs: Array.isArray(parsed.refiningJobs) ? parsed.refiningJobs : [],
-          gearVault: hydratedVault,
-          workshopStations:
-            Array.isArray(parsed.workshopStations) && parsed.workshopStations.length > 0
-              ? parsed.workshopStations
-              : baseState.workshopStations,
-          workers:
-            Array.isArray(parsed.workers) && parsed.workers.length > 0
-              ? parsed.workers.map((w) => ({ ...w, injuredDaysLeft: w.injuredDaysLeft ?? 0 }))
-              : baseState.workers,
-          hireCandidates:
-            Array.isArray(parsed.hireCandidates) && parsed.hireCandidates.length > 0
-              ? parsed.hireCandidates
-              : baseState.hireCandidates,
-          expeditionPity: parsed.expeditionPity ?? {},
-          lastExpeditionReport: parsed.lastExpeditionReport ?? null,
-          activeExpeditions: Array.isArray(parsed.activeExpeditions) ? parsed.activeExpeditions : [],
-          lastDetailedExpeditionReport: parsed.lastDetailedExpeditionReport ?? null,
-          detailedExpeditionHistory: Array.isArray(parsed.detailedExpeditionHistory)
-            ? parsed.detailedExpeditionHistory
-            : [],
-          activeMarketEvent: parsed.activeMarketEvent ?? baseState.activeMarketEvent,
-          guildStandings: parsed.guildStandings ?? baseState.guildStandings,
-          completedContractIds: Array.isArray(parsed.completedContractIds)
-            ? parsed.completedContractIds
-            : [],
-          playerSkillRanks: (() => {
-            const raw = parsed.playerSkillRanks;
-            const out: Record<string, number> = {};
-            if (raw && typeof raw === 'object') {
-              for (const [k, v] of Object.entries(raw)) {
-                const node = SKILL_NODE_BY_ID[k];
-                if (node && typeof v === 'number' && v > 0) {
-                  out[k] = Math.min(node.maxRank, Math.floor(v));
-                }
-              }
-            }
-            return out;
-          })(),
-          playerLoadout: (() => {
-            const rawLoadout = (parsed.playerLoadout ?? {}) as Partial<PlayerLoadout> & {
-              trinketId?: string | null;
-            };
-            return {
-              weaponId: rawLoadout.weaponId ?? null,
-              armorId: rawLoadout.armorId ?? null,
-              offhandId: rawLoadout.offhandId ?? null,
-              ringId: rawLoadout.ringId ?? null,
-              braceletId: rawLoadout.braceletId ?? null,
-              necklaceId: rawLoadout.necklaceId ?? rawLoadout.trinketId ?? null,
-            };
-          })(),
-          endlessDepthUnlocked:
-            typeof parsed.endlessDepthUnlocked === 'number' ? parsed.endlessDepthUnlocked : 1,
-          dailySalesTrack: typeof parsed.dailySalesTrack === 'number' ? parsed.dailySalesTrack : 0,
-          lastLedger: parsed.lastLedger ?? null,
-          ledgerHistory: Array.isArray(parsed.ledgerHistory) ? parsed.ledgerHistory : [],
-          textureQuality: (() => {
-            if (!parsed.textureQualityExplicit) return 256;
-            const rawQ = parsed.textureQuality as unknown;
-            if (rawQ === 256 || rawQ === 512 || rawQ === 1024) return rawQ;
-            if (rawQ === 'high') return 1024;
-            return 256;
-          })(),
-          textureQualityExplicit: Boolean(parsed.textureQualityExplicit),
-          shopExpansionLevel:
-            parsed.shopExpansionLevel === 1 || parsed.shopExpansionLevel === 2
-              ? parsed.shopExpansionLevel
-              : 0,
-          coreStationTransforms:
-            parsed.coreStationTransforms && typeof parsed.coreStationTransforms === 'object'
-              ? { ...DEFAULT_CORE_STATION_TRANSFORMS, ...parsed.coreStationTransforms }
-              : { ...DEFAULT_CORE_STATION_TRANSFORMS },
-          shopFurniture:
-            Array.isArray(parsed.shopFurniture)
-              ? parsed.shopFurniture
-              : baseState.shopFurniture,
-          timeSpeed:
-            parsed.timeSpeed === 0 || parsed.timeSpeed === 1 || parsed.timeSpeed === 2
-              ? parsed.timeSpeed
-              : 1,
-          shopClockMinutes:
-            typeof parsed.shopClockMinutes === 'number' ? parsed.shopClockMinutes : 480,
-          customerSeed: typeof parsed.customerSeed === 'number' ? parsed.customerSeed : 101,
-          activeCustomer:
-            parsed.activeCustomer &&
-            parsed.activeCustomer.npc &&
-            typeof parsed.activeCustomer.remainingMinutes === 'number'
-              ? parsed.activeCustomer
-              : generateCustomerCommission(
-                  typeof parsed.day === 'number' ? parsed.day : 1,
-                  typeof parsed.customerSeed === 'number' ? parsed.customerSeed : 101,
-                  mergedUnlocked,
-                  typeof parsed.fame === 'number' ? parsed.fame : baseState.fame
-                ),
-          dailyNpcChats:
-            parsed.dailyNpcChats && typeof parsed.dailyNpcChats === 'object'
-              ? parsed.dailyNpcChats
-              : {},
-          dailyNpcGifts:
-            parsed.dailyNpcGifts && typeof parsed.dailyNpcGifts === 'object'
-              ? parsed.dailyNpcGifts
-              : {},
-          townNpcTrust:
-            parsed.townNpcTrust && typeof parsed.townNpcTrust === 'object'
-              ? parsed.townNpcTrust
-              : {},
-          activeForgeJob:
-            parsed.activeForgeJob && typeof parsed.activeForgeJob.remainingSeconds === 'number'
-              ? parsed.activeForgeJob
-              : null,
-          completedForgePickup:
-            parsed.completedForgePickup && parsed.completedForgePickup.vaultItem
-              ? {
-                  ...parsed.completedForgePickup,
-                  vaultItem: hydrateVaultItem(parsed.completedForgePickup.vaultItem),
-                }
-              : null,
-          heldGearId: (() => {
-            if (typeof parsed.heldGearId !== 'string' || !parsed.heldGearId) return null;
-            const match = hydratedVault.find((g) => g.id === parsed.heldGearId);
-            if (!match || match.assignedToWorkerId || match.stockedOnShelf) return null;
-            return match.id;
-          })(),
-          activeSmeltJob:
-            parsed.activeSmeltJob && typeof parsed.activeSmeltJob.remainingSeconds === 'number'
-              ? parsed.activeSmeltJob
-              : null,
-          completedSmeltNotice:
-            parsed.completedSmeltNotice && typeof parsed.completedSmeltNotice.outputQty === 'number'
-              ? parsed.completedSmeltNotice
-              : null,
-        };
-      }
-    }
-  } catch {
-    // ignore corrupted storage and fall back cleanly
+export function hydrateGameState(parsed: Partial<GameState> | null | undefined): GameState {
+  const baseState = createDefaultGameState();
+  if (!parsed || typeof parsed !== 'object' || typeof parsed.gold !== 'number') {
+    return baseState;
   }
 
-  return baseState;
+  const validBpIds = new Set(ALL_BLUEPRINTS.map((b) => b.id));
+  const mergedUnlocked = Array.from(
+    new Set([
+      ...STARTER_IDS,
+      ...(Array.isArray(parsed.unlockedBlueprintIds)
+        ? parsed.unlockedBlueprintIds.filter((id) => validBpIds.has(id))
+        : []),
+    ])
+  );
+  const loadedMaterials =
+    parsed.materials && typeof parsed.materials === 'object'
+      ? parsed.materials
+      : baseState.materials;
+
+  const loadedPurities: Record<string, PurityBuckets> =
+    parsed.materialPurities && typeof parsed.materialPurities === 'object'
+      ? { ...parsed.materialPurities }
+      : {};
+  for (const [mId, total] of Object.entries(loadedMaterials)) {
+    if (!loadedPurities[mId]) {
+      loadedPurities[mId] = { ...emptyPurityBuckets(), Standard: total };
+    }
+  }
+
+  const hydratedVault = Array.isArray(parsed.gearVault)
+    ? parsed.gearVault.map((g) => hydrateVaultItem(g))
+    : [];
+
+  const forgedMax: Record<string, number> = {};
+  if (parsed.forgedBlueprintMaxQuality && typeof parsed.forgedBlueprintMaxQuality === 'object') {
+    for (const [bpId, order] of Object.entries(parsed.forgedBlueprintMaxQuality)) {
+      if (validBpIds.has(bpId) && typeof order === 'number') {
+        forgedMax[bpId] = order;
+      }
+    }
+  }
+  hydratedVault.forEach((g) => {
+    if (g.blueprintId && validBpIds.has(g.blueprintId) && g.qualityClass !== 'Ruined') {
+      forgedMax[g.blueprintId] = Math.max(
+        forgedMax[g.blueprintId] ?? 0,
+        getQualityTierOrder(g.qualityClass)
+      );
+    }
+  });
+
+  const parsedActiveResearch =
+    parsed.activeResearch && validBpIds.has(parsed.activeResearch.blueprintId)
+      ? {
+          ...parsed.activeResearch,
+          researchXpPaid: parsed.activeResearch.researchXpPaid ?? 0,
+        }
+      : null;
+  const parsedQueue = Array.isArray(parsed.researchQueue)
+    ? parsed.researchQueue
+        .filter((q) => validBpIds.has(q.blueprintId))
+        .map((q) => ({ ...q, researchXpPaid: q.researchXpPaid ?? 0 }))
+    : [];
+
+  const loadedGuildXp =
+    typeof parsed.guildXp === 'number'
+      ? Math.max(0, parsed.guildXp)
+      : Math.max(0, Math.round(((typeof parsed.fame === 'number' ? parsed.fame : 120) - 120) * 2));
+  const loadedGuildLevel = getGuildLevelFromXp(loadedGuildXp);
+
+  const isUntouchedLegacyStarterSave =
+    (parsed.day ?? 1) === 1 &&
+    hydratedVault.length === 0 &&
+    parsed.xp?.mainXp === 14 &&
+    parsed.xp?.researchPoints === 16 &&
+    (parsed.xp?.mainProgress ?? 0) === 0 &&
+    !parsedActiveResearch &&
+    parsedQueue.length === 0;
+
+  return {
+    ...baseState,
+    gold: Math.max(0, parsed.gold),
+    fame: Math.max(0, typeof parsed.fame === 'number' ? parsed.fame : baseState.fame),
+    guildXp: loadedGuildXp,
+    guildLevel: loadedGuildLevel,
+    day: Math.max(1, typeof parsed.day === 'number' ? parsed.day : baseState.day),
+    xp: {
+      mainXp: isUntouchedLegacyStarterSave
+        ? baseState.xp.mainXp
+        : parsed.xp?.mainXp ?? baseState.xp.mainXp,
+      typeXp: isUntouchedLegacyStarterSave
+        ? baseState.xp.typeXp
+        : parsed.xp?.typeXp && typeof parsed.xp.typeXp === 'object'
+          ? (Object.fromEntries(
+              Object.entries(parsed.xp.typeXp).filter(([k]) => k !== 'jewelry')
+            ) as Partial<Record<EquipmentTypeId, number>>)
+          : baseState.xp.typeXp,
+      blueprintXp: parsed.xp?.blueprintXp ?? {},
+      mainProgress: typeof parsed.xp?.mainProgress === 'number' ? parsed.xp.mainProgress : 0,
+      typeProgress:
+        parsed.xp?.typeProgress && typeof parsed.xp.typeProgress === 'object'
+          ? (Object.fromEntries(
+              Object.entries(parsed.xp.typeProgress).filter(([k]) => k !== 'jewelry')
+            ) as Partial<Record<EquipmentTypeId, number>>)
+          : {},
+      blueprintProgress:
+        parsed.xp?.blueprintProgress && typeof parsed.xp.blueprintProgress === 'object'
+          ? parsed.xp.blueprintProgress
+          : {},
+      researchPoints: isUntouchedLegacyStarterSave
+        ? 0
+        : typeof parsed.xp?.researchPoints === 'number'
+          ? Math.max(0, Math.floor(parsed.xp.researchPoints))
+          : Math.max(0, Math.max(0, (parsed.xp?.mainXp ?? 1) - 1) * 12),
+      hammerTier: Math.max(1, Math.min(10, parsed.xp?.hammerTier ?? baseState.xp.hammerTier)),
+    },
+    materials: loadedMaterials,
+    materialPurities: loadedPurities,
+    gemInventory: (() => {
+      const raw = parsed.gemInventory;
+      const out: Record<string, number> = {};
+      if (raw && typeof raw === 'object') {
+        for (const [k, v] of Object.entries(raw)) {
+          const parsedKey = parseGemStorageKey(k);
+          if (parsedKey && ENCHANTMENT_GEM_BY_ID[parsedKey.gemId] && typeof v === 'number' && v > 0) {
+            out[k] = Math.floor(v);
+          }
+        }
+      }
+      return out;
+    })(),
+    unlockedBlueprintIds: mergedUnlocked,
+    forgedBlueprintMaxQuality: forgedMax,
+    activeResearch: parsedActiveResearch,
+    researchQueue: parsedQueue,
+    refiningJobs: Array.isArray(parsed.refiningJobs) ? parsed.refiningJobs : [],
+    gearVault: hydratedVault,
+    workshopStations:
+      Array.isArray(parsed.workshopStations) && parsed.workshopStations.length > 0
+        ? parsed.workshopStations
+        : baseState.workshopStations,
+    workers:
+      Array.isArray(parsed.workers) && parsed.workers.length > 0
+        ? parsed.workers.map((w) => ({ ...w, injuredDaysLeft: w.injuredDaysLeft ?? 0 }))
+        : baseState.workers,
+    hireCandidates:
+      Array.isArray(parsed.hireCandidates) && parsed.hireCandidates.length > 0
+        ? parsed.hireCandidates
+        : baseState.hireCandidates,
+    expeditionPity: parsed.expeditionPity ?? {},
+    lastExpeditionReport: parsed.lastExpeditionReport ?? null,
+    activeExpeditions: Array.isArray(parsed.activeExpeditions) ? parsed.activeExpeditions : [],
+    lastDetailedExpeditionReport: parsed.lastDetailedExpeditionReport ?? null,
+    detailedExpeditionHistory: Array.isArray(parsed.detailedExpeditionHistory)
+      ? parsed.detailedExpeditionHistory
+      : [],
+    activeMarketEvent: parsed.activeMarketEvent ?? baseState.activeMarketEvent,
+    guildStandings: parsed.guildStandings ?? baseState.guildStandings,
+    completedContractIds: Array.isArray(parsed.completedContractIds)
+      ? parsed.completedContractIds
+      : [],
+    playerSkillRanks: (() => {
+      const raw = parsed.playerSkillRanks;
+      const out: Record<string, number> = {};
+      if (raw && typeof raw === 'object') {
+        for (const [k, v] of Object.entries(raw)) {
+          const node = SKILL_NODE_BY_ID[k];
+          if (node && typeof v === 'number' && v > 0) {
+            out[k] = Math.min(node.maxRank, Math.floor(v));
+          }
+        }
+      }
+      return out;
+    })(),
+    playerLoadout: (() => {
+      const rawLoadout = (parsed.playerLoadout ?? {}) as Partial<PlayerLoadout> & {
+        trinketId?: string | null;
+      };
+      return {
+        weaponId: rawLoadout.weaponId ?? null,
+        armorId: rawLoadout.armorId ?? null,
+        offhandId: rawLoadout.offhandId ?? null,
+        ringId: rawLoadout.ringId ?? null,
+        braceletId: rawLoadout.braceletId ?? null,
+        necklaceId: rawLoadout.necklaceId ?? rawLoadout.trinketId ?? null,
+      };
+    })(),
+    endlessDepthUnlocked:
+      typeof parsed.endlessDepthUnlocked === 'number' ? parsed.endlessDepthUnlocked : 1,
+    dailySalesTrack: typeof parsed.dailySalesTrack === 'number' ? parsed.dailySalesTrack : 0,
+    lastLedger: parsed.lastLedger ?? null,
+    ledgerHistory: Array.isArray(parsed.ledgerHistory) ? parsed.ledgerHistory : [],
+    textureQuality: (() => {
+      if (!parsed.textureQualityExplicit) return 512;
+      const rawQ = parsed.textureQuality as unknown;
+      if (rawQ === 256 || rawQ === 512 || rawQ === 1024) return rawQ;
+      if (rawQ === 'high') return 1024;
+      return 512;
+    })(),
+    textureQualityExplicit: Boolean(parsed.textureQualityExplicit),
+    shopExpansionLevel:
+      parsed.shopExpansionLevel === 1 || parsed.shopExpansionLevel === 2
+        ? parsed.shopExpansionLevel
+        : 0,
+    coreStationTransforms:
+      parsed.coreStationTransforms && typeof parsed.coreStationTransforms === 'object'
+        ? { ...DEFAULT_CORE_STATION_TRANSFORMS, ...parsed.coreStationTransforms }
+        : { ...DEFAULT_CORE_STATION_TRANSFORMS },
+    shopFurniture:
+      Array.isArray(parsed.shopFurniture) ? parsed.shopFurniture : baseState.shopFurniture,
+    timeSpeed:
+      parsed.timeSpeed === 0 || parsed.timeSpeed === 1 || parsed.timeSpeed === 2
+        ? parsed.timeSpeed
+        : 1,
+    shopClockMinutes:
+      typeof parsed.shopClockMinutes === 'number' ? parsed.shopClockMinutes : 480,
+    customerSeed: typeof parsed.customerSeed === 'number' ? parsed.customerSeed : 101,
+    activeCustomer:
+      parsed.activeCustomer &&
+      parsed.activeCustomer.npc &&
+      typeof parsed.activeCustomer.remainingMinutes === 'number'
+        ? parsed.activeCustomer
+        : generateCustomerCommission(
+            typeof parsed.day === 'number' ? parsed.day : 1,
+            typeof parsed.customerSeed === 'number' ? parsed.customerSeed : 101,
+            mergedUnlocked,
+            typeof parsed.fame === 'number' ? parsed.fame : baseState.fame
+          ),
+    dailyNpcChats:
+      parsed.dailyNpcChats && typeof parsed.dailyNpcChats === 'object' ? parsed.dailyNpcChats : {},
+    dailyNpcGifts:
+      parsed.dailyNpcGifts && typeof parsed.dailyNpcGifts === 'object' ? parsed.dailyNpcGifts : {},
+    townNpcTrust:
+      parsed.townNpcTrust && typeof parsed.townNpcTrust === 'object' ? parsed.townNpcTrust : {},
+    activeForgeJob:
+      parsed.activeForgeJob && typeof parsed.activeForgeJob.remainingSeconds === 'number'
+        ? parsed.activeForgeJob
+        : null,
+    completedForgePickup:
+      parsed.completedForgePickup && parsed.completedForgePickup.vaultItem
+        ? {
+            ...parsed.completedForgePickup,
+            vaultItem: hydrateVaultItem(parsed.completedForgePickup.vaultItem),
+          }
+        : null,
+    heldGearId: (() => {
+      if (typeof parsed.heldGearId !== 'string' || !parsed.heldGearId) return null;
+      const match = hydratedVault.find((g) => g.id === parsed.heldGearId);
+      if (!match || match.assignedToWorkerId || match.stockedOnShelf) return null;
+      return match.id;
+    })(),
+    activeSmeltJob:
+      parsed.activeSmeltJob && typeof parsed.activeSmeltJob.remainingSeconds === 'number'
+        ? parsed.activeSmeltJob
+        : null,
+    completedSmeltNotice:
+      parsed.completedSmeltNotice && typeof parsed.completedSmeltNotice.outputQty === 'number'
+        ? parsed.completedSmeltNotice
+        : null,
+  };
+}
+
+export async function migrateLegacySaveIfEmpty(existingWorlds: WorldMeta[]): Promise<WorldMeta | null> {
+  if (existingWorlds.length > 0) return null;
+  try {
+    if (localStorage.getItem(LEGACY_MIGRATED_FLAG_KEY) === '1') return null;
+    const raw = localStorage.getItem(UNIFIED_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<GameState>;
+    if (!parsed || typeof parsed.gold !== 'number') return null;
+
+    const hydrated = hydrateGameState(parsed);
+    const id = 'legacy_forge';
+    const meta = buildWorldMeta(id, 'Legacy Forge', new Date().toISOString(), hydrated);
+    const savedMeta = await saveStorage.saveWorld(id, meta, hydrated);
+    localStorage.setItem(LEGACY_MIGRATED_FLAG_KEY, '1');
+    return savedMeta;
+  } catch {
+    return null;
+  }
 }
 
 export type GameAction =
+  | { type: 'HYDRATE_WORLD'; state: GameState }
   | { type: 'ADJUST_STATS'; deltaGold: number; deltaFame: number; advanceDay?: boolean }
   | { type: 'ADVANCE_DAY' }
   | { type: 'BUY_MATERIAL'; materialId: string; qty: number; totalCost: number; isRareShop?: boolean; purity?: ShopMaterialPurityId }
@@ -2248,6 +2268,9 @@ function advanceSingleDay(state: GameState, extraSalesGold = 0): GameState {
 
 function gameReducer(state: GameState, action: GameAction): GameState {
   switch (action.type) {
+    case 'HYDRATE_WORLD':
+      return action.state;
+
     case 'ADJUST_STATS': {
       if (action.advanceDay) {
         const salesGain = action.deltaGold > 0 ? action.deltaGold : 0;
@@ -4319,6 +4342,16 @@ interface GameStateContextValue {
     slotIndex?: number
   ) => { ok: boolean; message: string };
   setHeldGear: (gearId: string | null) => void;
+  activeWorldId: string | null;
+  activeWorldMeta: WorldMeta | null;
+  saveStatus: SaveStatus;
+  lastSavedAt: string | null;
+  loadWorld: (worldId: string) => Promise<{ ok: boolean; restoredFromBackup?: boolean; error?: string }>;
+  createWorld: (name: string) => Promise<WorldMeta>;
+  importWorld: (name: string, rawSave: Partial<GameState>) => Promise<WorldMeta>;
+  saveCurrentWorld: () => Promise<boolean>;
+  unloadWorld: () => Promise<void>;
+  updateActiveWorldMeta: (meta: WorldMeta) => void;
   startSmeltJob: (recipeId: string, totalSeconds: number) => { ok: boolean; message: string };
   dismissSmeltNotice: () => void;
 }
@@ -4326,27 +4359,173 @@ interface GameStateContextValue {
 const GameStateContext = createContext<GameStateContextValue | null>(null);
 
 export function GameStateProvider({ children }: { children: ReactNode }) {
-  const [state, dispatch] = useReducer(gameReducer, undefined, loadInitialGameState);
+  const [state, dispatch] = useReducer(gameReducer, undefined, createDefaultGameState);
+  const [activeWorldId, setActiveWorldId] = useState<string | null>(null);
+  const [activeWorldMeta, setActiveWorldMeta] = useState<WorldMeta | null>(null);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+
   const latestStateRef = useRef(state);
   latestStateRef.current = state;
+  const activeWorldIdRef = useRef(activeWorldId);
+  activeWorldIdRef.current = activeWorldId;
+  const activeWorldMetaRef = useRef(activeWorldMeta);
+  activeWorldMetaRef.current = activeWorldMeta;
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      try {
-        localStorage.setItem(UNIFIED_STORAGE_KEY, JSON.stringify(latestStateRef.current));
-      } catch {
-        // ignore storage quota errors
+  const autoSaveTimerRef = useRef<number | null>(null);
+  const skipNextAutoSaveRef = useRef(false);
+  const isSavingRef = useRef(false);
+
+  const saveCurrentWorld = useCallback(async (): Promise<boolean> => {
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+
+    const worldId = activeWorldIdRef.current;
+    const prevMeta = activeWorldMetaRef.current;
+    if (!worldId || !prevMeta) return false;
+
+    const currentState = latestStateRef.current;
+    const nextMeta = buildWorldMeta(worldId, prevMeta.name, prevMeta.createdAt, currentState);
+
+    setSaveStatus('saving');
+    isSavingRef.current = true;
+    try {
+      const savedMeta = await saveStorage.saveWorld(worldId, nextMeta, currentState);
+      if (activeWorldIdRef.current === worldId) {
+        activeWorldMetaRef.current = savedMeta;
+        setActiveWorldMeta(savedMeta);
+        setSaveStatus('saved');
+        setLastSavedAt(savedMeta.lastPlayedAt);
       }
-    }, 600);
-    return () => window.clearTimeout(timer);
-  }, [state]);
+      return true;
+    } catch {
+      if (activeWorldIdRef.current === worldId) {
+        setSaveStatus('error');
+      }
+      return false;
+    } finally {
+      isSavingRef.current = false;
+    }
+  }, []);
 
+  const loadWorld = useCallback(
+    async (
+      worldId: string
+    ): Promise<{ ok: boolean; restoredFromBackup?: boolean; error?: string }> => {
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      try {
+        const record = await saveStorage.loadWorld<Partial<GameState>>(worldId);
+        const hydrated = hydrateGameState(record.save);
+        skipNextAutoSaveRef.current = true;
+        activeWorldIdRef.current = record.meta.id;
+        activeWorldMetaRef.current = record.meta;
+        setActiveWorldId(record.meta.id);
+        setActiveWorldMeta(record.meta);
+        setSaveStatus('saved');
+        setLastSavedAt(record.meta.lastPlayedAt);
+        dispatch({ type: 'HYDRATE_WORLD', state: hydrated });
+        return { ok: true, restoredFromBackup: record.restoredFromBackup };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Failed to load world save.',
+        };
+      }
+    },
+    []
+  );
+
+  const createWorld = useCallback(async (name: string): Promise<WorldMeta> => {
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    const fresh = createDefaultGameState();
+    const id = createWorldId(name);
+    const meta = buildWorldMeta(id, name, new Date().toISOString(), fresh);
+    const savedMeta = await saveStorage.saveWorld(id, meta, fresh);
+
+    skipNextAutoSaveRef.current = true;
+    activeWorldIdRef.current = savedMeta.id;
+    activeWorldMetaRef.current = savedMeta;
+    setActiveWorldId(savedMeta.id);
+    setActiveWorldMeta(savedMeta);
+    setSaveStatus('saved');
+    setLastSavedAt(savedMeta.lastPlayedAt);
+    dispatch({ type: 'HYDRATE_WORLD', state: fresh });
+    return savedMeta;
+  }, []);
+
+  const importWorld = useCallback(
+    async (name: string, rawSave: Partial<GameState>): Promise<WorldMeta> => {
+      const hydrated = hydrateGameState(rawSave);
+      const id = createWorldId(name);
+      const meta = buildWorldMeta(id, name, new Date().toISOString(), hydrated);
+      const savedMeta = await saveStorage.saveWorld(id, meta, hydrated);
+      return savedMeta;
+    },
+    []
+  );
+
+  const unloadWorld = useCallback(async (): Promise<void> => {
+    if (activeWorldIdRef.current) {
+      await saveCurrentWorld();
+    }
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    skipNextAutoSaveRef.current = true;
+    activeWorldIdRef.current = null;
+    activeWorldMetaRef.current = null;
+    setActiveWorldId(null);
+    setActiveWorldMeta(null);
+    setSaveStatus('idle');
+    setLastSavedAt(null);
+    dispatch({ type: 'HYDRATE_WORLD', state: createDefaultGameState() });
+  }, [saveCurrentWorld]);
+
+  const updateActiveWorldMeta = useCallback((meta: WorldMeta) => {
+    if (activeWorldIdRef.current === meta.id) {
+      activeWorldMetaRef.current = meta;
+      setActiveWorldMeta(meta);
+    }
+  }, []);
+
+  // Debounced auto-save whenever state changes while a world is loaded
+  useEffect(() => {
+    if (!activeWorldId) return;
+    if (skipNextAutoSaveRef.current) {
+      skipNextAutoSaveRef.current = false;
+      return;
+    }
+
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+    }
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      void saveCurrentWorld();
+    }, 1500);
+
+    return () => {
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+    };
+  }, [state, activeWorldId, saveCurrentWorld]);
+
+  // Flush save immediately when closing/reloading tab
   useEffect(() => {
     const flushSave = () => {
-      try {
-        localStorage.setItem(UNIFIED_STORAGE_KEY, JSON.stringify(latestStateRef.current));
-      } catch {
-        // ignore storage quota errors
+      if (activeWorldIdRef.current) {
+        void saveCurrentWorld();
       }
     };
     window.addEventListener('pagehide', flushSave);
@@ -4354,30 +4533,29 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
     return () => {
       window.removeEventListener('pagehide', flushSave);
       window.removeEventListener('beforeunload', flushSave);
-      flushSave();
     };
-  }, []);
+  }, [saveCurrentWorld]);
 
-  // Persistent real-time workshop clock (1x = 1 in-game min/sec, 2x = 2 min/sec, 0 = paused)
+  // Persistent real-time workshop clock (only ticks while inside an active world)
   useEffect(() => {
-    if (state.timeSpeed === 0) return;
+    if (!activeWorldId || state.timeSpeed === 0) return;
     const timer = window.setInterval(() => {
       dispatch({ type: 'TICK_TIME', deltaMinutes: state.timeSpeed });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [state.timeSpeed]);
+  }, [activeWorldId, state.timeSpeed]);
 
-  // Real-time furnace crafting & smelting job countdown (runs even if shop clock is paused; 2x speeds it up)
+  // Real-time furnace crafting & smelting job countdown
   const hasActiveCraftJobs = Boolean(
     state.activeForgeJob || state.activeSmeltJob || state.completedSmeltNotice
   );
   useEffect(() => {
-    if (!hasActiveCraftJobs) return;
+    if (!activeWorldId || !hasActiveCraftJobs) return;
     const timer = window.setInterval(() => {
       dispatch({ type: 'TICK_CRAFT_JOBS', deltaSeconds: Math.max(1, state.timeSpeed) });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [hasActiveCraftJobs, state.timeSpeed]);
+  }, [activeWorldId, hasActiveCraftJobs, state.timeSpeed]);
 
   const synergies = useMemo(
     () =>
@@ -4852,6 +5030,16 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
           message: `Crucible started smelting +${recipe.outputQty}× ${recipe.name} (${safeSec}s).`,
         };
       },
+      activeWorldId,
+      activeWorldMeta,
+      saveStatus,
+      lastSavedAt,
+      loadWorld,
+      createWorld,
+      importWorld,
+      saveCurrentWorld,
+      unloadWorld,
+      updateActiveWorldMeta,
       dismissSmeltNotice: () => dispatch({ type: 'DISMISS_SMELT_NOTICE' }),
     };
   }, [
@@ -4865,6 +5053,16 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
     dailyWageTotal,
     dailyHearthUpkeep,
     guildTaxDiscountPct,
+    activeWorldId,
+    activeWorldMeta,
+    saveStatus,
+    lastSavedAt,
+    loadWorld,
+    createWorld,
+    importWorld,
+    saveCurrentWorld,
+    unloadWorld,
+    updateActiveWorldMeta,
   ]);
 
   return <GameStateContext.Provider value={value}>{children}</GameStateContext.Provider>;

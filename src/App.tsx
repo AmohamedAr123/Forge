@@ -1,9 +1,22 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, FastForward, Pause, Play, Search, Timer } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Check,
+  FastForward,
+  Home,
+  Loader2,
+  Pause,
+  Play,
+  Save,
+  Search,
+  SlidersHorizontal,
+  Timer,
+} from 'lucide-react';
 import { DictionaryIcon } from './components/DictionaryIcon';
+import { GlobalSettingsModal } from './components/GlobalSettingsModal';
 import { SearchModal } from './components/SearchModal';
 import { SkillsTechTree } from './components/SkillsTechTree';
-import { EQUIPMENT_TYPES } from './data/blueprints';
 import {
   formatShopClock,
   GameStateProvider,
@@ -11,12 +24,15 @@ import {
   useGameState,
   type VaultGearItem,
 } from './context/GameStateContext';
+import { SettingsProvider } from './context/SettingsContext';
+import { EQUIPMENT_TYPES } from './data/blueprints';
 import type { Blueprint, BlueprintTier, EquipmentTypeId, QualityClassId } from './types/wiki';
 import { getMainXpRequiredForNextLevel } from './utils/progressionXp';
 import { BlueprintsView } from './views/BlueprintsView';
 import { CoreSystemsView } from './views/CoreSystemsView';
 import { FirstPersonShopView, type ShopRouteTarget } from './views/FirstPersonShopView';
 import { ForgeSandboxView } from './views/ForgeSandboxView';
+import { MainMenuView } from './views/MainMenuView';
 import { MaterialsAndSetsView } from './views/MaterialsAndSetsView';
 import { NpcsWorldView } from './views/NpcsWorldView';
 import { WorkshopPlannerView } from './views/WorkshopPlannerView';
@@ -59,11 +75,23 @@ const TOP_NAV_ITEMS: { id: AppTab; label: string; hasDictionaryIcon?: boolean }[
 ];
 
 function AppShell() {
-  const { state, adjustStats, buyMaterial, buyGear, setTimeSpeed } = useGameState();
+  const {
+    state,
+    activeWorldMeta,
+    saveStatus,
+    saveCurrentWorld,
+    unloadWorld,
+    adjustStats,
+    buyMaterial,
+    buyGear,
+    setTimeSpeed,
+  } = useGameState();
   const [activeTab, setActiveTab] = useState<AppTab>('shop');
   const [sandboxBlueprint, setSandboxBlueprint] = useState<Blueprint | null>(null);
   const [focusedBlueprintId, setFocusedBlueprintId] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [returningToMenu, setReturningToMenu] = useState(false);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -134,11 +162,20 @@ function AppShell() {
     else handleNavigate(target);
   };
 
+  const handleReturnMainMenu = async () => {
+    if (returningToMenu) return;
+    setReturningToMenu(true);
+    await unloadWorld();
+    setReturningToMenu(false);
+  };
+
+  const worldLabel = activeWorldMeta?.name ?? 'Active Forge';
+
   return (
     <div className="min-h-screen bg-[#0B0D11] text-[#E8E4DC] flex flex-col">
       {/* Strict 3-Zone Top Bar Contract */}
       <header className="sticky top-0 z-40 border-b border-slate-400/15 bg-[#0B0D11]/95 backdrop-blur-md">
-        <div className="max-w-[1360px] mx-auto px-3 sm:px-6 h-12 sm:h-14 flex items-center justify-between gap-3 sm:gap-6">
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-12 sm:h-14 flex items-center justify-between gap-2 sm:gap-4">
           {/* Zone 1: Single-line Wordmark */}
           <button
             onClick={() => handleNavigate('shop')}
@@ -148,39 +185,93 @@ function AppShell() {
           </button>
 
           {/* Zone 2: 5 Concise Single-Line Nav Links */}
-          <nav className="hidden sm:flex items-center gap-3 md:gap-5 lg:gap-6 overflow-x-auto">
+          <nav className="hidden md:flex items-center gap-3 lg:gap-5 overflow-x-auto">
             {TOP_NAV_ITEMS.map((item) => {
               const active = activeTab === item.id;
               return (
                 <button
                   key={item.id}
                   onClick={() => handleNavigate(item.id)}
-                  className={`inline-flex items-center gap-1.5 py-1.5 min-h-[40px] text-xs md:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
+                  className={`inline-flex items-center gap-1.5 py-1.5 min-h-[40px] text-xs lg:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
                     active
                       ? 'text-amber-400 border-amber-400'
                       : 'text-stone-400 border-transparent hover:text-stone-100'
                   }`}
                 >
-                  {item.hasDictionaryIcon && <DictionaryIcon className="w-4 h-4 md:w-5 md:h-5" />}
+                  {item.hasDictionaryIcon && <DictionaryIcon className="w-4 h-4" />}
                   <span>{item.label}</span>
                 </button>
               );
             })}
           </nav>
 
-          {/* Zone 3: 1 Primary Action */}
-          <button
-            onClick={() => setSearchOpen(true)}
-            className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-1.5 min-h-[38px] rounded-lg bg-[#181C24] border border-slate-400/20 hover:border-amber-500/50 text-xs font-medium text-stone-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Search className="w-3.5 h-3.5 text-amber-400" />
-            <span className="hidden md:inline">Search Codex</span>
-            <span className="md:hidden">Search</span>
-          </button>
+          {/* Zone 3: World Save Status + Search + Options + Main Menu */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={() => void saveCurrentWorld()}
+              disabled={saveStatus === 'saving'}
+              title={`World: ${worldLabel} — Click to save now`}
+              className={`inline-flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-lg border text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                saveStatus === 'error'
+                  ? 'border-rose-500/45 bg-rose-500/10 text-rose-200'
+                  : saveStatus === 'saving'
+                    ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                    : 'border-slate-400/20 bg-[#141821] hover:border-amber-500/45 text-stone-200'
+              }`}
+            >
+              {saveStatus === 'saving' ? (
+                <Loader2 className="w-3.5 h-3.5 text-amber-400 animate-spin shrink-0" />
+              ) : saveStatus === 'error' ? (
+                <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+              ) : saveStatus === 'saved' ? (
+                <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              ) : (
+                <Save className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              )}
+              <span className="hidden xl:inline max-w-[140px] truncate">{worldLabel}</span>
+              <span className="font-mono text-[11px] text-stone-400">
+                {saveStatus === 'saving'
+                  ? 'Saving...'
+                  : saveStatus === 'error'
+                    ? 'Save Error'
+                    : 'Saved'}
+              </span>
+            </button>
+
+            <button
+              onClick={() => setSearchOpen(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[36px] rounded-lg bg-[#181C24] border border-slate-400/20 hover:border-amber-500/50 text-xs font-medium text-stone-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="Search Codex (Ctrl+K)"
+            >
+              <Search className="w-3.5 h-3.5 text-amber-400" />
+              <span className="hidden lg:inline">Search</span>
+            </button>
+
+            <button
+              onClick={() => setOptionsOpen(true)}
+              className="inline-flex items-center justify-center w-9 min-h-[36px] rounded-lg bg-[#181C24] border border-slate-400/20 hover:border-amber-500/50 text-stone-300 hover:text-stone-100 transition-colors shrink-0 cursor-pointer"
+              title="Global Options & Save Folder"
+              aria-label="Global Options"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-amber-400" />
+            </button>
+
+            <button
+              onClick={() => void handleReturnMainMenu()}
+              disabled={returningToMenu}
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[36px] rounded-lg bg-[#181C24] border border-slate-400/20 hover:border-amber-500/50 text-xs font-medium text-stone-200 hover:text-amber-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+              title="Save and return to Main Menu"
+            >
+              <Home className="w-3.5 h-3.5 text-amber-400" />
+              <span className="hidden sm:inline">
+                {returningToMenu ? 'Saving...' : 'Main Menu'}
+              </span>
+            </button>
+          </div>
         </div>
 
-        {/* Portrait Mobile Nav Strip (<640px only so landscape mobile stays 1 row) */}
-        <div className="sm:hidden border-t border-slate-400/10 px-3 py-1.5 flex items-center gap-2 overflow-x-auto">
+        {/* Compact Mobile/Tablet Nav Strip (<768px) */}
+        <div className="md:hidden border-t border-slate-400/10 px-3 py-1.5 flex items-center gap-2 overflow-x-auto">
           {TOP_NAV_ITEMS.map((item) => (
             <button
               key={item.id}
@@ -206,7 +297,7 @@ function AppShell() {
             fame={state.fame}
             day={state.day}
             ownedMaterials={state.materials}
-            externalModalOpen={searchOpen}
+            externalModalOpen={searchOpen || optionsOpen}
             onBuyMaterial={buyMaterial}
             onBuyGear={handleBuyGearFromStore}
             onAdjustStats={adjustStats}
@@ -322,7 +413,7 @@ function AppShell() {
       {activeTab !== 'shop' && (
         <footer className="border-t border-slate-400/10 bg-[#0B0D11]">
           <div className="max-w-[1360px] mx-auto px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-stone-500">
-            <span>Ember &amp; Anvil · First-Person 3D Blacksmith RPG &amp; Codex</span>
+            <span>Ember &amp; Anvil · {worldLabel}</span>
             <span>Press Ctrl+K / ⌘K to search any blueprint, material, dictionary term, or guild</span>
           </div>
         </footer>
@@ -334,14 +425,26 @@ function AppShell() {
         onSelectBlueprint={handleInspectBlueprintFromSearch}
         onNavigateTab={(tab) => handleNavigate(tab)}
       />
+
+      <GlobalSettingsModal open={optionsOpen} onClose={() => setOptionsOpen(false)} />
     </div>
   );
 }
 
+function RootRouter() {
+  const { activeWorldId } = useGameState();
+  if (!activeWorldId) {
+    return <MainMenuView />;
+  }
+  return <AppShell key={activeWorldId} />;
+}
+
 export default function App() {
   return (
-    <GameStateProvider>
-      <AppShell />
-    </GameStateProvider>
+    <SettingsProvider>
+      <GameStateProvider>
+        <RootRouter />
+      </GameStateProvider>
+    </SettingsProvider>
   );
 }

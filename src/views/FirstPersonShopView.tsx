@@ -50,11 +50,6 @@ import {
   type ShopInteractableId,
   type ShopInteractableInfo,
 } from '../components/FirstPersonShop3D';
-import {
-  getNpcTextureQuality,
-  setNpcTextureQuality,
-  type NpcTextureQuality,
-} from '../components/shopNpc3D';
 import { GemAltarModal } from '../components/GemAltarModal';
 import { GemIconSvg } from '../components/GemIconSvg';
 import { MaterialIconSvg } from '../components/MaterialIconSvg';
@@ -68,6 +63,7 @@ import {
   useGameState,
   type VaultGearItem,
 } from '../context/GameStateContext';
+import { useGlobalSettings } from '../context/SettingsContext';
 import { WORLD_BIOMES, getWorldBiomeById } from '../data/biomes';
 import { ALL_BLUEPRINTS } from '../data/blueprints';
 import { GAME_DICTIONARY, type DictionaryCategory } from '../data/dictionary';
@@ -189,12 +185,16 @@ export function FirstPersonShopView({
     setHeldGear,
     dismissSmeltNotice,
   } = useGameState();
+  const { settings, updateSettings } = useGlobalSettings();
   const vaultGear = state.gearVault;
   const heldGear = useMemo(
     () => (state.heldGearId ? vaultGear.find((g) => g.id === state.heldGearId) ?? null : null),
     [state.heldGearId, vaultGear]
   );
-  const textureQuality = state.textureQuality;
+  const textureQuality = settings.npcTextureQuality;
+  const lookSensitivity = settings.lookSensitivity;
+  const invertY = settings.invertY;
+  const castShadows = settings.castShadows;
 
   const isTouchScreen = useMemo(() => {
     if (typeof window === 'undefined') return false;
@@ -207,40 +207,9 @@ export function FirstPersonShopView({
   const [pointerLockWanted, setPointerLockWanted] = useState<boolean>(() => !isTouchScreen);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [resetNonce, setResetNonce] = useState(0);
-  const [npcTexQuality, setNpcTexQualityState] = useState<NpcTextureQuality>(() =>
-    state.textureQualityExplicit ? getNpcTextureQuality() : state.textureQuality
-  );
   const [liveFps, setLiveFps] = useState<number>(60);
   const [telemetryOpen, setTelemetryOpen] = useState<boolean>(false);
   const [perfStats, setPerfStats] = useState<RenderPerfStats | null>(null);
-
-  useEffect(() => {
-    if (!state.textureQualityExplicit && getNpcTextureQuality() !== state.textureQuality) {
-      setNpcTextureQuality(state.textureQuality);
-      setNpcTexQualityState(state.textureQuality);
-    }
-  }, [state.textureQuality, state.textureQualityExplicit]);
-
-  // Camera sensitivity & Invert Y (persisted)
-  const [lookSensitivity, setLookSensitivity] = useState<number>(() => {
-    try {
-      const saved = localStorage.getItem('ember_anvil_look_sens_v1');
-      if (saved) {
-        const val = Number(saved);
-        if (Number.isFinite(val) && val >= 0.4 && val <= 2.5) return val;
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return 1.0;
-  });
-  const [invertY, setInvertY] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('ember_anvil_invert_y_v1') === 'true';
-    } catch {
-      return false;
-    }
-  });
   const [sprintLocked, setSprintLocked] = useState(false);
 
   const lookSensitivityRef = useRef(lookSensitivity);
@@ -251,20 +220,10 @@ export function FirstPersonShopView({
 
   useEffect(() => {
     lookSensitivityRef.current = lookSensitivity;
-    try {
-      localStorage.setItem('ember_anvil_look_sens_v1', String(lookSensitivity));
-    } catch {
-      // ignore
-    }
   }, [lookSensitivity]);
 
   useEffect(() => {
     invertYRef.current = invertY;
-    try {
-      localStorage.setItem('ember_anvil_invert_y_v1', String(invertY));
-    } catch {
-      // ignore
-    }
   }, [invertY]);
 
   useEffect(() => {
@@ -881,6 +840,7 @@ export function FirstPersonShopView({
         pointerLockWanted={pointerLockWanted}
         modalOpen={anyModalOpen}
         textureQuality={textureQuality}
+        castShadows={castShadows}
         shopExpansionLevel={state.shopExpansionLevel}
         coreStationTransforms={state.coreStationTransforms}
         shopFurniture={state.shopFurniture}
@@ -1146,18 +1106,17 @@ export function FirstPersonShopView({
         <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
           <div
             className="inline-flex items-center gap-0.5 rounded-lg border border-slate-400/20 bg-[#12151C] p-0.5 shadow-lg whitespace-nowrap shrink-0"
-            title="All 3D Texture Resolutions (256 Default / 512 / 1024)"
+            title="All 3D Texture Resolutions (256 / 512 Default / 1024)"
           >
             <span className="px-1.5 text-[10px] font-mono text-stone-400">Tex:</span>
             {([256, 512, 1024] as const).map((q) => {
-              const active = textureQuality === q && npcTexQuality === q;
+              const active = textureQuality === q;
               return (
                 <button
                   key={q}
                   onClick={() => {
                     setTextureQuality(q);
-                    setNpcTextureQuality(q);
-                    setNpcTexQualityState(q);
+                    void updateSettings({ npcTextureQuality: q });
                   }}
                   className={`px-1.5 min-h-[28px] rounded text-[10px] font-mono font-semibold transition-colors cursor-pointer ${
                     active
@@ -1385,11 +1344,11 @@ export function FirstPersonShopView({
             </div>
             <input
               type="range"
-              min={0.4}
+              min={0.2}
               max={2.5}
               step={0.05}
               value={lookSensitivity}
-              onChange={(e) => setLookSensitivity(Number(e.target.value))}
+              onChange={(e) => void updateSettings({ lookSensitivity: Number(e.target.value) })}
               className="w-full h-7 accent-amber-500 cursor-pointer"
             />
           </div>
@@ -1397,7 +1356,7 @@ export function FirstPersonShopView({
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className="text-stone-300">Invert Vertical Look</span>
             <button
-              onClick={() => setInvertY((prev) => !prev)}
+              onClick={() => void updateSettings({ invertY: !invertY })}
               className={`px-3 min-h-[34px] rounded-md border font-medium cursor-pointer ${
                 invertY
                   ? 'border-amber-500 bg-amber-500 text-[#0B0D11]'
@@ -1405,6 +1364,20 @@ export function FirstPersonShopView({
               }`}
             >
               {invertY ? 'Inverted' : 'Standard'}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="text-stone-300">Dynamic Shadows</span>
+            <button
+              onClick={() => void updateSettings({ castShadows: !castShadows })}
+              className={`px-3 min-h-[34px] rounded-md border font-medium cursor-pointer ${
+                castShadows
+                  ? 'border-amber-500 bg-amber-500 text-[#0B0D11]'
+                  : 'border-slate-400/20 bg-[#181C24] text-stone-300'
+              }`}
+            >
+              {castShadows ? 'On' : 'Off'}
             </button>
           </div>
 
@@ -1416,7 +1389,7 @@ export function FirstPersonShopView({
               </span>
               <span className="font-mono text-[11px] text-amber-300 tabular-nums">
                 {textureQuality}×{textureQuality}
-                {textureQuality === 256 ? ' (Default)' : ''}
+                {textureQuality === 512 ? ' (Default)' : ''}
               </span>
             </div>
             <div className="grid grid-cols-3 gap-1.5">
@@ -1427,8 +1400,7 @@ export function FirstPersonShopView({
                     key={res}
                     onClick={() => {
                       setTextureQuality(res);
-                      setNpcTextureQuality(res);
-                      setNpcTexQualityState(res);
+                      void updateSettings({ npcTextureQuality: res });
                     }}
                     className={`min-h-[32px] rounded-md border text-[11px] font-mono cursor-pointer transition-colors ${
                       active
@@ -1436,7 +1408,7 @@ export function FirstPersonShopView({
                         : 'border-slate-400/20 bg-[#181C24] text-stone-300 hover:text-stone-100'
                     }`}
                   >
-                    {res === 256 ? '256 (Def)' : `${res}p`}
+                    {res === 512 ? '512 (Def)' : `${res}p`}
                   </button>
                 );
               })}

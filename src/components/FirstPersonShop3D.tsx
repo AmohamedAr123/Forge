@@ -152,6 +152,7 @@ interface FirstPersonShop3DProps {
   pointerLockWanted: boolean;
   modalOpen?: boolean;
   textureQuality?: TextureQuality;
+  castShadows?: boolean;
   shopExpansionLevel?: 0 | 1 | 2;
   coreStationTransforms?: Record<CoreStationId, StationTransform>;
   shopFurniture?: PlacedShopFurniture[];
@@ -246,7 +247,8 @@ export function FirstPersonShop3D({
   resetNonce = 0,
   pointerLockWanted,
   modalOpen = false,
-  textureQuality = 256,
+  textureQuality = 512,
+  castShadows = true,
   shopExpansionLevel = 0,
   coreStationTransforms = DEFAULT_CORE_STATION_TRANSFORMS,
   shopFurniture = [],
@@ -324,11 +326,14 @@ export function FirstPersonShop3D({
   initialTraitsRef.current = npcTraits;
   const initialTextureQualityRef = useRef<TextureQuality>(textureQuality);
   initialTextureQualityRef.current = textureQuality;
+  const castShadowsRef = useRef<boolean>(castShadows);
+  castShadowsRef.current = castShadows;
 
   const resetFnRef = useRef<(() => void) | null>(null);
   const lockFnRef = useRef<((want: boolean) => void) | null>(null);
   const rebuildNpcRef = useRef<((traits: NpcTraits) => void) | null>(null);
   const setTextureQualityFnRef = useRef<((quality: TextureQuality) => void) | null>(null);
+  const setCastShadowsFnRef = useRef<((enabled: boolean) => void) | null>(null);
   const setExpansionLevelFnRef = useRef<((level: 0 | 1 | 2) => void) | null>(null);
   const updateCoreTransformsFnRef = useRef<((transforms: Record<CoreStationId, StationTransform>) => void) | null>(null);
   const rebuildFurnitureFnRef = useRef<((furniture: PlacedShopFurniture[], gear: VaultGearItem[]) => void) | null>(null);
@@ -370,6 +375,10 @@ export function FirstPersonShop3D({
   useEffect(() => {
     setTextureQualityFnRef.current?.(textureQuality);
   }, [textureQuality]);
+
+  useEffect(() => {
+    setCastShadowsFnRef.current?.(castShadows);
+  }, [castShadows]);
 
   useEffect(() => {
     setExpansionLevelFnRef.current?.(shopExpansionLevel);
@@ -445,7 +454,7 @@ export function FirstPersonShop3D({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.18;
-    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.enabled = !isSoftwareGl && castShadowsRef.current;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = true;
@@ -467,7 +476,7 @@ export function FirstPersonShop3D({
 
     const keyLight = new THREE.DirectionalLight(0xffddb4, 1.5);
     keyLight.position.set(8, 14, 12);
-    keyLight.castShadow = !isSoftwareGl;
+    keyLight.castShadow = !isSoftwareGl && castShadowsRef.current;
     keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.camera.left = -16;
     keyLight.shadow.camera.right = 16;
@@ -531,6 +540,15 @@ export function FirstPersonShop3D({
       env.setTextureQuality(q);
       stationsData.setTextureQuality(q);
       outside.setTextureQuality(q);
+    };
+
+    setCastShadowsFnRef.current = (enabled) => {
+      const active = !isSoftwareGl && enabled;
+      renderer.shadowMap.enabled = active;
+      keyLight.castShadow = active;
+      shadowDirty = active;
+      renderer.shadowMap.needsUpdate = true;
+      wakeRenderRef.current?.();
     };
 
     setExpansionLevelFnRef.current = (level) => {
@@ -702,7 +720,7 @@ export function FirstPersonShop3D({
       }
       const rig = buildShopCustomer3D(traits, 'Customer / Adventurer', {
         deferFrames: 0,
-        castShadows: true,
+        castShadows: castShadowsRef.current,
       });
       rig.group.position.set(0.05, 0, 1.12);
       rig.group.rotation.y = Math.PI;
@@ -1841,6 +1859,7 @@ export function FirstPersonShop3D({
       wakeRenderRef.current = null;
       rebuildNpcRef.current = null;
       setTextureQualityFnRef.current = null;
+      setCastShadowsFnRef.current = null;
       setExpansionLevelFnRef.current = null;
       updateCoreTransformsFnRef.current = null;
       rebuildFurnitureFnRef.current = null;
