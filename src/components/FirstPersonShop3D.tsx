@@ -9,6 +9,7 @@ import {
   type CoreStationId,
   type StationTransform,
 } from '../data/shopFurnitureCatalog';
+import { buildExtrudedBlueprintMesh } from './extrudedBlueprint3D';
 import { buildOutsideWorld, type WalkingNpcActor } from './outsideWorld3D';
 import { buildShopEnvironment, type TextureQuality } from './shopEnvironment3D';
 import { buildShopCustomer3D, type ShopCustomerRig } from './shopNpc3D';
@@ -31,6 +32,7 @@ export interface ShopInteractableInfo {
   townNpc?: GeneratedNpc;
   isCore?: boolean;
   furnitureId?: string;
+  standGearId?: string;
 }
 
 export interface RenderPerfStats {
@@ -170,6 +172,7 @@ interface FirstPersonShop3DProps {
   onPointerLockChange: (locked: boolean) => void;
   onHoverChange: (info: ShopInteractableInfo | null) => void;
   onInteract: (id: ShopInteractableId, townNpc?: GeneratedNpc) => void;
+  onHoldStandGear?: (gearId: string) => void;
   npcTraits?: NpcTraits;
   furnaceActive?: boolean;
   furnaceOverlayRef?: MutableRefObject<HTMLDivElement | null>;
@@ -266,6 +269,7 @@ export function FirstPersonShop3D({
   onPointerLockChange,
   onHoverChange,
   onInteract,
+  onHoldStandGear,
   npcTraits = DEFAULT_NPC_TRAITS,
   furnaceActive = false,
   furnaceOverlayRef,
@@ -279,6 +283,7 @@ export function FirstPersonShop3D({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const onHoverRef = useRef(onHoverChange);
   const onInteractRef = useRef(onInteract);
+  const onHoldStandGearRef = useRef(onHoldStandGear);
   const onPointerLockRef = useRef(onPointerLockChange);
   const onSelectMoveRef = useRef(onSelectMoveTarget);
   const onPlaceMoveRef = useRef(onPlaceMoveTarget);
@@ -288,6 +293,7 @@ export function FirstPersonShop3D({
 
   onHoverRef.current = onHoverChange;
   onInteractRef.current = onInteract;
+  onHoldStandGearRef.current = onHoldStandGear;
   onPointerLockRef.current = onPointerLockChange;
   onSelectMoveRef.current = onSelectMoveTarget;
   onPlaceMoveRef.current = onPlaceMoveTarget;
@@ -431,7 +437,9 @@ export function FirstPersonShop3D({
     const playerState = {
       x: 0.25,
       y: eyeHeight,
+      vx: 0,
       vy: 0,
+      vz: 0,
       grounded: true,
       landingDip: 0,
       z: 0.4,
@@ -442,6 +450,7 @@ export function FirstPersonShop3D({
       targetYaw: null as number | null,
       targetPitch: null as number | null,
       walkBob: 0,
+      bobAmplitude: 0,
     };
     camera.position.set(playerState.x, playerState.y, playerState.z);
 
@@ -622,6 +631,7 @@ export function FirstPersonShop3D({
     scene.add(furnitureRoot);
     let furnitureCleanups: Array<() => void> = [];
     let furnitureHitboxes: THREE.Mesh[] = [];
+    let standGearHitboxes: THREE.Mesh[] = [];
     let furnitureSpinningObjects: THREE.Object3D[] = [];
     const furnitureMap = new Map<string, PlacedShopFurniture>();
     let activeHitboxes: THREE.Mesh[] = [...baseHitboxes];
@@ -630,6 +640,7 @@ export function FirstPersonShop3D({
       furnitureCleanups.forEach((fn) => fn());
       furnitureCleanups = [];
       furnitureHitboxes = [];
+      standGearHitboxes = [];
       furnitureSpinningObjects = [];
       furnitureMap.clear();
       while (furnitureRoot.children.length > 0) {
@@ -660,6 +671,7 @@ export function FirstPersonShop3D({
         built.group.add(hit);
 
         furnitureRoot.add(built.group);
+        standGearHitboxes.push(...built.standGearHitboxes);
         furnitureHitboxes.push(hit);
         furnitureCleanups.push(() => {
           hitGeo.dispose();
@@ -671,7 +683,7 @@ export function FirstPersonShop3D({
       furnitureRoot.updateMatrixWorld(true);
       furnitureRoot.matrixWorldAutoUpdate = moveModeRef.current;
       shadowDirty = true;
-      activeHitboxes = [...baseHitboxes, ...furnitureHitboxes];
+      activeHitboxes = [...standGearHitboxes, ...baseHitboxes, ...furnitureHitboxes];
     };
 
     rebuildFurniture(shopFurnitureRef.current, vaultGearRef.current);
@@ -733,39 +745,32 @@ export function FirstPersonShop3D({
     mountCustomer(initialTraitsRef.current);
     rebuildNpcRef.current = mountCustomer;
 
-    // First-Person Held Gear Viewmodel (bottom-right hand)
+    // First-Person Held Gear Viewmodel (Minecraft-style 3D extruded colored blueprint)
     const heldItemPivot = new THREE.Group();
     heldItemPivot.visible = false;
     camera.add(heldItemPivot);
     let heldDisposables: Array<{ dispose: () => void }> = [];
     let heldIsToolOrBlade = false;
+    let heldBuildRev = 0;
+    let heldEquipRaise = 1;
+    let heldSwingTimer = 0;
+    let heldLookLagX = 0;
+    let heldLookLagY = 0;
 
     const rebuildHeldGear = (gear: VaultGearItem | null) => {
+      const rev = ++heldBuildRev;
       heldDisposables.forEach((d) => d.dispose());
       heldDisposables = [];
       while (heldItemPivot.children.length > 0) {
         heldItemPivot.remove(heldItemPivot.children[0]);
       }
+      heldSwingTimer = 0;
       if (!gear) {
         heldItemPivot.visible = false;
         heldItemPivot.updateMatrixWorld(true);
         return;
       }
-      const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
-        heldDisposables.push(g);
-        return g;
-      };
-      const trackMat = <T extends THREE.Material>(m: T): T => {
-        heldDisposables.push(m);
-        return m;
-      };
-      const mesh = buildMiniCraftedGearMesh(gear, env.mats, trackGeo, trackMat);
-      mesh.traverse((child) => {
-        if ((child as THREE.Mesh).isMesh) {
-          child.castShadow = false;
-          child.receiveShadow = false;
-        }
-      });
+
       const t = gear.typeId;
       heldIsToolOrBlade =
         t === 'shortswords' ||
@@ -778,17 +783,63 @@ export function FirstPersonShop3D({
         t === 'pickaxes' ||
         t === 'forge_hammers' ||
         t === 'staves';
-      if (heldIsToolOrBlade) {
-        mesh.rotation.set(-0.52, -0.22, 0.24);
-        mesh.scale.setScalar(0.95);
-      } else {
-        mesh.rotation.set(-0.14, -0.42, 0.08);
-        mesh.scale.setScalar(0.88);
-      }
-      heldItemPivot.add(mesh);
-      heldItemPivot.position.set(0.35, -0.32, -0.54);
-      heldItemPivot.visible = true;
-      heldItemPivot.updateMatrixWorld(true);
+      heldEquipRaise = 0;
+
+      const mountMesh = (mesh: THREE.Object3D, disposables: Array<{ dispose: () => void }>, isExtruded: boolean) => {
+        if (disposed || rev !== heldBuildRev) {
+          disposables.forEach((d) => d.dispose());
+          return;
+        }
+        heldDisposables.forEach((d) => d.dispose());
+        heldDisposables = disposables;
+        while (heldItemPivot.children.length > 0) {
+          heldItemPivot.remove(heldItemPivot.children[0]);
+        }
+        if (isExtruded) {
+          if (heldIsToolOrBlade) {
+            mesh.rotation.set(0.16, -0.58, 0.14);
+            mesh.scale.setScalar(1.0);
+          } else {
+            mesh.rotation.set(0.08, -0.42, 0.05);
+            mesh.scale.setScalar(0.86);
+          }
+        } else if (heldIsToolOrBlade) {
+          mesh.rotation.set(-0.52, -0.22, 0.24);
+          mesh.scale.setScalar(0.95);
+        } else {
+          mesh.rotation.set(-0.14, -0.42, 0.08);
+          mesh.scale.setScalar(0.88);
+        }
+        heldItemPivot.add(mesh);
+        heldItemPivot.position.set(0.4, -0.34, -0.56);
+        heldItemPivot.visible = true;
+        heldItemPivot.updateMatrixWorld(true);
+      };
+
+      buildExtrudedBlueprintMesh(gear)
+        .then(({ mesh, disposables }) => {
+          mountMesh(mesh, disposables, true);
+        })
+        .catch(() => {
+          if (disposed || rev !== heldBuildRev) return;
+          const fallbackDisposables: Array<{ dispose: () => void }> = [];
+          const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+            fallbackDisposables.push(g);
+            return g;
+          };
+          const trackMat = <T extends THREE.Material>(m: T): T => {
+            fallbackDisposables.push(m);
+            return m;
+          };
+          const fallback = buildMiniCraftedGearMesh(gear, env.mats, trackGeo, trackMat);
+          fallback.traverse((child) => {
+            if ((child as THREE.Mesh).isMesh) {
+              child.castShadow = false;
+              child.receiveShadow = false;
+            }
+          });
+          mountMesh(fallback, fallbackDisposables, false);
+        });
     };
     rebuildHeldGear(heldGearRef.current);
     rebuildHeldGearFnRef.current = rebuildHeldGear;
@@ -972,6 +1023,8 @@ export function FirstPersonShop3D({
     let lastX = 0;
     let lastY = 0;
     let lastHoveredId: ShopInteractableId | null = null;
+    let lastHoveredStandGearId: string | null = null;
+    let lastHoveredKey: string | null = null;
     let lastHoverTime = 0;
 
     resetFnRef.current = () => {
@@ -1067,11 +1120,20 @@ export function FirstPersonShop3D({
       return base;
     };
 
-    const triggerInteract = (id: ShopInteractableId, isCore?: boolean) => {
+    const triggerInteract = (id: ShopInteractableId, isCore?: boolean, standGearId?: string) => {
       if (moveModeRef.current) {
         if (isCore || furnitureMap.has(id)) {
           onSelectMoveRef.current?.(id, Boolean(isCore));
         }
+        return;
+      }
+
+      if (standGearId && onHoldStandGearRef.current) {
+        lastHoveredKey = null;
+        lastHoveredId = null;
+        lastHoveredStandGearId = null;
+        onHoverRef.current(null);
+        onHoldStandGearRef.current(standGearId);
         return;
       }
 
@@ -1087,16 +1149,48 @@ export function FirstPersonShop3D({
       _pointer.set(ndcX, ndcY);
       _raycaster.setFromCamera(_pointer, camera);
       const hits = _raycaster.intersectObjects(activeHitboxes, false);
-      const hitObj = hits.length > 0 && hits[0].distance < 10.5 ? hits[0].object : null;
+      let hitObj = hits.length > 0 && hits[0].distance < 10.5 ? hits[0].object : null;
+      if (hitObj && !moveModeRef.current) {
+        const maxDist = Math.min(10.5, hits[0].distance + 0.55);
+        for (let i = 0; i < hits.length; i++) {
+          if (hits[i].distance > maxDist) break;
+          if (hits[i].object.userData.__standGearId) {
+            hitObj = hits[i].object;
+            break;
+          }
+        }
+      }
+
       const next = hitObj ? (hitObj.userData.interactId as ShopInteractableId) : null;
       const isCore = hitObj ? Boolean(hitObj.userData.isCore) : false;
+      const standGearId =
+        hitObj && !moveModeRef.current
+          ? (hitObj.userData.__standGearId as string | undefined)
+          : undefined;
+      const hoverKey = standGearId ? `stand:${standGearId}` : next ?? null;
 
-      if (next !== lastHoveredId) {
+      if (hoverKey !== lastHoveredKey) {
+        lastHoveredKey = hoverKey;
         lastHoveredId = next;
-        onHoverRef.current(next ? resolveHoverInfo(next, isCore) : null);
+        lastHoveredStandGearId = standGearId ?? null;
+        if (standGearId && hitObj && next) {
+          onHoverRef.current({
+            id: next,
+            title: String(hitObj.userData.__standGearName ?? 'Mounted Weapon'),
+            subtitle: `${String(hitObj.userData.__standGearQuality ?? '')} · ${String(
+              hitObj.userData.__standGearStat ?? ''
+            )} · Mounted on Stand`,
+            actionLabel: 'Hold in Hand',
+            isCore: false,
+            furnitureId: next,
+            standGearId,
+          });
+        } else {
+          onHoverRef.current(next ? resolveHoverInfo(next, isCore) : null);
+        }
       }
       renderer.domElement.style.cursor = next ? 'pointer' : moveModeRef.current ? 'crosshair' : 'grab';
-      return { id: next, isCore };
+      return { id: next, isCore, standGearId };
     };
 
     let lastPointerNdcX = 0;
@@ -1194,7 +1288,7 @@ export function FirstPersonShop3D({
       keys[e.code] = true;
       if (e.code === 'KeyF' && lastHoveredId) {
         const isCore = Boolean(SHOP_INTERACTABLES[lastHoveredId]?.isCore);
-        triggerInteract(lastHoveredId, isCore);
+        triggerInteract(lastHoveredId, isCore, lastHoveredStandGearId ?? undefined);
       }
       if (e.code === 'KeyR' && moveModeRef.current && selectedMoveTargetRef.current) {
         onRotateMoveRef.current?.();
@@ -1248,6 +1342,8 @@ export function FirstPersonShop3D({
           -0.95,
           0.95
         );
+        heldLookLagX = THREE.MathUtils.clamp(heldLookLagX - e.movementX * 0.00075, -0.045, 0.045);
+        heldLookLagY = THREE.MathUtils.clamp(heldLookLagY + e.movementY * 0.00075, -0.045, 0.045);
       } else if (activePointerId === e.pointerId) {
         const dx = e.clientX - lastX;
         const dy = e.clientY - lastY;
@@ -1260,6 +1356,8 @@ export function FirstPersonShop3D({
           -0.95,
           0.95
         );
+        heldLookLagX = THREE.MathUtils.clamp(heldLookLagX - dx * 0.001, -0.045, 0.045);
+        heldLookLagY = THREE.MathUtils.clamp(heldLookLagY + dy * 0.001, -0.045, 0.045);
       }
 
       const now = performance.now();
@@ -1310,10 +1408,12 @@ export function FirstPersonShop3D({
           ) {
             onRotateMoveRef.current?.();
           } else {
-            triggerInteract(res.id, res.isCore);
+            triggerInteract(res.id, res.isCore, res.standGearId);
           }
         } else if (moveModeRef.current && selectedMoveTargetRef.current) {
           tryHandleFloorPlacement(nx, ny);
+        } else if (heldGearRef.current && heldItemPivot.visible && e.button === 0) {
+          heldSwingTimer = 0.001;
         }
       }
     };
@@ -1420,28 +1520,30 @@ export function FirstPersonShop3D({
     };
 
     let pausedModal = false;
+    let isLoopPaused = false;
 
     function tick() {
       if (disposed) return;
 
       if (modalOpenRef.current) {
         pausedModal = true;
-        frameId = window.setTimeout(tick, 180);
+        isLoopPaused = true;
         return;
       }
 
       if (pausedModal) {
         pausedModal = false;
+        isLoopPaused = false;
         timer.update();
       }
 
       timer.update();
-      const delta = Math.min(0.08, timer.getDelta());
+      const delta = Math.min(0.05, timer.getDelta());
       const elapsed = timer.getElapsed();
 
       const controlsActive = !modalOpenRef.current;
       const keyTurnSpeed = 1.85 * Math.min(1.5, Math.max(0.7, lookSensitivityRef?.current ?? 1.0));
-      if (controlsActive && keys['KeyQ']) {
+      if (controlsActive && keys['KeyQ'] && !heldGearRef.current) {
         playerState.yaw += delta * keyTurnSpeed;
         playerState.targetYaw = null;
       }
@@ -1489,25 +1591,56 @@ export function FirstPersonShop3D({
         moveStrafe /= mag;
       }
 
-      const isMoving = mag > 0.04;
+      const hasMoveInput = mag > 0.04;
+      // Forward-only sprint: strictly disallowed when walking backward or pure strafing
       const isSprinting =
-        controlsActive && Boolean(keys['ShiftLeft'] || keys['ShiftRight'] || sprintActiveRef?.current);
+        controlsActive &&
+        moveFwd > 0.25 &&
+        Boolean(keys['ShiftLeft'] || keys['ShiftRight'] || sprintActiveRef?.current);
 
-      if (isMoving) {
+      const baseWalkSpeed = 3.85;
+      const maxSpeed = isSprinting
+        ? 6.2
+        : moveFwd < -0.1
+        ? baseWalkSpeed * 0.72
+        : Math.abs(moveFwd) <= 0.1 && Math.abs(moveStrafe) > 0.1
+        ? baseWalkSpeed * 0.9
+        : baseWalkSpeed;
+
+      _forward.set(-Math.sin(playerState.yaw), 0, -Math.cos(playerState.yaw));
+      _right.set(Math.cos(playerState.yaw), 0, -Math.sin(playerState.yaw));
+
+      const targetVx = hasMoveInput ? (_forward.x * moveFwd + _right.x * moveStrafe) * maxSpeed : 0;
+      const targetVz = hasMoveInput ? (_forward.z * moveFwd + _right.z * moveStrafe) * maxSpeed : 0;
+
+      if (hasMoveInput) {
         playerState.targetX = null;
         playerState.targetZ = null;
+      }
 
-        _forward.set(-Math.sin(playerState.yaw), 0, -Math.cos(playerState.yaw));
-        _right.set(Math.cos(playerState.yaw), 0, -Math.sin(playerState.yaw));
+      if (playerState.grounded) {
+        const rate = hasMoveInput ? 16 : 14;
+        playerState.vx = THREE.MathUtils.damp(playerState.vx, targetVx, rate, delta);
+        playerState.vz = THREE.MathUtils.damp(playerState.vz, targetVz, rate, delta);
+      } else {
+        const airRate = hasMoveInput ? 4.5 : 1.2;
+        playerState.vx = THREE.MathUtils.damp(playerState.vx, targetVx, airRate, delta);
+        playerState.vz = THREE.MathUtils.damp(playerState.vz, targetVz, airRate, delta);
+      }
 
-        const speed = (isSprinting ? 6.4 : 3.75) * delta;
-        const rawX = playerState.x + (_forward.x * moveFwd + _right.x * moveStrafe) * speed;
-        const rawZ = playerState.z + (_forward.z * moveFwd + _right.z * moveStrafe) * speed;
+      const horizSpeed = Math.hypot(playerState.vx, playerState.vz);
+      const isMoving = horizSpeed > 0.12;
+
+      if (isMoving) {
+        const rawX = playerState.x + playerState.vx * delta;
+        const rawZ = playerState.z + playerState.vz * delta;
         const [rx, rz] = resolveCollisions(rawX, rawZ);
+        if (Math.abs(rx - rawX) > 0.001) playerState.vx *= 0.2;
+        if (Math.abs(rz - rawZ) > 0.001) playerState.vz *= 0.2;
         playerState.x = rx;
         playerState.z = rz;
         if (playerState.grounded) {
-          playerState.walkBob += delta * (isSprinting ? 14.5 : 10);
+          playerState.walkBob += delta * (isSprinting ? 13.8 : 9.8) * Math.min(1.25, horizSpeed / baseWalkSpeed);
         }
       } else if (
         playerState.targetX !== null &&
@@ -1534,33 +1667,74 @@ export function FirstPersonShop3D({
         }
       }
 
-      const targetFov = isSprinting && isMoving ? 72 : 65;
+      const targetFov = isSprinting && isMoving ? 73 : 65;
       if (Math.abs(camera.fov - targetFov) > 0.03) {
         camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 8, delta);
         camera.updateProjectionMatrix();
       }
 
-      const bobY =
-        isMoving && playerState.grounded
-          ? Math.sin(playerState.walkBob) * (isSprinting ? 0.045 : 0.03)
-          : 0;
-      camera.position.set(playerState.x, playerState.y + bobY + playerState.landingDip, playerState.z);
+      playerState.bobAmplitude = THREE.MathUtils.damp(
+        playerState.bobAmplitude,
+        isMoving && playerState.grounded ? 1 : 0,
+        10,
+        delta
+      );
+      const bobScale = (isSprinting ? 0.042 : 0.026) * playerState.bobAmplitude;
+      const bobY = Math.sin(playerState.walkBob) * bobScale;
+      const bobX = Math.cos(playerState.walkBob * 0.5) * bobScale * 0.45;
+      camera.position.set(
+        playerState.x + _right.x * bobX,
+        playerState.y + bobY + playerState.landingDip,
+        playerState.z + _right.z * bobX
+      );
       _euler.set(playerState.pitch, playerState.yaw, 0, 'YXZ');
       camera.quaternion.setFromEuler(_euler);
+
+      heldLookLagX = THREE.MathUtils.damp(heldLookLagX, 0, 12, delta);
+      heldLookLagY = THREE.MathUtils.damp(heldLookLagY, 0, 12, delta);
       if (heldItemPivot.visible) {
-        const handSwayX =
-          isMoving && playerState.grounded
-            ? Math.cos(playerState.walkBob * 0.5) * (isSprinting ? 0.018 : 0.01)
-            : Math.sin(elapsed * 1.6) * 0.004;
-        const handSwayY =
-          isMoving && playerState.grounded
-            ? Math.abs(Math.sin(playerState.walkBob)) * (isSprinting ? -0.022 : -0.012)
-            : Math.cos(elapsed * 2.1) * 0.005;
-        heldItemPivot.position.set(0.35 + handSwayX, -0.32 + handSwayY, -0.54);
+        heldEquipRaise = THREE.MathUtils.damp(heldEquipRaise, 1, 14, delta);
+        const raiseOffset = (1 - heldEquipRaise) * -0.22;
+
+        let swingOffsetX = 0;
+        let swingOffsetY = 0;
+        let swingOffsetZ = 0;
+        let swingRotX = 0;
+        let swingRotY = 0;
+        let swingRotZ = 0;
+        if (heldSwingTimer > 0) {
+          heldSwingTimer += delta / 0.24;
+          if (heldSwingTimer >= 1) {
+            heldSwingTimer = 0;
+          } else {
+            const s = Math.sin(heldSwingTimer * Math.PI);
+            swingOffsetX = -0.15 * s;
+            swingOffsetY = -0.05 * s;
+            swingOffsetZ = -0.14 * s;
+            swingRotX = -0.95 * s;
+            swingRotY = 0.42 * s;
+            swingRotZ = 0.55 * s;
+          }
+        }
+
+        const walkAmp = playerState.bobAmplitude;
+        const handBobX =
+          Math.cos(playerState.walkBob * 0.5) * (isSprinting ? 0.02 : 0.012) * walkAmp +
+          Math.sin(elapsed * 1.6) * 0.004 * (1 - walkAmp * 0.5);
+        const handBobY =
+          Math.abs(Math.sin(playerState.walkBob)) * (isSprinting ? -0.024 : -0.014) * walkAmp +
+          Math.cos(elapsed * 2.1) * 0.004 * (1 - walkAmp * 0.5);
+
+        heldItemPivot.position.set(
+          0.4 + handBobX + heldLookLagX + swingOffsetX,
+          -0.34 + handBobY + heldLookLagY + raiseOffset + swingOffsetY,
+          -0.56 + swingOffsetZ
+        );
         heldItemPivot.rotation.set(
-          0,
-          0,
-          heldIsToolOrBlade ? Math.sin(elapsed * 1.4) * 0.02 : Math.sin(elapsed * 1.4) * 0.015
+          swingRotX + heldLookLagY * 0.45,
+          swingRotY + heldLookLagX * 0.55,
+          (heldIsToolOrBlade ? Math.sin(elapsed * 1.4) * 0.02 : Math.sin(elapsed * 1.4) * 0.015) +
+            swingRotZ
         );
       }
       camera.updateMatrixWorld(true);
@@ -1840,8 +2014,11 @@ export function FirstPersonShop3D({
     }
     wakeRenderRef.current = () => {
       if (disposed || modalOpenRef.current) return;
+      if (!isLoopPaused && !pausedModal) return;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      isLoopPaused = false;
+      pausedModal = false;
       timer.update();
       tick();
     };
@@ -1908,5 +2085,12 @@ export function FirstPersonShop3D({
     invertYRef,
   ]);
 
-  return <div ref={mountRef} className="w-full h-full min-h-[280px] touch-none" />;
+  return (
+    <div
+      ref={mountRef}
+      className={`w-full h-full min-h-[280px] touch-none ${
+        modalOpen ? 'invisible pointer-events-none' : ''
+      }`}
+    />
+  );
 }

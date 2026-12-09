@@ -54,6 +54,7 @@ import { GemAltarModal } from '../components/GemAltarModal';
 import { GemIconSvg } from '../components/GemIconSvg';
 import { MaterialIconSvg } from '../components/MaterialIconSvg';
 import { NpcPortraitSvg } from '../components/NpcPortraitSvg';
+import { OvergearedItemCard } from '../components/OvergearedItemCard';
 import { ResearchTechTree } from '../components/ResearchTechTree';
 import { SkillsTechTree } from '../components/SkillsTechTree';
 import {
@@ -276,6 +277,7 @@ export function FirstPersonShopView({
   const [forgeInitialTab, setForgeInitialTab] = useState<'bench' | 'crucible'>('bench');
   const [pickupModalOpen, setPickupModalOpen] = useState(false);
   const [pickupFeedback, setPickupFeedback] = useState<string | null>(null);
+  const [inspectedGearId, setInspectedGearId] = useState<string | null>(null);
   const furnaceOverlayRef = useRef<HTMLDivElement | null>(null);
   const furnaceFallbackRef = useRef<HTMLDivElement | null>(null);
 
@@ -308,6 +310,11 @@ export function FirstPersonShopView({
 
   const guildProgress = useMemo(() => getGuildXpProgress(state.guildXp), [state.guildXp]);
 
+  const inspectedGear = useMemo(
+    () => (inspectedGearId ? vaultGear.find((g) => g.id === inspectedGearId) ?? null : null),
+    [inspectedGearId, vaultGear]
+  );
+
   const anyModalOpen =
     dictionaryOpen ||
     counterOpen ||
@@ -324,6 +331,7 @@ export function FirstPersonShopView({
     biomeTravelOpen ||
     forgeOpen ||
     pickupModalOpen ||
+    inspectedGear !== null ||
     externalModalOpen;
 
   const hasFurnaceStatus = Boolean(
@@ -359,6 +367,7 @@ export function FirstPersonShopView({
         setForgeOpen(false);
         setPickupModalOpen(false);
         setPickupFeedback(null);
+        setInspectedGearId(null);
         setMoveMode(false);
         setSelectedMoveTarget(null);
         relockRef.current?.();
@@ -409,11 +418,13 @@ export function FirstPersonShopView({
         setShowTouchPad((prev) => !prev);
       } else if (k === 'x') {
         setPointerLockWanted((prev) => !prev);
+      } else if (k === 'q' && heldGear && !anyModalOpen) {
+        setHeldGear(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeCustomer.typeId, externalModalOpen, setTimeSpeed]);
+  }, [activeCustomer.typeId, anyModalOpen, externalModalOpen, heldGear, setHeldGear, setTimeSpeed]);
 
   const filteredDict = useMemo(() => {
     const q = dictQuery.trim().toLowerCase();
@@ -557,7 +568,57 @@ export function FirstPersonShopView({
     setForgeOpen(false);
     setPickupModalOpen(false);
     setPickupFeedback(null);
+    setInspectedGearId(null);
     relockRef.current?.();
+  };
+
+  const handleHoldStandGear = (gearId: string) => {
+    setHeldGear(gearId);
+  };
+
+  const handlePlaceGearOnStand = (item: VaultGearItem) => {
+    if (item.assignedToWorkerId) return;
+    const fixtures = state.shopFurniture.filter((f) => f.slotCapacity > 0);
+    for (const f of fixtures) {
+      const idx = f.displayedGearIds.indexOf(item.id);
+      if (idx !== -1) {
+        assignShelfGear(f.id, idx, null);
+        setStoreFeedback(`Removed ${item.name} from ${f.name} back to Gear Vault.`);
+        return;
+      }
+    }
+    for (const f of fixtures) {
+      const emptyIdx = Array.from({ length: f.slotCapacity }, (_, i) => i).find(
+        (i) => !(f.displayedGearIds[i] ?? '')
+      );
+      if (emptyIdx !== undefined) {
+        assignShelfGear(f.id, emptyIdx, item.id);
+        setStoreFeedback(`Placed ${item.name} on ${f.name} (Slot #${emptyIdx + 1}).`);
+        return;
+      }
+    }
+    dispatch({ type: 'TOGGLE_SHELF_STOCK', gearId: item.id });
+    setStoreFeedback(
+      item.stockedOnShelf
+        ? `Removed ${item.name} from display stock.`
+        : `Marked ${item.name} for shop display.`
+    );
+  };
+
+  const handleEquipGearToWorker = (item: VaultGearItem, workerId: string) => {
+    const armorTypes = new Set([
+      'helmets',
+      'chestplates',
+      'light_armor',
+      'gauntlets',
+      'greaves',
+      'cloaks',
+      'shields',
+    ]);
+    const slot = armorTypes.has(item.typeId) ? 'armor' : 'primary';
+    const worker = state.workers.find((w) => w.id === workerId);
+    dispatch({ type: 'EQUIP_WORKER_GEAR', workerId, slot, gearId: item.id });
+    setStoreFeedback(`Equipped ${item.name} onto ${worker?.name ?? 'Crew Member'}.`);
   };
 
   const handlePlaceMoveTarget = (x: number, z: number) => {
@@ -861,6 +922,7 @@ export function FirstPersonShopView({
         }}
         onHoverChange={setHoveredInfo}
         onInteract={handleStationInteract}
+        onHoldStandGear={handleHoldStandGear}
         npcTraits={activeCustomer.npc.traits}
         furnaceActive={Boolean(state.activeForgeJob || state.activeSmeltJob)}
         furnaceOverlayRef={hasFurnaceStatus ? furnaceOverlayRef : undefined}
@@ -872,15 +934,17 @@ export function FirstPersonShopView({
       />
 
       {/* Center Reticle Crosshair */}
-      <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-10">
-        <div
-          className={`w-3.5 h-3.5 rounded-full border-2 transition-transform ${
-            hoveredInfo
-              ? 'border-amber-400 scale-125 bg-amber-400/30'
-              : 'border-stone-200/45 scale-100'
-          }`}
-        />
-      </div>
+      {!anyModalOpen && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-10">
+          <div
+            className={`w-3.5 h-3.5 rounded-full border-2 transition-transform ${
+              hoveredInfo
+                ? 'border-amber-400 scale-125 bg-amber-400/30'
+                : 'border-stone-200/45 scale-100'
+            }`}
+          />
+        </div>
+      )}
 
       {/* Unified Non-Overlapping Top HUD Row */}
       <div className="absolute top-2 left-2 right-2 z-20 flex flex-wrap items-start justify-between gap-1.5 pointer-events-none">
@@ -1777,17 +1841,25 @@ export function FirstPersonShopView({
           </div>
           <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-400/15">
             <span className="text-[10px] text-stone-400 truncate">
-              [F] on Shelf to display · Counter to deliver
+              [F] Stand · Click Swing · [Q] Put Away
             </span>
-            <button
-              onClick={() => {
-                setHeldGear(null);
-                relockRef.current?.();
-              }}
-              className="px-2.5 min-h-[28px] rounded-md border border-slate-400/25 bg-[#181C24] hover:border-amber-500/50 text-[10px] font-medium text-stone-200 cursor-pointer whitespace-nowrap shrink-0"
-            >
-              Put in Storage
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                onClick={() => setInspectedGearId(heldGear.id)}
+                className="px-2 min-h-[28px] rounded-md border border-amber-500/35 bg-[#181C24] hover:border-amber-400 text-[10px] font-medium text-amber-200 cursor-pointer whitespace-nowrap"
+              >
+                Inspect
+              </button>
+              <button
+                onClick={() => {
+                  setHeldGear(null);
+                  relockRef.current?.();
+                }}
+                className="px-2.5 min-h-[28px] rounded-md border border-slate-400/25 bg-[#181C24] hover:border-amber-500/50 text-[10px] font-medium text-stone-200 cursor-pointer whitespace-nowrap"
+              >
+                Put Away [Q]
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1806,7 +1878,10 @@ export function FirstPersonShopView({
             : undefined;
         let promptTitle = hoveredInfo.title;
         let promptAction = hoveredInfo.actionLabel;
-        if (hoveredInfo.id === 'forge_anvil' && state.completedForgePickup) {
+        if (hoveredInfo.standGearId) {
+          promptTitle = hoveredInfo.title;
+          promptAction = `${hoveredInfo.actionLabel} (${hoveredInfo.subtitle})`;
+        } else if (hoveredInfo.id === 'forge_anvil' && state.completedForgePickup) {
           promptTitle = `Ready at Anvil: ${state.completedForgePickup.vaultItem.name}`;
           promptAction = 'Grab in Hand';
         } else if (hoveredInfo.id === 'forge_anvil' && state.activeForgeJob) {
@@ -1824,7 +1899,13 @@ export function FirstPersonShopView({
         return (
           <div className="absolute left-1/2 -translate-x-1/2 bottom-4 z-20">
             <button
-              onClick={() => handleStationInteract(hoveredInfo.id, hoveredInfo.townNpc)}
+              onClick={() => {
+                if (hoveredInfo.standGearId) {
+                  handleHoldStandGear(hoveredInfo.standGearId);
+                } else {
+                  handleStationInteract(hoveredInfo.id, hoveredInfo.townNpc);
+                }
+              }}
               className="rounded-lg border border-amber-400 bg-[#12151C] hover:bg-[#1B1E29] px-4 min-h-[44px] py-1.5 text-center shadow-2xl cursor-pointer whitespace-nowrap"
             >
               <div className="text-xs font-semibold text-amber-300">{promptTitle}</div>
@@ -2229,9 +2310,20 @@ export function FirstPersonShopView({
                           return (
                             <div
                               key={g.id}
-                              className="rounded-lg border border-slate-400/15 bg-[#181C24] p-3 space-y-2.5"
+                              className="rounded-lg border border-slate-400/15 hover:border-amber-500/40 bg-[#181C24] p-3 space-y-2.5 transition-colors"
                             >
-                              <div className="flex items-start gap-3">
+                              <div
+                                role="button"
+                                tabIndex={0}
+                                onClick={() => setInspectedGearId(g.id)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    setInspectedGearId(g.id);
+                                  }
+                                }}
+                                className="flex items-start gap-3 cursor-pointer text-left"
+                              >
                                 <EquipmentSvg
                                   typeId={g.typeId}
                                   blueprintId={g.blueprintId}
@@ -2246,14 +2338,14 @@ export function FirstPersonShopView({
                                 />
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center justify-between gap-1.5">
-                                    <div className="text-xs font-semibold text-[#F3EFE6] truncate">
+                                    <div className="text-xs font-semibold text-[#F3EFE6] truncate hover:text-amber-200">
                                       {g.name}
                                     </div>
                                     <span className="px-1.5 py-0.5 rounded bg-[#0B0D11] border border-amber-500/30 font-mono text-[10px] text-amber-300 shrink-0">
                                       {g.qualityClass}
                                     </span>
                                   </div>
-                                  <div className="text-[11px] text-stone-400 mt-0.5">
+                                  <div className="text-[11px] text-stone-400 mt-0.5 tabular-nums">
                                     {g.primaryStatLabel} {g.power} · {g.weightKg} kg · Dur{' '}
                                     <span
                                       className={
@@ -2297,6 +2389,12 @@ export function FirstPersonShopView({
                               </div>
 
                               <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-400/10">
+                                <button
+                                  onClick={() => setInspectedGearId(g.id)}
+                                  className="px-2.5 min-h-[32px] rounded border border-sky-500/35 bg-sky-500/10 hover:bg-sky-500/20 text-sky-200 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                                >
+                                  Inspect
+                                </button>
                                 <button
                                   disabled={Boolean(g.assignedToWorkerId)}
                                   onClick={() => {
@@ -3366,17 +3464,36 @@ export function FirstPersonShopView({
                         Display Slot #{slotIdx + 1}
                       </span>
                       {currentGear && (
-                        <button
-                          onClick={() => assignShelfGear(activeShelf.id, slotIdx, null)}
-                          className="px-2.5 py-1 rounded border border-rose-500/40 text-[11px] text-rose-300 hover:bg-rose-500/10 cursor-pointer"
-                        >
-                          Remove From Shelf
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => setInspectedGearId(currentGear.id)}
+                            className="px-2.5 py-1 rounded border border-sky-500/40 text-[11px] text-sky-300 hover:bg-sky-500/10 cursor-pointer"
+                          >
+                            Inspect
+                          </button>
+                          <button
+                            onClick={() => assignShelfGear(activeShelf.id, slotIdx, null)}
+                            className="px-2.5 py-1 rounded border border-rose-500/40 text-[11px] text-rose-300 hover:bg-rose-500/10 cursor-pointer"
+                          >
+                            Remove From Shelf
+                          </button>
+                        </div>
                       )}
                     </div>
 
                     {currentGear ? (
-                      <div className="flex items-center gap-3 rounded bg-[#0D1017] p-2.5">
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setInspectedGearId(currentGear.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setInspectedGearId(currentGear.id);
+                          }
+                        }}
+                        className="flex items-center gap-3 rounded bg-[#0D1017] hover:bg-[#131823] p-2.5 cursor-pointer transition-colors"
+                      >
                         <EquipmentSvg
                           typeId={currentGear.typeId}
                           blueprintId={currentGear.blueprintId}
@@ -3393,7 +3510,7 @@ export function FirstPersonShopView({
                           <div className="text-xs font-semibold text-[#F3EFE6] truncate">
                             {currentGear.name}
                           </div>
-                          <div className="text-[11px] text-stone-400">
+                          <div className="text-[11px] text-stone-400 tabular-nums">
                             {currentGear.qualityClass} · {currentGear.primaryStatLabel}{' '}
                             {currentGear.power} · Value {currentGear.estimatedValue}g
                           </div>
@@ -4545,6 +4662,68 @@ export function FirstPersonShopView({
           </div>
         </div>
       )}
+      {/* IN-WORLD MODAL: OVERGEARED EQUIPMENT INSPECTION CARD */}
+      {inspectedGear && (() => {
+        const marketMult = activeMarketEventSpec.sellTypeMultipliers[inspectedGear.typeId] ?? 1.0;
+        const guildBonus = 1 + guildTaxDiscountPct / 200;
+        const auctionSkillMult = 1 + skillBonuses.auctionValuePct / 100;
+        const auctionEst = Math.round(
+          inspectedGear.estimatedValue *
+            (inspectedGear.qualityClass === 'Mysterious'
+              ? 4.0
+              : inspectedGear.qualityClass === 'Legendary'
+              ? 2.85
+              : inspectedGear.qualityClass === 'Unique'
+              ? 2.1
+              : 1.55) *
+            (1 + synergies.shopTrafficPct / 150) *
+            marketMult *
+            guildBonus *
+            auctionSkillMult
+        );
+
+        return (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => setInspectedGearId(null)}
+            className="absolute inset-0 z-40 bg-[#0B0D11]/95 flex items-center justify-center p-2 sm:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-2xl max-h-[92dvh] overflow-y-auto rounded-xl shadow-2xl"
+            >
+              <OvergearedItemCard
+                item={inspectedGear}
+                isHeld={state.heldGearId === inspectedGear.id}
+                workers={state.workers}
+                auctionEstimate={auctionEst}
+                onClose={() => setInspectedGearId(null)}
+                onHoldInHand={(item) => {
+                  if (state.heldGearId === item.id) {
+                    setHeldGear(null);
+                    setStoreFeedback(`Put ${item.name} away into Gear Vault.`);
+                  } else {
+                    setHeldGear(item.id);
+                    closeAllModalsAndRelock();
+                  }
+                }}
+                onPlaceOnStand={handlePlaceGearOnStand}
+                onEquipWorker={handleEquipGearToWorker}
+                onRepair={(item) => {
+                  const ok = repairVaultGear(item.id);
+                  setStoreFeedback(
+                    ok ? `Repaired ${item.name} to full durability.` : 'Not enough gold to repair.'
+                  );
+                }}
+                onAuction={(item) => {
+                  handleSendToGrandAuction(item);
+                  setInspectedGearId(null);
+                }}
+              />
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

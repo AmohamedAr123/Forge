@@ -321,6 +321,7 @@ export function buildPurchasedFurnitureGroup(
   hitSize: [number, number, number];
   hitOffset: [number, number, number];
   radius: number;
+  standGearHitboxes: THREE.Mesh[];
   cleanup: () => void;
 } {
   const disposables: Array<{ dispose: () => void }> = [];
@@ -341,6 +342,29 @@ export function buildPurchasedFurnitureGroup(
     const id = item.displayedGearIds[idx];
     if (!id) return null;
     return vaultGear.find((g) => g.id === id) ?? null;
+  };
+
+  const standGearHitboxes: THREE.Mesh[] = [];
+  const registerStandGearHitbox = (
+    gear: VaultGearItem,
+    size: [number, number, number],
+    pos: [number, number, number]
+  ) => {
+    const gGeo = trackGeo(new THREE.BoxGeometry(size[0], size[1], size[2]));
+    const gMat = trackMat(new THREE.MeshBasicMaterial({ visible: false }));
+    const gHit = new THREE.Mesh(gGeo, gMat);
+    gHit.position.set(pos[0], pos[1], pos[2]);
+    gHit.userData = {
+      interactId: item.id,
+      isCore: false,
+      __standGearId: gear.id,
+      __standGearName: gear.name,
+      __standGearQuality: gear.qualityClass,
+      __standGearStat: `${gear.primaryStatLabel} ${gear.power}`,
+      __standFurnitureId: item.id,
+    };
+    group.add(gHit);
+    standGearHitboxes.push(gHit);
   };
 
   let hitSize: [number, number, number] = [1.2, 1.8, 0.8];
@@ -375,13 +399,14 @@ export function buildPurchasedFurnitureGroup(
         mesh.position.set((idx - 1) * 0.06, sy + 0.03, 0.04);
         mesh.scale.setScalar(0.82);
         group.add(mesh);
+        registerStandGearHitbox(gear, [0.44, 0.44, 0.46], [(idx - 1) * 0.06, sy + 0.24, 0.08]);
       }
     });
     const crown = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.3, 0.09, 0.58)), mats.brassMat);
     crown.position.set(0, 1.78, 0);
     group.add(crown);
-    hitSize = [1.32, 1.9, 0.72];
-    hitOffset = [0, 0.95, 0];
+    hitSize = [1.32, 1.9, 0.56];
+    hitOffset = [0, 0.95, -0.04];
     radius = 0.82;
   } else if (item.kind === 'weapon_rack') {
     // Velvet Guild Weapon Rack (3 vertical weapon slots)
@@ -409,10 +434,11 @@ export function buildPurchasedFurnitureGroup(
         mesh.position.set(sx, 0.42, 0.06);
         mesh.scale.setScalar(1.05);
         group.add(mesh);
+        registerStandGearHitbox(gear, [0.3, 1.08, 0.3], [sx, 0.88, 0.12]);
       }
     });
-    hitSize = [1.55, 1.95, 0.65];
-    hitOffset = [0, 0.95, 0];
+    hitSize = [1.55, 1.95, 0.36];
+    hitOffset = [0, 0.95, -0.14];
     radius = 0.85;
   } else if (item.kind === 'armor_stand') {
     // Armorer's Plate Stand (2 slots: Main armor/shield + Crest/Weapon)
@@ -432,6 +458,7 @@ export function buildPurchasedFurnitureGroup(
       m0.position.set(0, 0.95, 0.08);
       m0.scale.setScalar(1.32);
       group.add(m0);
+      registerStandGearHitbox(slot0, [0.46, 0.62, 0.38], [0, 1.2, 0.14]);
     }
     const slot1 = getSlotGear(1);
     if (slot1) {
@@ -439,9 +466,10 @@ export function buildPurchasedFurnitureGroup(
       m1.position.set(0.32, 1.45, 0.06);
       m1.scale.setScalar(1.05);
       group.add(m1);
+      registerStandGearHitbox(slot1, [0.34, 0.62, 0.32], [0.34, 1.65, 0.1]);
     }
-    hitSize = [1.05, 1.9, 0.9];
-    hitOffset = [0, 0.95, 0];
+    hitSize = [1.05, 1.9, 0.65];
+    hitOffset = [0, 0.95, -0.08];
     radius = 0.72;
   } else if (item.kind === 'arcane_pedestal') {
     // Arcane Relic Pedestal (1 floating showcase slot)
@@ -466,14 +494,15 @@ export function buildPurchasedFurnitureGroup(
       m.scale.setScalar(1.22);
       m.userData.isSpinning = true;
       group.add(m);
+      registerStandGearHitbox(relic, [0.46, 0.6, 0.46], [0, 1.56, 0]);
     } else {
       const crystal = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.14, 0)), mats.crystalMat);
       crystal.position.y = 1.44;
       crystal.userData.isSpinning = true;
       group.add(crystal);
     }
-    hitSize = [0.95, 1.9, 0.95];
-    hitOffset = [0, 0.95, 0];
+    hitSize = [0.95, 1.2, 0.95];
+    hitOffset = [0, 0.6, 0];
     radius = 0.7;
   } else {
     // Buyable Workshop Workstations (synced with Isometric Planner)
@@ -602,6 +631,7 @@ export function buildPurchasedFurnitureGroup(
     hitSize,
     hitOffset,
     radius,
+    standGearHitboxes,
     cleanup: () => {
       disposables.forEach((d) => d.dispose());
     },
