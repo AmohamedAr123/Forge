@@ -249,7 +249,6 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
       state.playerLoadout.weaponId,
       state.playerLoadout.armorId,
       state.playerLoadout.offhandId,
-      state.playerLoadout.trinketId,
       state.playerLoadout.ringId,
       state.playerLoadout.braceletId,
       state.playerLoadout.necklaceId,
@@ -260,7 +259,6 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
       if (!item || item.durability <= 0) return;
       loadoutBonus += 2;
       if (
-        item.typeId === 'jewelry' ||
         item.typeId === 'rings' ||
         item.typeId === 'bracelets' ||
         item.typeId === 'necklaces' ||
@@ -414,6 +412,7 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
         rpgStats: result.rpgStats,
         emergedTraits: result.emergedTraits,
         slotColors: slots.map((s) => s.material.colorHex),
+        slotMaterialIds: slots.map((s) => s.material.id),
         materialCost: result.materialCost,
         estimatedValue: topOffer,
         auctionEligible: result.auctionEligible,
@@ -640,10 +639,12 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
               <div className="flex items-center gap-4 min-w-0">
                 <EquipmentSvg
                   typeId={blueprint.typeId}
+                  blueprint={blueprint}
                   name={blueprint.name}
                   silhouette={blueprint.silhouette}
                   tier={blueprint.tier}
                   slotColors={slots.map((s) => s.material.colorHex)}
+                  slotMaterialIds={slots.map((s) => s.material.id)}
                   className="w-16 h-16 shrink-0"
                 />
                 <div className="text-xs text-stone-300 space-y-1">
@@ -1447,12 +1448,25 @@ export function ForgeSandboxView({ initialBlueprint }: ForgeSandboxViewProps) {
               className={`rounded-xl border ${outcomeSpec.borderClass} bg-[#12151C] p-6 space-y-4`}
             >
               <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="text-xs text-stone-400">Rolled Quality Class</div>
-                  <div className={`font-display text-2xl font-bold ${outcomeSpec.colorClass}`}>
-                    {lastOutcome.qualityClass === 'Ruined'
-                      ? 'Ruined / Slag'
-                      : lastOutcome.qualityClass}
+                <div className="flex items-center gap-3 min-w-0">
+                  <EquipmentSvg
+                    typeId={blueprint.typeId}
+                    blueprint={blueprint}
+                    name={blueprint.name}
+                    silhouette={blueprint.silhouette}
+                    tier={blueprint.tier}
+                    slotColors={slots.map((s) => s.material.colorHex)}
+                    slotMaterialIds={slots.map((s) => s.material.id)}
+                    qualityClass={lastOutcome.qualityClass}
+                    className="w-14 h-14 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs text-stone-400">Rolled Quality Class</div>
+                    <div className={`font-display text-2xl font-bold ${outcomeSpec.colorClass}`}>
+                      {lastOutcome.qualityClass === 'Ruined'
+                        ? 'Ruined / Slag'
+                        : lastOutcome.qualityClass}
+                    </div>
                   </div>
                 </div>
                 <button

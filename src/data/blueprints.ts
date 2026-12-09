@@ -176,15 +176,6 @@ export const EQUIPMENT_TYPES: EquipmentTypeMeta[] = [
     primaryStatLabel: 'Defense',
   },
   {
-    id: 'jewelry',
-    name: 'Rings & Amulets',
-    group: 'Trinkets & Forge Tools',
-    summary: 'Fine settings combining precious metals, cut gemstones, and cores with negligible carry weight.',
-    weightBehavior: 'Negligible (0.05 – 0.35 kg)',
-    preferredBy: ['Merchants', 'Auction Collectors', 'Arcanists'],
-    primaryStatLabel: 'Arcane Power',
-  },
-  {
     id: 'rings',
     name: 'Rings (Gem Vessels)',
     group: 'Trinkets & Forge Tools',
@@ -365,7 +356,6 @@ function getDefaultBasePowerAndVolume(typeId: EquipmentTypeId): { basePower: num
     case 'gauntlets': return { basePower: 18, baseVolume: 1.4 };
     case 'greaves': return { basePower: 22, baseVolume: 2.3 };
     case 'cloaks': return { basePower: 17, baseVolume: 1.1 };
-    case 'jewelry': return { basePower: 20, baseVolume: 0.16 };
     case 'rings': return { basePower: 4, baseVolume: 0.05 };
     case 'bracelets': return { basePower: 5, baseVolume: 0.1 };
     case 'necklaces': return { basePower: 6, baseVolume: 0.14 };
@@ -399,7 +389,6 @@ function computeStatCeilings(
     gauntlets: { Starter: 20, Apprentice: 40, Journeyman: 72, Veteran: 118, Master: 178, Mythic: 252 },
     greaves: { Starter: 22, Apprentice: 44, Journeyman: 78, Veteran: 128, Master: 192, Mythic: 274 },
     cloaks: { Starter: 18, Apprentice: 38, Journeyman: 68, Veteran: 112, Master: 170, Mythic: 242 },
-    jewelry: { Starter: 22, Apprentice: 44, Journeyman: 80, Veteran: 132, Master: 202, Mythic: 290 },
     rings: { Starter: 6, Apprentice: 8, Journeyman: 10, Veteran: 14, Master: 20, Mythic: 28 },
     bracelets: { Starter: 7, Apprentice: 9, Journeyman: 12, Veteran: 16, Master: 24, Mythic: 34 },
     necklaces: { Starter: 8, Apprentice: 11, Journeyman: 14, Veteran: 18, Master: 26, Mythic: 38 },
@@ -423,7 +412,6 @@ function computeStatCeilings(
   } else if (
     typeId === 'staves' ||
     typeId === 'orbs' ||
-    typeId === 'jewelry' ||
     typeId === 'rings' ||
     typeId === 'bracelets' ||
     typeId === 'necklaces'
@@ -2979,107 +2967,7 @@ const CATALOG_PATTERNS: Record<EquipmentTypeId, PatternSeed[]> = {
     },
   ],
 
-  // 19. JEWELRY — Fine precious metal + cut gemstones + cores, negligible weight
-  jewelry: [
-    {
-      name: 'Copper Signet Ring',
-      tier: 'Apprentice',
-      silhouette: 'Signet Ring',
-      difficulty: 20,
-      slots: [
-        { label: 'Precious Band', kind: 'metal', qty: 1 },
-        { label: 'Signet Stone', kind: 'gemstone', qty: 1 },
-      ],
-      lore: 'Merchant guild signet ring uniting a cast metal band with a faceted gem inlay.',
-      mechanicalNotes: 'Gemstone Inlay · +8% Rare Drop / Luck · Negligible Weight.',
-      profile: { powerMult: 0.94, rareDropBonus: 8, castSpeedBonus: 6 },
-    },
-    {
-      name: 'Bloodstone Chain Amulet',
-      tier: 'Journeyman',
-      silhouette: 'Chain Amulet',
-      difficulty: 38,
-      parentIndex: 0,
-      setId: 'set_master_smith',
-      slots: [
-        { label: 'Fine Chain', kind: 'metal', qty: 2 },
-        { label: 'Center Jewel', kind: 'gemstone', qty: 1 },
-        { label: 'Vitality Core', kind: 'monster_core', qty: 1 },
-      ],
-      lore: 'Articulated pendant housing a bloodstone & monster-core charm for smithing stamina.',
-      mechanicalNotes: 'Master Smith Set · Core + Gem Sockets · +6% Quality Bonus.',
-      profile: { powerMult: 1.08, qualityBonus: 6, rareDropBonus: 10 },
-    },
-    {
-      name: 'Arcanum Rune Medallion',
-      tier: 'Journeyman',
-      silhouette: 'Rune Medallion',
-      difficulty: 46,
-      parentIndex: 0,
-      setId: 'set_arcanist',
-      slots: [
-        { label: 'Filigree Setting', kind: 'metal', qty: 2 },
-        { label: 'Focus Gem', kind: 'gemstone', qty: 1 },
-        { label: 'Sigil Script', kind: 'runic', qty: 1 },
-      ],
-      lore: 'Crimson Arcanum neck-seal boosting mana regeneration and spell throughput.',
-      mechanicalNotes: 'Arcanist Set · +14% Cast Speed · +14 Mana Regen.',
-      profile: { powerMult: 1.12, castSpeedBonus: 14, manaRegenBonus: 14 },
-    },
-    {
-      name: 'Guild Core Brooch',
-      tier: 'Veteran',
-      silhouette: 'Core Brooch',
-      difficulty: 66,
-      parentIndex: 1,
-      setId: 'set_master_smith',
-      slots: [
-        { label: 'Gold-Alloy Frame', kind: 'metal', qty: 3 },
-        { label: 'Sunstone Setting', kind: 'gemstone', qty: 2 },
-        { label: 'Beast Core', kind: 'monster_core', qty: 1 },
-        { label: 'Fortune Rune', kind: 'runic', qty: 1 },
-      ],
-      lore: 'Grand Auction prized lapel brooch radiating intense smithing Luck and Quality Bonus.',
-      mechanicalNotes: 'Triple Specialized Sockets · +10% Quality Bonus · +14% Rare Drop.',
-      profile: { powerMult: 1.22, qualityBonus: 10, rareDropBonus: 14 },
-    },
-    {
-      name: 'Sovereign Crown Circlet',
-      tier: 'Master',
-      silhouette: 'Crown Circlet',
-      difficulty: 90,
-      parentIndex: 3,
-      setId: 'set_arcanist',
-      slots: [
-        { label: 'Mithril Diadem', kind: 'metal', qty: 3 },
-        { label: 'Astral Jewels', kind: 'gemstone', qty: 2 },
-        { label: 'Phoenix Core', kind: 'monster_core', qty: 1 },
-        { label: 'Mind Rune', kind: 'runic', qty: 2 },
-      ],
-      lore: 'Regal masterwork circlet coveted by archmages and auction royalty alike.',
-      mechanicalNotes: 'Triple Specialized Sockets · +24% Cast Speed · +22 Mana Regen.',
-      profile: { powerMult: 1.3, castSpeedBonus: 24, manaRegenBonus: 22, rareDropBonus: 16 },
-    },
-    {
-      name: 'Mysterious Relic Talisman',
-      tier: 'Mythic',
-      silhouette: 'Relic Talisman',
-      difficulty: 116,
-      parentIndex: 4,
-      setId: 'set_master_smith',
-      slots: [
-        { label: 'Celestial Setting', kind: 'metal', qty: 3 },
-        { label: 'Void Opal', kind: 'gemstone', qty: 2 },
-        { label: 'Chronos Core', kind: 'monster_core', qty: 2 },
-        { label: 'Eternity Rune', kind: 'runic', qty: 2 },
-      ],
-      lore: 'Mythic talisman overflowing with Luck, Quality Bonus, and Archmage resonance.',
-      mechanicalNotes: 'Mythic Quality Enabled · +16% Quality Bonus · +22% Rare Drop · +30% Cast Speed.',
-      profile: { powerMult: 1.42, qualityBonus: 16, rareDropBonus: 22, castSpeedBonus: 30, manaRegenBonus: 26 },
-    },
-  ],
-
-  // 20. RINGS — Start at Veteran tier (2–6 Gem Slots), minimal baseline stats until socketed
+  // 19. RINGS — Start at Veteran tier (2–6 Gem Slots), minimal baseline stats until socketed
   rings: [
     {
       name: 'Aether-Coil Signet Ring',

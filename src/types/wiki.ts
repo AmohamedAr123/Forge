@@ -28,7 +28,6 @@ export type EquipmentTypeId =
   | 'gauntlets'
   | 'greaves'
   | 'cloaks'
-  | 'jewelry'
   | 'rings'
   | 'bracelets'
   | 'necklaces'
@@ -605,4 +604,17 @@ export interface DetailedExpeditionReport {
   summary: string;
 }
 
+export type VisualRegionKey = 'primary' | 'secondary' | 'tertiary' | 'gem' | 'rune';
 
+export interface ResolvedRegionMaterial {
+  materialId: string | null;
+  colorHex: string;
+}
+
+export interface ResolvedBlueprintRegions {
+  primary: ResolvedRegionMaterial;
+  secondary: ResolvedRegionMaterial;
+  tertiary: ResolvedRegionMaterial;
+  gem: ResolvedRegionMaterial;
+  rune: ResolvedRegionMaterial | null;
+}

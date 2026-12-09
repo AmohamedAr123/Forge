@@ -135,6 +135,7 @@ export interface VaultGearItem {
   socketedGems?: SocketedGemEntry[];
   emergedTraits: string[];
   slotColors?: string[];
+  slotMaterialIds?: string[];
   materialCost: number;
   estimatedValue: number;
   auctionEligible: boolean;
@@ -239,7 +240,6 @@ export interface PlayerLoadout {
   weaponId: string | null;
   armorId: string | null;
   offhandId: string | null;
-  trinketId: string | null;
   ringId: string | null;
   braceletId: string | null;
   necklaceId: string | null;
@@ -597,18 +597,20 @@ export function synthesizeRpgStatsForItem(
   };
 }
 
-function hydrateVaultItem(raw: Partial<VaultGearItem> & { id: string; name: string; typeId: EquipmentTypeId }): VaultGearItem {
+function hydrateVaultItem(raw: Partial<VaultGearItem> & { id: string; name: string; typeId: EquipmentTypeId | 'jewelry' }): VaultGearItem {
+  const safeTypeId: EquipmentTypeId =
+    (raw.typeId as string) === 'jewelry' ? 'necklaces' : (raw.typeId as EquipmentTypeId) ?? 'longswords';
   const power = typeof raw.power === 'number' ? raw.power : 20;
   const weightKg = typeof raw.weightKg === 'number' ? raw.weightKg : 1.8;
   const qualityClass: QualityClassId = raw.qualityClass ?? 'Common';
-  const synth = synthesizeRpgStatsForItem(raw.typeId, power, weightKg, qualityClass);
+  const synth = synthesizeRpgStatsForItem(safeTypeId, power, weightKg, qualityClass);
   const maxDur = typeof raw.maxDurability === 'number' ? raw.maxDurability : synth.maxDurability;
   const dur = typeof raw.durability === 'number' ? Math.min(maxDur, raw.durability) : maxDur;
   return {
     id: raw.id,
     blueprintId: raw.blueprintId,
     name: raw.name,
-    typeId: raw.typeId,
+    typeId: safeTypeId,
     silhouette: raw.silhouette ?? 'Standard',
     tier: raw.tier ?? 'Apprentice',
     qualityClass,
@@ -625,6 +627,7 @@ function hydrateVaultItem(raw: Partial<VaultGearItem> & { id: string; name: stri
     socketedGems: Array.isArray(raw.socketedGems) ? raw.socketedGems : undefined,
     emergedTraits: Array.isArray(raw.emergedTraits) ? raw.emergedTraits : ['Workshop Temper'],
     slotColors: Array.isArray(raw.slotColors) ? raw.slotColors : undefined,
+    slotMaterialIds: Array.isArray(raw.slotMaterialIds) ? raw.slotMaterialIds : undefined,
     materialCost: typeof raw.materialCost === 'number' ? raw.materialCost : 25,
     estimatedValue: typeof raw.estimatedValue === 'number' ? raw.estimatedValue : 45,
     auctionEligible: Boolean(raw.auctionEligible),
@@ -1041,7 +1044,7 @@ const CLASS_COMMISSION_CONFIG: Record<
     notes: ['Demands nimble, low-weight gear that keeps dodge and critical strike speed high.'],
   },
   Mage: {
-    typeIds: ['orbs', 'staves', 'jewelry', 'rings', 'bracelets', 'necklaces', 'cloaks'],
+    typeIds: ['orbs', 'staves', 'rings', 'bracelets', 'necklaces', 'cloaks'],
     titles: ['Crimson Arcanum Conduit', 'Spellweaver Focus Order', 'Elemental Channeling Request'],
     elements: ['Fire', 'Ice', 'Arcane', 'Lightning'],
     weightCapBase: 1.6,
@@ -1194,7 +1197,7 @@ export function generateCustomerCommission(
       specTags.push(`Crit ≥ ${minCritChance}%`);
     } else if (
       expectedClass === 'Mage' &&
-      (bp.typeId === 'orbs' || bp.typeId === 'staves' || bp.typeId === 'jewelry')
+      (bp.typeId === 'orbs' || bp.typeId === 'staves')
     ) {
       minCastSpeed = bp.tier === 'Veteran' || bp.tier === 'Master' ? 16 : 10;
       specTags.push(`Cast Speed ≥ +${minCastSpeed}%`);
@@ -1398,7 +1401,6 @@ function loadInitialGameState(): GameState {
       weaponId: null,
       armorId: null,
       offhandId: null,
-      trinketId: null,
       ringId: null,
       braceletId: null,
       necklaceId: null,
@@ -1512,12 +1514,19 @@ function loadInitialGameState(): GameState {
           day: Math.max(1, typeof parsed.day === 'number' ? parsed.day : baseState.day),
           xp: {
             mainXp: parsed.xp?.mainXp ?? baseState.xp.mainXp,
-            typeXp: parsed.xp?.typeXp ?? baseState.xp.typeXp,
+            typeXp:
+              parsed.xp?.typeXp && typeof parsed.xp.typeXp === 'object'
+                ? (Object.fromEntries(
+                    Object.entries(parsed.xp.typeXp).filter(([k]) => k !== 'jewelry')
+                  ) as Partial<Record<EquipmentTypeId, number>>)
+                : baseState.xp.typeXp,
             blueprintXp: parsed.xp?.blueprintXp ?? {},
             mainProgress: typeof parsed.xp?.mainProgress === 'number' ? parsed.xp.mainProgress : 0,
             typeProgress:
               parsed.xp?.typeProgress && typeof parsed.xp.typeProgress === 'object'
-                ? parsed.xp.typeProgress
+                ? (Object.fromEntries(
+                    Object.entries(parsed.xp.typeProgress).filter(([k]) => k !== 'jewelry')
+                  ) as Partial<Record<EquipmentTypeId, number>>)
                 : {},
             blueprintProgress:
               parsed.xp?.blueprintProgress && typeof parsed.xp.blueprintProgress === 'object'
@@ -1574,10 +1583,19 @@ function loadInitialGameState(): GameState {
           completedContractIds: Array.isArray(parsed.completedContractIds)
             ? parsed.completedContractIds
             : [],
-          playerLoadout: {
-            ...baseState.playerLoadout,
-            ...(parsed.playerLoadout ?? {}),
-          },
+          playerLoadout: (() => {
+            const rawLoadout = (parsed.playerLoadout ?? {}) as Partial<PlayerLoadout> & {
+              trinketId?: string | null;
+            };
+            return {
+              weaponId: rawLoadout.weaponId ?? null,
+              armorId: rawLoadout.armorId ?? null,
+              offhandId: rawLoadout.offhandId ?? null,
+              ringId: rawLoadout.ringId ?? null,
+              braceletId: rawLoadout.braceletId ?? null,
+              necklaceId: rawLoadout.necklaceId ?? rawLoadout.trinketId ?? null,
+            };
+          })(),
           endlessDepthUnlocked:
             typeof parsed.endlessDepthUnlocked === 'number' ? parsed.endlessDepthUnlocked : 1,
           dailySalesTrack: typeof parsed.dailySalesTrack === 'number' ? parsed.dailySalesTrack : 0,
@@ -2314,7 +2332,6 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         weaponId: state.playerLoadout.weaponId === action.gearId ? null : state.playerLoadout.weaponId,
         armorId: state.playerLoadout.armorId === action.gearId ? null : state.playerLoadout.armorId,
         offhandId: state.playerLoadout.offhandId === action.gearId ? null : state.playerLoadout.offhandId,
-        trinketId: state.playerLoadout.trinketId === action.gearId ? null : state.playerLoadout.trinketId,
         ringId: state.playerLoadout.ringId === action.gearId ? null : state.playerLoadout.ringId,
         braceletId: state.playerLoadout.braceletId === action.gearId ? null : state.playerLoadout.braceletId,
         necklaceId: state.playerLoadout.necklaceId === action.gearId ? null : state.playerLoadout.necklaceId,
@@ -2910,7 +2927,6 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         weaponId: state.playerLoadout.weaponId === gear.id ? null : state.playerLoadout.weaponId,
         armorId: state.playerLoadout.armorId === gear.id ? null : state.playerLoadout.armorId,
         offhandId: state.playerLoadout.offhandId === gear.id ? null : state.playerLoadout.offhandId,
-        trinketId: state.playerLoadout.trinketId === gear.id ? null : state.playerLoadout.trinketId,
         ringId: state.playerLoadout.ringId === gear.id ? null : state.playerLoadout.ringId,
         braceletId: state.playerLoadout.braceletId === gear.id ? null : state.playerLoadout.braceletId,
         necklaceId: state.playerLoadout.necklaceId === gear.id ? null : state.playerLoadout.necklaceId,
@@ -3153,7 +3169,6 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         weaponId: state.playerLoadout.weaponId === item.id ? null : state.playerLoadout.weaponId,
         armorId: state.playerLoadout.armorId === item.id ? null : state.playerLoadout.armorId,
         offhandId: state.playerLoadout.offhandId === item.id ? null : state.playerLoadout.offhandId,
-        trinketId: state.playerLoadout.trinketId === item.id ? null : state.playerLoadout.trinketId,
         ringId: state.playerLoadout.ringId === item.id ? null : state.playerLoadout.ringId,
         braceletId: state.playerLoadout.braceletId === item.id ? null : state.playerLoadout.braceletId,
         necklaceId: state.playerLoadout.necklaceId === item.id ? null : state.playerLoadout.necklaceId,

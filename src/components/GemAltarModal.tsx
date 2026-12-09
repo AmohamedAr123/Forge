@@ -251,10 +251,14 @@ export function GemAltarModal({ onClose }: GemAltarModalProps) {
                       >
                         <EquipmentSvg
                           typeId={item.typeId}
+                          blueprintId={item.blueprintId}
                           name={item.name}
                           silhouette={item.silhouette}
                           tier={item.tier}
                           slotColors={item.slotColors}
+                          slotMaterialIds={item.slotMaterialIds}
+                          qualityClass={item.qualityClass}
+                          socketedGems={item.socketedGems}
                           className="w-11 h-11 shrink-0"
                         />
                         <div className="min-w-0 flex-1">
@@ -301,10 +305,14 @@ export function GemAltarModal({ onClose }: GemAltarModalProps) {
                       <div className="flex items-center gap-3 min-w-0">
                         <EquipmentSvg
                           typeId={activeGear.typeId}
+                          blueprintId={activeGear.blueprintId}
                           name={activeGear.name}
                           silhouette={activeGear.silhouette}
                           tier={activeGear.tier}
                           slotColors={activeGear.slotColors}
+                          slotMaterialIds={activeGear.slotMaterialIds}
+                          qualityClass={activeGear.qualityClass}
+                          socketedGems={activeGear.socketedGems}
                           className="w-14 h-14 shrink-0"
                         />
                         <div className="min-w-0">

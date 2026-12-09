@@ -24,6 +24,7 @@ export type { VaultGearItem };
 
 export interface PurchasedGearItem {
   id: string;
+  blueprintId?: string;
   name: string;
   typeId: EquipmentTypeId;
   silhouette: string;
@@ -33,6 +34,8 @@ export interface PurchasedGearItem {
   attackOrDef: number;
   price: number;
   boughtDay: number;
+  slotMaterialIds?: string[];
+  slotColors?: string[];
 }
 
 type AppTab =
@@ -81,6 +84,7 @@ function AppShell() {
     );
     return buyGear({
       id: item.id,
+      blueprintId: item.blueprintId,
       name: item.name,
       typeId: item.typeId,
       silhouette: item.silhouette,
@@ -93,6 +97,8 @@ function AppShell() {
       maxDurability: synth.maxDurability,
       rpgStats: synth.rpgStats,
       emergedTraits: ['Town Armory Temper'],
+      slotMaterialIds: item.slotMaterialIds,
+      slotColors: item.slotColors,
       materialCost: Math.round(item.price * 0.65),
       estimatedValue: item.price,
       auctionEligible:

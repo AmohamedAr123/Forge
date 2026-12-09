@@ -79,7 +79,6 @@ function isPrimaryCompatible(role: WorkerRole, item: VaultGearItem): boolean {
   if (role === 'blacksmith') return item.typeId === 'forge_hammers';
   if (role === 'merchant') {
     return (
-      item.typeId === 'jewelry' ||
       item.typeId === 'rings' ||
       item.typeId === 'bracelets' ||
       item.typeId === 'necklaces' ||
@@ -195,7 +194,6 @@ export function NpcsWorldView() {
       weapon: get(state.playerLoadout.weaponId),
       armor: get(state.playerLoadout.armorId),
       offhand: get(state.playerLoadout.offhandId),
-      trinket: get(state.playerLoadout.trinketId),
       ring: get(state.playerLoadout.ringId),
       bracelet: get(state.playerLoadout.braceletId),
       necklace: get(state.playerLoadout.necklaceId),
@@ -269,7 +267,6 @@ export function NpcsWorldView() {
       loadoutItems.weapon,
       loadoutItems.offhand,
       loadoutItems.armor,
-      loadoutItems.trinket,
       loadoutItems.ring,
       loadoutItems.bracelet,
       loadoutItems.necklace,
@@ -1053,11 +1050,6 @@ export function NpcsWorldView() {
                     label: 'Shield / Arcane Orb',
                     filter: (g: VaultGearItem) =>
                       g.typeId === 'shields' || g.typeId === 'orbs',
-                  },
-                  {
-                    slot: 'trinketId' as keyof PlayerLoadout,
-                    label: 'Legacy Jewelry / Amulet',
-                    filter: (g: VaultGearItem) => g.typeId === 'jewelry',
                   },
                   {
                     slot: 'ringId' as keyof PlayerLoadout,

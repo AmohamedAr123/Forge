@@ -281,7 +281,6 @@ export function getRpgCategory(typeId: EquipmentTypeId): RpgItemStats['category'
   if (
     typeId === 'orbs' ||
     typeId === 'staves' ||
-    typeId === 'jewelry' ||
     typeId === 'rings' ||
     typeId === 'bracelets' ||
     typeId === 'necklaces'
@@ -383,7 +382,7 @@ export interface WorkshopLuckBreakdown {
 
 export function computeWorkshopLuck(params: {
   fame: number;
-  loadoutBonus: number; // from equipped weapons/armor/jewelry/trinket
+  loadoutBonus: number; // from equipped weapons/armor/rings/bracelets/necklaces
   displayBonus: number; // from Arcane Pedestals & showcased Epic+ gear
   guildBonus: number; // from Arcanum + Cartel standing
   quenchId?: string | null;

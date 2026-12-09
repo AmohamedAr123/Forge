@@ -141,7 +141,25 @@ const gltfCache = new Map<string, Promise<GLTF>>();
 const imageCache = new Map<string, Promise<HTMLImageElement>>();
 const textureCache = new Map<string, CachedEntry<THREE.Texture>>();
 const materialCache = new Map<string, CachedEntry<THREE.MeshStandardMaterial>>();
+const fallbackMaterialCache = new Map<string, THREE.MeshStandardMaterial>();
 const activeNpcs = new Set<ActiveNpcEntry>();
+
+let modularPartsAvailablePromise: Promise<boolean> | null = null;
+
+function hasModularPartsAssets(): Promise<boolean> {
+  if (!modularPartsAvailablePromise) {
+    modularPartsAvailablePromise = fetch(`${MODULAR_BASE_URL}Male_Peasant_Body.gltf`)
+      .then(async (res) => {
+        if (!res.ok) return false;
+        const ctype = (res.headers.get('content-type') || '').toLowerCase();
+        if (ctype.includes('text/html')) return false;
+        const snippet = (await res.text()).slice(0, 64).trimStart();
+        return snippet.startsWith('{');
+      })
+      .catch(() => false);
+  }
+  return modularPartsAvailablePromise;
+}
 
 const _templatePlaceholderMat = new THREE.MeshBasicMaterial();
 
@@ -933,6 +951,321 @@ function setBoneLocalX(driver: BoneDriver | undefined, localRx: number, localRz 
 }
 
 // Procedural head builders removed — real glTF heads, eyebrows, hair & beards load via /assets/Base_characters/
+const _upVec = new THREE.Vector3(0, 1, 0);
+
+interface FallbackThemeColors {
+  tunic: string;
+  trim: string;
+  pants: string;
+  boot: string;
+  metal: string;
+}
+
+const FALLBACK_THEME_PALETTES: Record<string, FallbackThemeColors> = {
+  original: { tunic: '#5C4E41', trim: '#8B623D', pants: '#2B2623', boot: '#1B1512', metal: '#94A3B8' },
+  nomad: { tunic: '#8A5A36', trim: '#C28B4E', pants: '#3A2E26', boot: '#241B15', metal: '#D4A359' },
+  blacksmith: { tunic: '#433834', trim: '#783F22', pants: '#222429', boot: '#181412', metal: '#7E8794' },
+  miner: { tunic: '#3B4252', trim: '#7A5434', pants: '#23262E', boot: '#191614', metal: '#8B95A5' },
+  merchant: { tunic: '#6D2E3A', trim: '#C89B4B', pants: '#2A2328', boot: '#1C1514', metal: '#EAB308' },
+  herbalist: { tunic: '#2D4F3E', trim: '#7A5D3E', pants: '#2B2922', boot: '#1D1813', metal: '#9CA3AF' },
+  nightwatch: { tunic: '#252E3D', trim: '#526075', pants: '#1A1E26', boot: '#121418', metal: '#94A3B8' },
+  vanguard: { tunic: '#7F2323', trim: '#B48845', pants: '#26272E', boot: '#181514', metal: '#CBD5E1' },
+  shadow_scout: { tunic: '#292A30', trim: '#4A463E', pants: '#1B1C20', boot: '#121215', metal: '#64748B' },
+  crimson: { tunic: '#75252B', trim: '#B88948', pants: '#272224', boot: '#191413', metal: '#D1D5DB' },
+  frost: { tunic: '#264362', trim: '#7A96B5', pants: '#222B38', boot: '#171C24', metal: '#CBD5E1' },
+  ranger_wild: { tunic: '#3A4D34', trim: '#7C5A38', pants: '#2D2820', boot: '#1D1712', metal: '#94A3B8' },
+};
+
+function getFallbackMaterial(
+  colorHex: string,
+  roughness: number,
+  metalness: number,
+  doubleSide = false
+): THREE.MeshStandardMaterial {
+  const key = `${colorHex}:${roughness}:${metalness}:${doubleSide ? '2' : '1'}`;
+  const existing = fallbackMaterialCache.get(key);
+  if (existing) return existing;
+  const mat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(colorHex),
+    roughness,
+    metalness,
+    side: doubleSide ? THREE.DoubleSide : THREE.FrontSide,
+  });
+  fallbackMaterialCache.set(key, mat);
+  return mat;
+}
+
+function attachBoneSpanMesh(
+  parentBone: THREE.Bone,
+  endWorldPos: THREE.Vector3,
+  rStart: number,
+  rEnd: number,
+  mat: THREE.Material,
+  opts: {
+    scaleX?: number;
+    scaleZ?: number;
+    extendStart?: number;
+    extendEnd?: number;
+    castShadow?: boolean;
+  } = {}
+): THREE.Mesh | null {
+  const {
+    scaleX = 1,
+    scaleZ = 1,
+    extendStart = 0,
+    extendEnd = 0,
+    castShadow = false,
+  } = opts;
+  const localEnd = parentBone.worldToLocal(endWorldPos.clone());
+  const rawLen = localEnd.length();
+  if (rawLen < 1e-4) return null;
+
+  const dir = localEnd.clone().divideScalar(rawLen);
+  const totalLen = Math.max(0.02, rawLen + extendStart + extendEnd);
+  const midDist = (rawLen + extendEnd - extendStart) * 0.5;
+
+  const geo = new THREE.CylinderGeometry(rEnd, rStart, totalLen, 10, 1, false);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.copy(dir).multiplyScalar(midDist);
+  mesh.quaternion.setFromUnitVectors(_upVec, dir);
+  if (scaleX !== 1 || scaleZ !== 1) {
+    mesh.scale.set(scaleX, 1, scaleZ);
+  }
+  mesh.userData.__isPrimaryShadowPart = castShadow;
+  parentBone.add(mesh);
+  return mesh;
+}
+
+function attachRiggedFallbackBody(
+  boneByName: Map<string, THREE.Bone>,
+  loadout: ModularNpcLoadout,
+  traits: NpcTraits,
+  isFemale: boolean,
+  hoodObjects: THREE.Object3D[]
+): void {
+  const pal = FALLBACK_THEME_PALETTES[loadout.themeId] ?? FALLBACK_THEME_PALETTES.original;
+  const isRanger = loadout.bodyStyle === 'ranger';
+  const tunicColor = new THREE.Color(pal.tunic)
+    .lerp(new THREE.Color(traits.outfitColor || pal.tunic), 0.25)
+    .getStyle();
+  const skinColor = getMatchedSkinColor(loadout.skinTintHex).getStyle();
+
+  const tunicMat = getFallbackMaterial(tunicColor, 0.82, 0.06);
+  const trimMat = getFallbackMaterial(pal.trim, 0.72, 0.14);
+  const pantsMat = getFallbackMaterial(pal.pants, 0.86, 0.04);
+  const bootMat = getFallbackMaterial(pal.boot, 0.65, 0.12);
+  const metalMat = getFallbackMaterial(pal.metal, 0.36, 0.78);
+  const skinMat = getFallbackMaterial(skinColor, 0.75, 0.04);
+
+  const wp = (name: string): THREE.Vector3 | null => {
+    const b = boneByName.get(name);
+    if (!b) return null;
+    const v = new THREE.Vector3();
+    b.getWorldPosition(v);
+    return v;
+  };
+
+  const pelvis = boneByName.get('pelvis');
+  const spine1 = boneByName.get('spine_01');
+  const spine2 = boneByName.get('spine_02');
+  const spine3 = boneByName.get('spine_03');
+  const neck = boneByName.get('neck_01');
+  const headBone = boneByName.get('Head');
+
+  const spine1Pos = wp('spine_01');
+  const spine2Pos = wp('spine_02');
+  const spine3Pos = wp('spine_03');
+  const neckPos = wp('neck_01');
+  const headPos = wp('Head');
+
+  const hipWidthScale = isFemale ? 1.06 : 1.0;
+  const chestWidthScale = isFemale ? 0.92 : 1.05;
+
+  // 1. Neck bridging collar into head base
+  if (neck && headPos) {
+    attachBoneSpanMesh(neck, headPos, 0.056, 0.052, skinMat, {
+      extendStart: 0.05,
+      extendEnd: 0.02,
+      castShadow: false,
+    });
+  }
+
+  // 2. Pelvis, belt & lower tunic skirt
+  if (pelvis && spine1Pos) {
+    attachBoneSpanMesh(pelvis, spine1Pos, 0.148 * hipWidthScale, 0.132, tunicMat, {
+      scaleZ: 0.74,
+      extendStart: 0.075,
+      extendEnd: 0.015,
+      castShadow: true,
+    });
+    const beltMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.144 * hipWidthScale, 0.148 * hipWidthScale, 0.048, 12),
+      trimMat
+    );
+    beltMesh.scale.set(1, 1, 0.78);
+    beltMesh.position.set(0, 0.07, 0.005);
+    beltMesh.userData.__isPrimaryShadowPart = true;
+    pelvis.add(beltMesh);
+
+    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.048, 0.026), metalMat);
+    buckle.position.set(0, 0.07, 0.112);
+    pelvis.add(buckle);
+  }
+
+  // 3. Lower & upper torso + chest plate/apron + collar
+  if (spine1 && spine2Pos) {
+    attachBoneSpanMesh(spine1, spine2Pos, 0.132, 0.144 * chestWidthScale, tunicMat, {
+      scaleZ: 0.72,
+      extendStart: 0.015,
+      extendEnd: 0.02,
+      castShadow: true,
+    });
+  }
+  if (spine2 && spine3Pos) {
+    attachBoneSpanMesh(spine2, spine3Pos, 0.144 * chestWidthScale, 0.162 * chestWidthScale, tunicMat, {
+      scaleZ: 0.74,
+      extendStart: 0.02,
+      extendEnd: 0.035,
+      castShadow: true,
+    });
+  }
+  if (spine3 && neckPos) {
+    attachBoneSpanMesh(spine3, neckPos, 0.16 * chestWidthScale, 0.088, isRanger ? trimMat : tunicMat, {
+      scaleZ: 0.7,
+      extendStart: 0.02,
+      extendEnd: -0.02,
+      castShadow: true,
+    });
+    // Shoulder yoke span
+    const yoke = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.068, 0.068, isFemale ? 0.30 : 0.38, 10),
+      isRanger ? trimMat : tunicMat
+    );
+    yoke.rotation.z = Math.PI / 2;
+    yoke.position.set(0, 0.115, -0.025);
+    yoke.scale.set(0.85, 1, 1.05);
+    yoke.userData.__isPrimaryShadowPart = true;
+    spine3.add(yoke);
+  }
+
+  // 4. Arms, pauldrons & hands
+  const buildArm = (side: 'l' | 'r') => {
+    const upper = boneByName.get(`upperarm_${side}`);
+    const lower = boneByName.get(`lowerarm_${side}`);
+    const hand = boneByName.get(`hand_${side}`);
+    const finger = boneByName.get(`middle_01_${side}`);
+    const lowerPos = wp(`lowerarm_${side}`);
+    const handPos = wp(`hand_${side}`);
+    const fingerPos = wp(`middle_01_${side}`);
+
+    const sleeveMat = loadout.armsStyle === 'ranger' ? trimMat : tunicMat;
+    const forearmMat = loadout.armsStyle === 'ranger' ? trimMat : skinMat;
+
+    if (upper && lowerPos) {
+      attachBoneSpanMesh(upper, lowerPos, 0.056, 0.044, sleeveMat, {
+        extendStart: 0.02,
+        extendEnd: 0.015,
+        castShadow: false,
+      });
+      const shoulderCap = new THREE.Mesh(
+        new THREE.SphereGeometry(loadout.hasPauldrons ? 0.072 : 0.054, 10, 8),
+        loadout.hasPauldrons ? metalMat : sleeveMat
+      );
+      shoulderCap.scale.set(1.05, 0.88, 1.05);
+      upper.add(shoulderCap);
+    }
+    if (lower && handPos) {
+      attachBoneSpanMesh(lower, handPos, 0.043, 0.033, forearmMat, {
+        extendStart: 0.015,
+        extendEnd: 0.01,
+        castShadow: false,
+      });
+    }
+    if (hand) {
+      if (fingerPos) {
+        attachBoneSpanMesh(hand, fingerPos, 0.032, 0.024, skinMat, {
+          scaleZ: 0.72,
+          extendStart: 0.01,
+          extendEnd: 0.045,
+          castShadow: false,
+        });
+      } else {
+        const fist = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 8), skinMat);
+        fist.position.set(0, 0.045, 0);
+        hand.add(fist);
+      }
+    }
+  };
+  buildArm('l');
+  buildArm('r');
+
+  // 5. Legs & medieval boots
+  const buildLeg = (side: 'l' | 'r') => {
+    const thigh = boneByName.get(`thigh_${side}`);
+    const calf = boneByName.get(`calf_${side}`);
+    const foot = boneByName.get(`foot_${side}`);
+    const calfPos = wp(`calf_${side}`);
+    const footPos = wp(`foot_${side}`);
+    const ballPos = wp(`ball_${side}`);
+
+    const legMat = loadout.legsStyle === 'ranger' ? trimMat : pantsMat;
+
+    if (thigh && calfPos) {
+      attachBoneSpanMesh(thigh, calfPos, 0.075, 0.056, legMat, {
+        extendStart: 0.035,
+        extendEnd: 0.02,
+        castShadow: true,
+      });
+    }
+    if (calf && footPos) {
+      attachBoneSpanMesh(calf, footPos, 0.055, 0.044, bootMat, {
+        extendStart: 0.015,
+        extendEnd: 0.01,
+        castShadow: true,
+      });
+      // Upper trouser knee overlap
+      const kneePos = calfPos ? calfPos.clone().lerp(footPos, 0.35) : footPos;
+      attachBoneSpanMesh(calf, kneePos, 0.058, 0.053, legMat, {
+        extendStart: 0.02,
+        extendEnd: 0.01,
+        castShadow: true,
+      });
+    }
+    if (foot && ballPos) {
+      attachBoneSpanMesh(foot, ballPos, 0.048, 0.042, bootMat, {
+        scaleX: 1.05,
+        scaleZ: 0.85,
+        extendStart: 0.038,
+        extendEnd: 0.042,
+        castShadow: true,
+      });
+    }
+  };
+  buildLeg('l');
+  buildLeg('r');
+
+  // 6. Optional cloth hood attached to Head bone
+  if (headBone) {
+    const hoodGroup = new THREE.Group();
+    const hoodDome = new THREE.Mesh(
+      new THREE.SphereGeometry(0.138, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.68),
+      tunicMat
+    );
+    hoodDome.position.set(0, 0.08, -0.028);
+    hoodDome.rotation.x = -0.32;
+    hoodDome.scale.set(1.02, 1.08, 1.18);
+    hoodGroup.add(hoodDome);
+
+    const hoodTail = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.18, 10), tunicMat);
+    hoodTail.position.set(0, 0.06, -0.145);
+    hoodTail.rotation.x = -1.25;
+    hoodGroup.add(hoodTail);
+
+    headBone.add(hoodGroup);
+    hoodObjects.push(hoodGroup);
+  }
+}
+
 
 function waitAnimationFrames(count: number, isCancelled: () => boolean): Promise<void> {
   if (count <= 0) return Promise.resolve();
@@ -1141,23 +1474,11 @@ export function buildShopCustomer3D(
 
   // Stagger async loading / hydration across frames when deferFrames > 0
   waitAnimationFrames(deferFrames, () => disposed)
-    .then(() => {
+    .then(async () => {
       if (disposed) return null;
-      return Promise.all([
-        loadGltfCached(paths.bodyUrl),
-        loadGltfCached(paths.armsUrl),
-        loadGltfCached(paths.legsUrl),
-        loadGltfCached(paths.feetUrl),
-        paths.hoodUrl ? loadGltfCached(paths.hoodUrl) : Promise.resolve(null),
-        paths.pauldronUrl ? loadGltfCached(paths.pauldronUrl) : Promise.resolve(null),
-        loadGltfCached(headConfig.headUrl),
-        loadGltfCached(headConfig.eyesAndEyebrowsUrl),
-        headConfig.hairUrl ? loadGltfCached(headConfig.hairUrl) : Promise.resolve(null),
-        headConfig.beardUrl ? loadGltfCached(headConfig.beardUrl) : Promise.resolve(null),
-      ]);
-    })
-    .then(async (loaded) => {
-      if (!loaded || disposed) return;
+      const useModularBody = await hasModularPartsAssets();
+      if (disposed) return null;
+
       const [
         bodyGltf,
         armsGltf,
@@ -1169,9 +1490,51 @@ export function buildShopCustomer3D(
         eyesAndEyebrowsGltf,
         hairGltf,
         beardGltf,
-      ] = loaded;
+      ] = await Promise.all([
+        useModularBody ? loadGltfCached(paths.bodyUrl) : Promise.resolve(null),
+        useModularBody ? loadGltfCached(paths.armsUrl) : Promise.resolve(null),
+        useModularBody ? loadGltfCached(paths.legsUrl) : Promise.resolve(null),
+        useModularBody ? loadGltfCached(paths.feetUrl) : Promise.resolve(null),
+        useModularBody && paths.hoodUrl ? loadGltfCached(paths.hoodUrl) : Promise.resolve(null),
+        useModularBody && paths.pauldronUrl ? loadGltfCached(paths.pauldronUrl) : Promise.resolve(null),
+        loadGltfCached(headConfig.headUrl),
+        loadGltfCached(headConfig.eyesAndEyebrowsUrl),
+        headConfig.hairUrl ? loadGltfCached(headConfig.hairUrl) : Promise.resolve(null),
+        headConfig.beardUrl ? loadGltfCached(headConfig.beardUrl) : Promise.resolve(null),
+      ]);
 
-      const bodyScene = SkeletonUtils.clone(bodyGltf.scene);
+      return {
+        useModularBody,
+        bodyGltf,
+        armsGltf,
+        legsGltf,
+        feetGltf,
+        hoodGltf,
+        pauldronGltf,
+        headGltf,
+        eyesAndEyebrowsGltf,
+        hairGltf,
+        beardGltf,
+      };
+    })
+    .then(async (loaded) => {
+      if (!loaded || disposed) return;
+      const {
+        useModularBody,
+        bodyGltf,
+        armsGltf,
+        legsGltf,
+        feetGltf,
+        hoodGltf,
+        pauldronGltf,
+        headGltf,
+        eyesAndEyebrowsGltf,
+        hairGltf,
+        beardGltf,
+      } = loaded;
+
+      const rootTemplate = bodyGltf ?? headGltf;
+      const bodyScene = SkeletonUtils.clone(rootTemplate.scene);
       bodyScene.updateMatrixWorld(true);
 
       const boneByName = new Map<string, THREE.Bone>();
@@ -1294,12 +1657,16 @@ export function buildShopCustomer3D(
         }
       };
 
-      attachModularPart(armsGltf);
-      attachModularPart(legsGltf, { castShadowPart: true });
-      attachModularPart(feetGltf);
-      attachModularPart(hoodGltf, { isHood: true });
-      attachModularPart(pauldronGltf);
-      attachModularPart(headGltf);
+      if (useModularBody && bodyGltf) {
+        attachModularPart(armsGltf);
+        attachModularPart(legsGltf, { castShadowPart: true });
+        attachModularPart(feetGltf);
+        attachModularPart(hoodGltf, { isHood: true });
+        attachModularPart(pauldronGltf);
+        attachModularPart(headGltf);
+      } else {
+        attachRiggedFallbackBody(boneByName, loadout, traits, isFemale, hoodObjects);
+      }
       attachModularPart(eyesAndEyebrowsGltf, { isFaceDetail: true });
       attachModularPart(hairGltf, { scaleXZ: loadout.hasHood ? 0.95 : 1 });
       attachModularPart(beardGltf);

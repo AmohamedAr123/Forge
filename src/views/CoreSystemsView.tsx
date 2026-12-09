@@ -81,7 +81,7 @@ export function CoreSystemsView({ onNavigate }: CoreSystemsViewProps) {
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {[
           { label: 'Craftable Equipment Types', value: String(EQUIPMENT_TYPES.length), sub: 'Weapons, Armor, Tools & Gem Accessories' },
-          { label: 'Unique Named Blueprints', value: ALL_BLUEPRINTS.length.toLocaleString(), sub: `${STARTER_BLUEPRINTS.length} starters + 24 researchable trees` },
+          { label: 'Unique Named Blueprints', value: ALL_BLUEPRINTS.length.toLocaleString(), sub: `${STARTER_BLUEPRINTS.length} starters + 23 researchable trees` },
           { label: 'Quality & Gem Tiers', value: '8 + Lv IV', sub: 'Common–Mysterious · Veteran+ 2–6 Gem Slots' },
           { label: 'Modular NPC Portrait Parts', value: String(TOTAL_NPC_MODULAR_PARTS), sub: 'Faces, helms, outfits, scars & props' },
         ].map((kpi) => (

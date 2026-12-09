@@ -48,7 +48,7 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'Forging & Risk',
     shortTag: 'Main > Type > Blueprint',
     definition:
-      'Your smithing mastery grows across three independent tracks with escalating leveling difficulty: Main Level (global forge intuition, hardest to level, cap 200), Type Level (24 separate weapon, armor, accessory, pickaxe, and tool tracks, medium difficulty, cap 200), and Blueprint Level (muscle memory on one pattern, fastest to level, cap 150). Every level-up also grants Research Experience Points (RP) scaled by difficulty: Main +12 RP, Type +5 RP, and Blueprint +2 RP.',
+      'Your smithing mastery grows across three independent tracks with escalating leveling difficulty: Main Level (global forge intuition, hardest to level, cap 200), Type Level (23 separate weapon, armor, accessory, pickaxe, and tool tracks, medium difficulty, cap 200), and Blueprint Level (muscle memory on one pattern, fastest to level, cap 150). Every level-up also grants Research Experience Points (RP) scaled by difficulty: Main +12 RP, Type +5 RP, and Blueprint +2 RP.',
     formulaOrRule:
       'XP Req Next Lv: Main (120+24×Lv) > Type (45+11×Lv) > Blueprint (16+5×Lv) · Level-Up Grant: +12 / +5 / +2 RP.',
     relatedTerms: ['Readiness Delta', 'Research Workstation, Queue & Tech Tree', 'Ruined / Slag'],
@@ -145,9 +145,9 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     id: 'dict_research',
     term: 'Research Workstation, Queue & Tech Tree',
     category: 'Forging & Risk',
-    shortTag: '24 Branches × Gold & RP',
+    shortTag: '23 Branches × Gold & RP',
     definition:
-      'You begin with 5 Starter Blueprints and unlock the full blueprint tree across 24 equipment branches (including Veteran+ Rings, Bracelets & Necklaces) through the Research Workstation Tech Tree (3D Drafting Desk or Blueprints view). Non-starter nodes require Main/Type Levels, parent Rare+/Epic+ mastery, Gold, and Research Experience Points (RP: 4 RP Apprentice → 42 RP Mythic) earned by leveling up. Effort advances day-by-day without instant time-skips.',
+      'You begin with 5 Starter Blueprints and unlock the full blueprint tree across 23 equipment branches (including Veteran+ Rings, Bracelets & Necklaces) through the Research Workstation Tech Tree (3D Drafting Desk or Blueprints view). Non-starter nodes require Main/Type Levels, parent Rare+/Epic+ mastery, Gold, and Research Experience Points (RP: 4 RP Apprentice → 42 RP Mythic) earned by leveling up. Effort advances day-by-day without instant time-skips.',
     formulaOrRule:
       'Effort/Day = (18 × DeskFocus) + Blacksmith Effort + (Arcanum × 0.2) · Cancel refunds 50% Gold & RP (Active) / 80% (Queued).',
     relatedTerms: ['Three-Tier Experience & Research Exp Points (RP)', 'Workshop Floor Layout', 'Daily Upkeep'],
@@ -320,7 +320,7 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'Combat & Weight',
     shortTag: '3 Equippable Accessory Slots',
     definition:
-      'Rings, Bracelets, and Necklaces are dedicated stat-customization vessels whose blueprints begin strictly at Veteran tier (2 gem slots), ascending through Master (4 slots) and Mythic (6 slots). When forged, they roll minimal innate baseline stats (3–16 Magic Power) so their true power comes from socketing Enchantment Gems at the Gemcutting Altar. You can wear a Ring, Bracelet, and Necklace simultaneously in your 7-slot Player Loadout.',
+      'Rings, Bracelets, and Necklaces are dedicated stat-customization vessels whose blueprints begin strictly at Veteran tier (2 gem slots), ascending through Master (4 slots) and Mythic (6 slots). When forged, they roll minimal innate baseline stats (3–16 Magic Power) so their true power comes from socketing Enchantment Gems at the Gemcutting Altar. You can wear a Ring, Bracelet, and Necklace simultaneously in your 6-slot Player Loadout.',
     formulaOrRule:
       'Unlocked at Veteran/Master/Mythic only · Equip Ring + Bracelet + Necklace together for Solo Biomes, Forge Luck & Combat Power.',
     relatedTerms: ['Enchantment Gems (Lv I–IV) & Gemcutting Altar', 'Player Loadout, 16 Biomes & Biome Travel Store', 'Luck & Quality Breakthroughs'],
@@ -329,11 +329,11 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     id: 'dict_personal_combat',
     term: 'Player Loadout, 16 Biomes & Biome Travel Store',
     category: 'Combat & Weight',
-    shortTag: '7 Gear Slots · Wayfarer Portal',
+    shortTag: '6 Gear Slots · Wayfarer Portal',
     definition:
-      'Equip your forged Weapon/Staff, Body Armor, Offhand, Legacy Trinket, plus Ring, Bracelet, and Necklace across 7 Player Loadout slots and visit the Wayfarer’s Biome Travel Gate ([J] or Town Plaza South-East) to raid all 16 Biomes (Guild Lv 1–44+). Slaying biome mobs and bosses awards Materials (across 6 Purity grades), Gold, Fame, Main XP, and scarce Lv I–IV Enchantment Gems.',
+      'Equip your forged Weapon/Staff, Body Armor, Offhand, plus Ring, Bracelet, and Necklace across 6 Player Loadout slots and visit the Wayfarer’s Biome Travel Gate ([J] or Town Plaza South-East) to raid all 16 Biomes (Guild Lv 1–44+). Slaying biome mobs and bosses awards Materials (across 6 Purity grades), Gold, Fame, Main XP, and scarce Lv I–IV Enchantment Gems.',
     formulaOrRule:
-      '7 Loadout Slots contribute Atk/Mag, Def, Armor Pen, Mining Power & Rare Drop % · Bosses have boosted Lv II–IV Gem drop weights.',
+      '6 Loadout Slots contribute Atk/Mag, Def, Armor Pen, Mining Power & Rare Drop % · Bosses have boosted Lv II–IV Gem drop weights.',
     relatedTerms: ['Rings, Bracelets & Necklaces (Veteran+ Gem Vessels)', 'Enchantment Gems (Lv I–IV) & Gemcutting Altar', 'Paid Worker Expeditions'],
   },
 

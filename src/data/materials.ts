@@ -2105,7 +2105,7 @@ export const EQUIPMENT_SETS: EquipmentSet[] = [
     name: 'Astral Sovereign Focus',
     theme: 'Orb & Staff Elemental Amplification',
     pieceCount: 4,
-    includedTypes: ['orbs', 'staves', 'light_armor', 'jewelry'],
+    includedTypes: ['orbs', 'staves', 'light_armor', 'rings', 'necklaces'],
     combatBonuses: [
       { threshold: '2 Pieces', effect: '+25% Elemental Trait Trigger Chance across all gear' },
       { threshold: '4 Pieces', effect: 'Orb resonance doubles Staff spell potency & restores Mana per turn' },
@@ -2118,7 +2118,7 @@ export const EQUIPMENT_SETS: EquipmentSet[] = [
     name: "Grand Artificer's Harness",
     theme: 'Workshop Supremacy & Employee Aura',
     pieceCount: 3,
-    includedTypes: ['forge_hammers', 'gauntlets', 'jewelry'],
+    includedTypes: ['forge_hammers', 'gauntlets', 'bracelets'],
     combatBonuses: [
       { threshold: '2 Pieces', effect: '+18% Forge Rhythm Sweet-Spot & -10% Slag Risk' },
       { threshold: '3 Pieces', effect: '+12% Rare-to-Mysterious Resonance & boosts nearby Blacksmith staff XP' },

@@ -83,6 +83,7 @@ import {
   type CoreStationId,
 } from '../data/shopFurnitureCatalog';
 import { getGuildXpProgress } from '../engine/expeditionEngine';
+import { getDefaultSlotMaterialsForBlueprint } from '../utils/blueprintRegions';
 import {
   ALL_PURITY_IDS,
   computeGatheredPurityDistribution,
@@ -482,8 +483,13 @@ export function FirstPersonShopView({
       const baseVal = Math.round((55 + bp.difficulty * 8) * valueMult * 1.12);
       const weightKg = Number((bp.baseVolume * (0.95 + (i % 3) * 0.12)).toFixed(2));
       const power = Math.round(((bp.basePowerMin + bp.basePowerMax) / 2) * breakthrough);
+      const defaultMats = getDefaultSlotMaterialsForBlueprint(bp, day + i);
+      const defaultColors = defaultMats.map(
+        (id) => MATERIALS.find((m) => m.id === id)?.colorHex ?? '#94A3B8'
+      );
       return {
         id: `store_gear_${day}_${bp.id}_${i}`,
+        blueprintId: bp.id,
         name: `${qClass} ${bp.name}`,
         typeId: bp.typeId,
         silhouette: bp.silhouette,
@@ -492,6 +498,8 @@ export function FirstPersonShopView({
         weightKg,
         attackOrDef: power,
         price: baseVal,
+        slotMaterialIds: defaultMats,
+        slotColors: defaultColors,
       };
     });
   }, [day]);
@@ -1660,9 +1668,13 @@ export function FirstPersonShopView({
                       <div className="flex items-center gap-3 min-w-0">
                         <EquipmentSvg
                           typeId={item.typeId}
+                          blueprintId={item.blueprintId}
                           name={item.name}
                           silhouette={item.silhouette}
                           tier={item.tier}
+                          slotColors={item.slotColors}
+                          slotMaterialIds={item.slotMaterialIds}
+                          qualityClass={item.qualityClass}
                           className="w-14 h-14"
                         />
                         <div className="min-w-0">
@@ -1797,10 +1809,14 @@ export function FirstPersonShopView({
                               <div className="flex items-start gap-3">
                                 <EquipmentSvg
                                   typeId={g.typeId}
+                                  blueprintId={g.blueprintId}
                                   name={g.name}
                                   silhouette={g.silhouette}
                                   tier={g.tier}
                                   slotColors={g.slotColors}
+                                  slotMaterialIds={g.slotMaterialIds}
+                                  qualityClass={g.qualityClass}
+                                  socketedGems={g.socketedGems}
                                   className="w-12 h-12 shrink-0"
                                 />
                                 <div className="min-w-0 flex-1">
@@ -2857,10 +2873,14 @@ export function FirstPersonShopView({
                       <div className="flex items-center gap-3 rounded bg-[#0D1017] p-2.5">
                         <EquipmentSvg
                           typeId={currentGear.typeId}
+                          blueprintId={currentGear.blueprintId}
                           name={currentGear.name}
                           silhouette={currentGear.silhouette}
                           tier={currentGear.tier}
                           slotColors={currentGear.slotColors}
+                          slotMaterialIds={currentGear.slotMaterialIds}
+                          qualityClass={currentGear.qualityClass}
+                          socketedGems={currentGear.socketedGems}
                           className="w-11 h-11 shrink-0"
                         />
                         <div className="min-w-0">
@@ -3075,7 +3095,6 @@ export function FirstPersonShopView({
         const equippedWeapon = vaultGear.find((g) => g.id === state.playerLoadout.weaponId) ?? null;
         const equippedOffhand = vaultGear.find((g) => g.id === state.playerLoadout.offhandId) ?? null;
         const equippedArmor = vaultGear.find((g) => g.id === state.playerLoadout.armorId) ?? null;
-        const equippedTrinket = vaultGear.find((g) => g.id === state.playerLoadout.trinketId) ?? null;
         const equippedRing = vaultGear.find((g) => g.id === state.playerLoadout.ringId) ?? null;
         const equippedBracelet = vaultGear.find((g) => g.id === state.playerLoadout.braceletId) ?? null;
         const equippedNecklace = vaultGear.find((g) => g.id === state.playerLoadout.necklaceId) ?? null;
@@ -3083,15 +3102,13 @@ export function FirstPersonShopView({
           vaultGear.find(
             (g) =>
               g.typeId === 'pickaxes' &&
-              (g.id === state.playerLoadout.weaponId ||
-                g.id === state.playerLoadout.offhandId ||
-                g.id === state.playerLoadout.trinketId)
+              (g.id === state.playerLoadout.weaponId || g.id === state.playerLoadout.offhandId)
           ) ??
           vaultGear
             .filter((g) => g.typeId === 'pickaxes')
             .sort((a, b) => (b.rpgStats.miningPower ?? b.power) - (a.rpgStats.miningPower ?? a.power))[0] ??
           null;
-        const accessoryList = [equippedTrinket, equippedRing, equippedBracelet, equippedNecklace].filter(
+        const accessoryList = [equippedRing, equippedBracelet, equippedNecklace].filter(
           (g): g is VaultGearItem => g !== null && g.durability > 0
         );
         const accAttack = accessoryList.reduce(

@@ -210,7 +210,6 @@ function buildMiniCraftedGearMesh(
   if (
     t === 'orbs' ||
     t === 'staves' ||
-    t === 'jewelry' ||
     t === 'rings' ||
     t === 'bracelets' ||
     t === 'necklaces'
@@ -234,7 +233,7 @@ function buildMiniCraftedGearMesh(
       const gem = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.045, 0)), accentMat);
       gem.position.set(0, 0.13, 0.12);
       g.add(cuff, gem);
-    } else if (t === 'jewelry' || t === 'necklaces') {
+    } else if (t === 'necklaces') {
       const ring = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.125, 0.022, 8, 18)), mats.brassMat);
       ring.position.y = 0.16;
       ring.rotation.x = Math.PI / 3;

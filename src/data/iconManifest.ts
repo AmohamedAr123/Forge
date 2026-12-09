@@ -206,14 +206,6 @@ export const BLUEPRINT_ICON_FILES: Record<EquipmentTypeId, readonly string[]> = 
     'paladin_greathelm.png',
     'visored_sallet.png',
   ],
-  jewelry: [
-    'arcanum_rune_medallion.png',
-    'bloodstone_chain_amulet.png',
-    'copper_signet_ring.png',
-    'guild_core_brooch.png',
-    'mysterious_relic_talisman.png',
-    'sovereign_crown_circlet.png',
-  ],
   rings: [
     'copper_signet_ring.png',
     'sovereign_crown_circlet.png',
@@ -350,7 +342,6 @@ const DEFAULT_BLUEPRINT_FILE: Record<EquipmentTypeId, string> = {
   gauntlets: 'vanguard_plate_gauntlets.png',
   greaves: 'heavy_sabaton_greaves.png',
   cloaks: 'royal_banner_cape.png',
-  jewelry: 'sovereign_crown_circlet.png',
   rings: 'copper_signet_ring.png',
   bracelets: 'guild_core_brooch.png',
   necklaces: 'arcanum_rune_medallion.png',

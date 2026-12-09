@@ -249,7 +249,7 @@ export function ResearchTechTree({
         )}
       </div>
 
-      {/* Equipment Branch Selector (24 Tech Branches) */}
+      {/* Equipment Branch Selector (23 Tech Branches) */}
       <div className="flex gap-1.5 overflow-x-auto pb-1">
         {EQUIPMENT_TYPES.map((t) => {
           const cnt = branchCounts[t.id] ?? { total: 8, unlocked: 0 };

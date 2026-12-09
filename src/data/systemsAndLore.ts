@@ -946,7 +946,6 @@ export const DYNAMIC_MARKET_EVENTS: MarketEventSpec[] = [
     sellTypeMultipliers: {
       orbs: 1.55,
       staves: 1.5,
-      jewelry: 1.45,
       rings: 1.5,
       bracelets: 1.5,
       necklaces: 1.5,
@@ -1169,7 +1168,7 @@ export const GUILD_CONTRACTS: GuildContractSpec[] = [
     id: 'gc_arcanum_focus',
     guildId: 'crimson_arcanum',
     title: 'Lightweight Arcane Conduit Calibration',
-    requiredTypeIds: ['orbs', 'staves', 'jewelry', 'rings', 'bracelets', 'necklaces'],
+    requiredTypeIds: ['orbs', 'staves', 'rings', 'bracelets', 'necklaces'],
     minQualityTier: 3, // Rare+
     maxWeightKg: 1.8,
     rewardGold: 380,
