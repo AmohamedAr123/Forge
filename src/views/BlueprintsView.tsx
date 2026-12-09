@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { EquipmentSvg } from '../components/EquipmentSvg';
 import { ResearchTechTree } from '../components/ResearchTechTree';
+import { SkillsTechTree } from '../components/SkillsTechTree';
 import {
   checkBlueprintResearchPrereqs,
   useGameState,
@@ -49,6 +50,8 @@ export function BlueprintsView({
   const {
     state,
     synergies,
+    skillBonuses,
+    maxResearchQueueSlots,
     dailyResearchEffortPerDay,
     dailyWageTotal,
     dailyHearthUpkeep,
@@ -56,7 +59,7 @@ export function BlueprintsView({
     cancelResearch,
     advanceDay,
   } = useGameState();
-  const [viewMode, setViewMode] = useState<'tree' | 'catalog'>(() =>
+  const [viewMode, setViewMode] = useState<'tree' | 'catalog' | 'skills'>(() =>
     initialBlueprintId ? 'catalog' : 'tree'
   );
   const [selectedType, setSelectedType] = useState<'all' | EquipmentTypeId>('all');
@@ -127,18 +130,24 @@ export function BlueprintsView({
     ? EQUIPMENT_SETS.find((s) => s.id === selectedBlueprint.setId) ?? null
     : null;
 
-  // Spatial synergy modifier from quiet Drafting Desks in 3D Floor Planner
+  // Spatial synergy modifier from quiet Drafting Desks + Scholar skill discounts
   const focusScale = Math.max(0.65, Math.min(1.25, 1 - synergies.researchBonusPct / 150));
+  const goldSkillMult = Math.max(0.5, 1 - skillBonuses.researchGoldDiscountPct / 100);
+  const durationMult = Math.max(0.45, 1 - skillBonuses.researchDurationReductionPct / 100);
   const adjustedResearchGold = selectedBlueprint.isStarter
     ? 0
-    : Math.max(5, Math.round(selectedBlueprint.researchCost.gold * focusScale));
+    : Math.max(5, Math.round(selectedBlueprint.researchCost.gold * focusScale * goldSkillMult));
+  const effRequiredEffort = selectedBlueprint.isStarter
+    ? 0
+    : Math.max(8, Math.round(selectedBlueprint.researchCost.effort * durationMult));
   const estimatedResearchDays = selectedBlueprint.isStarter
     ? 0
-    : Math.max(1, Math.ceil(selectedBlueprint.researchCost.effort / dailyResearchEffortPerDay));
+    : Math.max(1, Math.ceil(effRequiredEffort / dailyResearchEffortPerDay));
 
   const isSelectedUnlocked = unlockedIdSet.has(selectedBlueprint.id);
   const isActivelyResearching = state.activeResearch?.blueprintId === selectedBlueprint.id;
   const isQueuedForResearch = state.researchQueue.some((q) => q.blueprintId === selectedBlueprint.id);
+  const queueFull = Boolean(state.activeResearch && state.researchQueue.length >= maxResearchQueueSlots);
   const prereqStatus = checkBlueprintResearchPrereqs(selectedBlueprint, state);
   const prereqName = selectedBlueprint.researchCost.prerequisiteName;
   const prereqMet = prereqStatus.ok;
@@ -163,7 +172,7 @@ export function BlueprintsView({
             <span>
               {EQUIPMENT_TYPES.length} Craftable Types · {ALL_BLUEPRINTS.length.toLocaleString()}{' '}
               Total · {state.unlockedBlueprintIds.length} Unlocked ·{' '}
-              <span className="text-fuchsia-300">{state.xp.researchPoints} RP</span>
+              <span className="text-fuchsia-300 tabular-nums">{state.xp.researchPoints} SP</span>
             </span>
           </div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#F3EFE6]">
@@ -173,26 +182,37 @@ export function BlueprintsView({
             Each hand-crafted pattern has distinct slot sockets, stat ceilings, and Max Quality caps.
             Research progresses day-by-day using your{' '}
             <strong className="text-amber-300 font-mono">{dailyResearchEffortPerDay} Effort/Day</strong>{' '}
-            (quiet Drafting Desks, hired Blacksmiths, and Crimson Arcanum standing) once experience and parent mastery prerequisites are met.
+            (quiet Drafting Desks, hired Blacksmiths, and Crimson Arcanum standing) once experience, Skill Points (SP), and parent mastery prerequisites are met.
           </p>
         </div>
 
         <div className="flex flex-col items-start lg:items-end gap-3 shrink-0">
-          <div className="inline-flex items-center gap-1 rounded-lg border border-slate-400/20 bg-[#0D1017] p-1">
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-slate-400/20 bg-[#0D1017] p-1">
             <button
               onClick={() => setViewMode('tree')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-md text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
                 viewMode === 'tree'
                   ? 'bg-sky-500 text-[#0B0D11]'
                   : 'text-stone-300 hover:text-stone-100'
               }`}
             >
               <FlaskConical className="w-3.5 h-3.5" />
-              <span>Research Tech Tree</span>
+              <span>Blueprint Tech Tree</span>
+            </button>
+            <button
+              onClick={() => setViewMode('skills')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-md text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+                viewMode === 'skills'
+                  ? 'bg-fuchsia-400 text-[#0B0D11]'
+                  : 'text-stone-300 hover:text-stone-100'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Skill Tree (88 Nodes)</span>
             </button>
             <button
               onClick={() => setViewMode('catalog')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-md text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
                 viewMode === 'catalog'
                   ? 'bg-amber-500 text-[#0B0D11]'
                   : 'text-stone-300 hover:text-stone-100'
@@ -230,6 +250,8 @@ export function BlueprintsView({
           initialTypeId={selectedType === 'all' ? 'longswords' : selectedType}
           onSendToForge={onSendToSimulator}
         />
+      ) : viewMode === 'skills' ? (
+        <SkillsTechTree />
       ) : (
         <>
           {/* Active Time-Based Research Queue Bar */}
@@ -276,7 +298,7 @@ export function BlueprintsView({
                   </div>
                   {state.researchQueue.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] text-stone-400">
-                      <span>Queued:</span>
+                      <span>Queued ({state.researchQueue.length}/{maxResearchQueueSlots}):</span>
                       {state.researchQueue.map((q) => (
                         <span
                           key={q.blueprintId}
@@ -688,8 +710,8 @@ export function BlueprintsView({
           <div className="space-y-2.5 pt-2 border-t border-slate-400/15">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-stone-200">Research &amp; Unlock Rules</span>
-              <span className="font-mono text-amber-300">
-                {state.gold}g · <span className="text-fuchsia-300">{state.xp.researchPoints} RP</span>
+              <span className="font-mono text-amber-300 tabular-nums">
+                {state.gold}g · <span className="text-fuchsia-300">{state.xp.researchPoints} SP</span>
               </span>
             </div>
             {selectedBlueprint.isStarter ? (
@@ -702,7 +724,14 @@ export function BlueprintsView({
               <div className="space-y-1.5 text-xs text-stone-300">
                 <div className="flex justify-between">
                   <span className="text-stone-400">Research Effort</span>
-                  <span className="font-mono tabular-nums">{selectedBlueprint.researchCost.effort} pts</span>
+                  <span className="font-mono tabular-nums">
+                    {effRequiredEffort} pts
+                    {effRequiredEffort !== selectedBlueprint.researchCost.effort && (
+                      <span className="text-stone-500 line-through ml-1">
+                        {selectedBlueprint.researchCost.effort}
+                      </span>
+                    )}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-stone-400">Study Duration</span>
@@ -722,13 +751,13 @@ export function BlueprintsView({
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-stone-400">Research Experience Points</span>
+                  <span className="text-stone-400">Skill Points (SP)</span>
                   <span
                     className={`font-mono tabular-nums ${
                       prereqStatus.researchXpOk ? 'text-fuchsia-300' : 'text-rose-400'
                     }`}
                   >
-                    {prereqStatus.requiredResearchXp} RP (Have {prereqStatus.currentResearchXp} RP)
+                    {prereqStatus.requiredResearchXp} SP (Have {prereqStatus.currentResearchXp} SP)
                   </span>
                 </div>
                 {prereqName && (
@@ -787,6 +816,7 @@ export function BlueprintsView({
                   !prereqMet ||
                   isActivelyResearching ||
                   isQueuedForResearch ||
+                  queueFull ||
                   state.gold < adjustedResearchGold ||
                   state.xp.researchPoints < prereqStatus.requiredResearchXp
                 }
@@ -798,9 +828,11 @@ export function BlueprintsView({
                     ? 'Currently Researching...'
                     : isQueuedForResearch
                     ? 'In Research Queue'
+                    : queueFull
+                    ? `Queue Full (${state.researchQueue.length}/${maxResearchQueueSlots})`
                     : !prereqMet
                     ? 'Prerequisites Unmet'
-                    : `${state.activeResearch ? 'Queue Research' : 'Start Research'} (${adjustedResearchGold}g + ${prereqStatus.requiredResearchXp} RP · ~${estimatedResearchDays}d)`}
+                    : `${state.activeResearch ? 'Queue Research' : 'Start Research'} (${adjustedResearchGold}g + ${prereqStatus.requiredResearchXp} SP · ~${estimatedResearchDays}d)`}
                 </span>
               </button>
             )}

@@ -1,4 +1,5 @@
 import { PURITY_TIERS, QUALITY_CLASSES, RISK_MODIFIERS } from '../data/systemsAndLore';
+import type { AggregatedSkillBonuses } from '../data/skillsTree';
 import type {
   AlloyRecipe,
   Blueprint,
@@ -48,6 +49,7 @@ export interface ForgeSimInputs {
   activeRiskIds: string[];
   executionSkill: number; // 0 to 100 simulated heat & hammer timing
   luck: number; // 0 to 100 fortune governing rare-to-mysterious breakthroughs
+  skillBonuses?: Partial<AggregatedSkillBonuses>;
 }
 
 export interface QualityClassForecast {
@@ -1052,8 +1054,12 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
   const mainNorm = Math.min(200, Math.max(0, mainXp)) / 200;
   const typeNorm = Math.min(200, Math.max(0, typeXp)) / 200;
   const bpNorm = Math.min(150, Math.max(0, blueprintXp)) / 150;
+  const sb = input.skillBonuses;
   const luckScore = Math.max(0, Math.min(100, Math.round(input.luck ?? 20)));
-  const executionSkill = Math.max(10, Math.min(100, input.executionSkill));
+  const executionSkill = Math.max(
+    10,
+    Math.min(100, input.executionSkill + (sb?.executionBonusPct ?? 0))
+  );
 
   const effectiveReadiness =
     mainXp * 0.36 +
@@ -1070,16 +1076,16 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
   const difficultyGuidance: string[] = [];
   let bandSlagDelta = 0;
   let bandPowerMult = 1.0;
-  let heatToleranceGrace = 8;
+  let heatToleranceGrace = 8 + (sb?.heatToleranceBonus ?? 0);
 
   if (band === 'Beginner') {
-    heatToleranceGrace = 18;
+    heatToleranceGrace = 18 + (sb?.heatToleranceBonus ?? 0);
     bandSlagDelta = -7; // forgiving slag buildup
     difficultyGuidance.push(
       'Beginner Forging (Diff 5–25): Wide heat tolerance (+18° grace), low Slag risk, forgiving low Main XP.'
     );
   } else if (band === 'Intermediate') {
-    heatToleranceGrace = 8;
+    heatToleranceGrace = 8 + (sb?.heatToleranceBonus ?? 0);
     const hasOptimalQuench =
       quench?.id === 'tempering_oil' ||
       quench?.id === 'glacial_amber' ||
@@ -1102,7 +1108,7 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
       difficultyGuidance.push('Intermediate Mastery Met: Optimal Quench & Type XP stabilizing edge geometry.');
     }
   } else if (band === 'Veteran') {
-    heatToleranceGrace = 5;
+    heatToleranceGrace = 5 + (sb?.heatToleranceBonus ?? 0);
     const strongFlux = flux?.id === 'borax_flux' || flux?.id === 'nether_sulfur';
     if (!strongFlux) {
       bandSlagDelta += 16;
@@ -1119,7 +1125,7 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     }
   } else {
     // Master & Mythic
-    heatToleranceGrace = 2;
+    heatToleranceGrace = 2 + (sb?.heatToleranceBonus ?? 0);
     const highEndQuench = quench?.id === 'glacial_amber' || quench?.id === 'star_tallow';
     if (!highEndQuench) {
       bandSlagDelta += 18;
@@ -1176,18 +1182,20 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     heatSyn * 0.25 -
     adjustedReadinessForSlag * 0.42 -
     hammerTier * 1.4 -
-    staffQualityBonus * 0.28;
+    staffQualityBonus * 0.28 -
+    (sb?.slagRiskReductionPct ?? 0);
 
   const slagRiskPercent = Math.max(2, Math.min(92, Math.round(rawSlagRisk)));
 
-  // Apply statProfile & hard Stat Ceilings
+  // Apply statProfile & hard Stat Ceilings (Branch I Anvil & Temper power & weight skills)
   const statCeilingValue = blueprint.statCeilings.primaryStatMax;
   const spatialPowerBoost = heatSyn * 0.004 + temperSyn * 0.004;
+  const skillPowerMult = 1 + (sb?.forgePowerPct ?? 0) / 100;
   const rawPowerMin = Math.round(
-    blueprint.basePowerMin * normalizedStatFactor * 0.86 * bandPowerMult * (1 + spatialPowerBoost * 0.5)
+    blueprint.basePowerMin * normalizedStatFactor * 0.86 * bandPowerMult * skillPowerMult * (1 + spatialPowerBoost * 0.5)
   );
   const rawPowerMax = Math.round(
-    blueprint.basePowerMax * normalizedStatFactor * bandPowerMult * (1.35 + hammerTier * 0.04 + riskCeiling / 160)
+    blueprint.basePowerMax * normalizedStatFactor * bandPowerMult * skillPowerMult * (1.35 + hammerTier * 0.04 + riskCeiling / 160)
   );
 
   const projectedPowerMin = Math.max(4, Math.min(statCeilingValue, rawPowerMin));
@@ -1196,12 +1204,14 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     Math.min(statCeilingValue, Math.max(projectedPowerMin + 2, rawPowerMax))
   );
 
+  const weightSkillMult = Math.max(0.6, 1 - (sb?.weightReductionPct ?? 0) / 100);
   const baseWeight = Math.max(
     0.1,
     totalWeightRaw *
       (0.24 + blueprint.baseVolume * 0.08) *
       (blueprint.statProfile.weightMult ?? 1.0) *
-      (1 + riskWeightShift)
+      (1 + riskWeightShift) *
+      weightSkillMult
   );
   const projectedWeightMin = Number((baseWeight * 0.91).toFixed(2));
   const projectedWeightMax = Number((baseWeight * 1.11).toFixed(2));
@@ -1365,7 +1375,8 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
           typeNorm * 24 +
           bpNorm * 18 +
           hammerTier * 2.4 +
-          staffQualityBonus * 0.2
+          staffQualityBonus * 0.2 +
+          (sb?.appraisalPrecisionBonus ?? 0)
       )
     )
   );
@@ -1407,11 +1418,12 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     masteryIndex < epicMasteryGate
       ? 0
       : Math.min(12.5, Math.pow((masteryIndex - epicMasteryGate) / 115, 1.1) * 12.5);
+  const epicMult = 1 + (sb?.epicPlusWeightPct ?? 0) / 100;
   let epicShare =
     effectiveMaxQualityOrder >= getQualityTierOrder('Epic')
       ? Math.min(
-          nonSlagPool * 0.34,
-          epicBase * (0.24 + Math.pow(luckScore / 100, 1.1) * 1.48) * purityClassMultiplier
+          nonSlagPool * 0.42,
+          epicBase * (0.24 + Math.pow(luckScore / 100, 1.1) * 1.48) * purityClassMultiplier * epicMult
         )
       : 0;
 
@@ -1423,8 +1435,8 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
   let uniqueShare =
     effectiveMaxQualityOrder >= getQualityTierOrder('Unique')
       ? Math.min(
-          nonSlagPool * 0.14,
-          uniqueBase * (0.16 + Math.pow(luckScore / 100, 1.25) * 1.5) * purityClassMultiplier
+          nonSlagPool * 0.18,
+          uniqueBase * (0.16 + Math.pow(luckScore / 100, 1.25) * 1.5) * purityClassMultiplier * epicMult
         )
       : 0;
 
@@ -1437,11 +1449,13 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
   const legendaryBase = !legendaryUnlocked
     ? 0
     : Math.min(0.95, Math.pow((masteryIndex - legendaryGate) / 74, 1.32) * 0.95);
+  const legMult = 1 + (sb?.legendaryChanceBoostPct ?? 0) / 100;
   let legendaryShare = Math.min(
-    3.4,
+    4.5,
     legendaryBase *
       (0.1 + Math.pow(luckScore / 100, 1.45) * 1.65) *
-      (0.65 + purityClassMultiplier * 0.45)
+      (0.65 + purityClassMultiplier * 0.45) *
+      legMult
   );
 
   const hasMysteriousCatalyst =
@@ -1460,10 +1474,11 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     ? 0
     : Math.min(0.28, Math.pow((masteryIndex - mysteriousGate) / 56, 1.45) * 0.28);
   let mysteriousShare = Math.min(
-    1.1,
+    1.5,
     mysteriousBase *
       (0.06 + Math.pow(luckScore / 100, 1.6) * 1.75) *
-      (0.55 + purityClassMultiplier * 0.55)
+      (0.55 + purityClassMultiplier * 0.55) *
+      legMult
   );
 
   // Enforce exact tierOrder bounds (Epic = 5, Unique = 6, Legendary = 7, Mysterious = 8)
@@ -1488,7 +1503,11 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
   };
 
   const samples = 48;
-  const baseCenter = masteryIndex * 0.6 + luckScore * 0.14 + purityBellShift;
+  const baseCenter =
+    masteryIndex * 0.6 +
+    luckScore * 0.14 +
+    purityBellShift +
+    (sb?.rareQualityWeightPct ?? 0) * 0.28;
   for (let i = 0; i < samples; i++) {
     const u = (i + 0.5) / samples;
     const bellBias = (u - 0.5) * 38;
@@ -1768,8 +1787,9 @@ function buildRpgStatsSnapshot(params: {
   execScale: number;
   rolledPower: number;
   rolledWeight: number;
+  durabilityBonusPct?: number;
 }): { maxDurability: number; rpgStats: RpgItemStats } {
-  const { blueprint, slots, qualityClass, execScale, rolledPower, rolledWeight } = params;
+  const { blueprint, slots, qualityClass, execScale, rolledPower, rolledWeight, durabilityBonusPct = 0 } = params;
   const classSpec = QUALITY_CLASSES.find((q) => q.id === qualityClass)!;
   const qcCeilingMult = QUALITY_CEILING_BREAKTHROUGH[qualityClass] ?? 1.0;
   const derived = deriveElementAndStatusFromSlots(slots, blueprint, rolledPower, execScale);
@@ -1779,7 +1799,8 @@ function buildRpgStatsSnapshot(params: {
     45,
     Math.round(
       (85 + blueprint.difficulty * 0.65 + derived.durabilityMod + classSpec.tierOrder * 16) *
-        (prof.durabilityMult ?? 1.0)
+        (prof.durabilityMult ?? 1.0) *
+        (1 + Math.max(0, durabilityBonusPct) / 100)
     )
   );
   const maxDurability =
@@ -2047,6 +2068,7 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
     execScale,
     rolledPower,
     rolledWeight,
+    durabilityBonusPct: input.skillBonuses?.durabilityBonusPct ?? 0,
   });
   const rolledDurability = maxDurability;
 
@@ -2076,11 +2098,13 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
       ? 'Minor Obsidian Micro-Chip (-8% durability under heavy parry)'
       : null;
 
+  const sb = input.skillBonuses;
   const auctionEligible = classSpec.auctionEligible;
+  const fameMult = 1 + (sb?.fameGainPct ?? 0) / 100;
   const fameGain =
     qualityClass === 'Ruined'
       ? 0
-      : Math.round(Math.pow(classSpec.tierOrder, 1.7) * (auctionEligible ? 4.5 : 1.5));
+      : Math.round(Math.pow(classSpec.tierOrder, 1.7) * (auctionEligible ? 4.5 : 1.5) * fameMult);
 
   const val = computeRpgBaseValue(
     rpgStats,
@@ -2090,13 +2114,15 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
     blueprint.typeId,
     marketEvent
   );
+  const offerMult = 1 + (sb?.offerGoldPct ?? 0) / 100;
+  const auctionMult = 1 + (sb?.auctionValuePct ?? 0) / 100;
 
   const buyerValuations: BuyerValuation[] = [
     {
       buyerName: 'Commander Garrick',
       buyerRole: `Iron Vanguard Warrior (${val.warriorBonusPct >= 0 ? `+${val.warriorBonusPct}%` : `${val.warriorBonusPct}%`})`,
       buyerArchetype: 'Warrior',
-      offerGold: val.warriorOffer,
+      offerGold: Math.round(val.warriorOffer * offerMult),
       bonusPct: val.warriorBonusPct,
       reason:
         val.warriorBonusPct > 0
@@ -2107,7 +2133,7 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
       buyerName: 'Vespera Vance',
       buyerRole: `Shadow Syndicate Rogue (${val.rogueBonusPct >= 0 ? `+${val.rogueBonusPct}%` : `${val.rogueBonusPct}%`})`,
       buyerArchetype: 'Rogue',
-      offerGold: val.rogueOffer,
+      offerGold: Math.round(val.rogueOffer * offerMult),
       bonusPct: val.rogueBonusPct,
       reason:
         val.rogueBonusPct > 0
@@ -2118,7 +2144,7 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
       buyerName: 'Magister Lyra',
       buyerRole: `Crimson Arcanum Mage (${val.mageBonusPct >= 0 ? `+${val.mageBonusPct}%` : `${val.mageBonusPct}%`})`,
       buyerArchetype: 'Mage',
-      offerGold: val.mageOffer,
+      offerGold: Math.round(val.mageOffer * offerMult),
       bonusPct: val.mageBonusPct,
       reason:
         val.mageBonusPct > 0
@@ -2130,8 +2156,8 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
   const topBuyer = Math.max(...buyerValuations.map((b) => b.offerGold));
   const auctionRange = auctionEligible
     ? {
-        min: Math.round(topBuyer * 1.25),
-        max: Math.round(topBuyer * (1.6 + classSpec.tierOrder * 0.12)),
+        min: Math.round(topBuyer * 1.25 * auctionMult),
+        max: Math.round(topBuyer * (1.6 + classSpec.tierOrder * 0.12) * auctionMult),
       }
     : null;
 
@@ -2223,6 +2249,7 @@ export function computeForgeDurationEstimate(params: {
   typeXp: number;
   blueprintXp: number;
   blacksmithCraftingSpeedPct?: number;
+  skillCraftTimeReductionPct?: number;
 }): ForgeDurationEstimate {
   const {
     blueprint,
@@ -2238,6 +2265,7 @@ export function computeForgeDurationEstimate(params: {
     typeXp,
     blueprintXp,
     blacksmithCraftingSpeedPct = 0,
+    skillCraftTimeReductionPct = 0,
   } = params;
 
   // 1. Blueprint Difficulty & Tier
@@ -2310,7 +2338,7 @@ export function computeForgeDurationEstimate(params: {
       ? `${fuel.name} (${fuelPurity}, Under-heated +${Math.round((shortfallPenaltyMult - 1) * 100)}%)`
       : `${fuel.name} (${fuelPurity})`;
 
-  // 5. Player Experience in the 3 Ways (Main Level, Type Level, Blueprint Level) + Blacksmith Speed
+  // 5. Player Experience in the 3 Ways + Blacksmith Speed + Branch I Craft Time Reduction
   const mainRatio = Math.min(1, Math.max(0, mainXp) / 200);
   const typeRatio = Math.min(1, Math.max(0, typeXp) / 200);
   const bpRatio = Math.min(1, Math.max(0, blueprintXp) / 150);
@@ -2318,8 +2346,9 @@ export function computeForgeDurationEstimate(params: {
     mainRatio * 0.2 +
     typeRatio * 0.22 +
     bpRatio * 0.24 +
-    Math.min(0.18, Math.max(0, blacksmithCraftingSpeedPct) / 260);
-  const xpSpeedMultiplier = Math.max(0.38, 1 - xpSpeedReduction);
+    Math.min(0.18, Math.max(0, blacksmithCraftingSpeedPct) / 260) +
+    Math.min(0.4, Math.max(0, skillCraftTimeReductionPct) / 100);
+  const xpSpeedMultiplier = Math.max(0.28, 1 - xpSpeedReduction);
 
   // Under-level penalty if tackling blueprint far above player's Main/Type XP
   const mainGap = Math.max(0, blueprint.recommendedMainXp - mainXp);

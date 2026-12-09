@@ -7,11 +7,28 @@ export const XP_CAPS = {
 } as const;
 
 /**
- * Research Experience Points (RP) granted each time a level increases:
- * Main Level-Up (+12 RP) > Type Level-Up (+5 RP) > Blueprint Level-Up (+2 RP)
+ * Skill Points (SP) granted per level-up:
+ * Main Level-Up scales with level: 1 + Math.floor(level / 25) SP (Lv 1-24 = +1, Lv 25-49 = +2, Lv 50-74 = +3, ...)
+ * Guild Level-Up scales with level: 1 + Math.floor(guildLevel / 5) SP
+ * Type Level-Up (+5 SP) and Blueprint Level-Up (+2 SP).
  */
+export function getMainLevelSpReward(level: number): number {
+  return 1 + Math.floor(Math.max(0, level) / 25);
+}
+
+export function getGuildLevelSpReward(guildLevel: number): number {
+  return 1 + Math.floor(Math.max(0, guildLevel) / 5);
+}
+
+export const SKILL_POINTS_PER_LEVEL = {
+  mainBase: 1,
+  type: 5,
+  blueprint: 2,
+} as const;
+
+/** @deprecated Alias kept for backward compatibility; prefer SKILL_POINTS_PER_LEVEL & getMainLevelSpReward */
 export const RESEARCH_POINTS_PER_LEVEL = {
-  main: 12,
+  main: 1,
   type: 5,
   blueprint: 2,
 } as const;
@@ -93,11 +110,15 @@ export function applyProgressionXpGain<T extends ProgressXpInput>(
     mainRawXp?: number;
     typeRawXp?: number;
     blueprintRawXp?: number;
+    xpMultiplier?: number;
   }
 ): AppliedXpResult<T> {
+  const xpMult = Math.max(1, params.xpMultiplier ?? 1);
   let mainLevel = Math.min(XP_CAPS.main, Math.max(1, prev.mainXp));
-  let mainProg = Math.max(0, prev.mainProgress + Math.max(0, params.mainRawXp ?? 0));
+  const scaledMainRaw = Math.round(Math.max(0, params.mainRawXp ?? 0) * xpMult);
+  let mainProg = Math.max(0, prev.mainProgress + scaledMainRaw);
   let mainLevelUps = 0;
+  let mainSpGained = 0;
 
   while (mainLevel < XP_CAPS.main) {
     const req = getMainXpRequiredForNextLevel(mainLevel);
@@ -105,6 +126,7 @@ export function applyProgressionXpGain<T extends ProgressXpInput>(
     mainProg -= req;
     mainLevel += 1;
     mainLevelUps += 1;
+    mainSpGained += getMainLevelSpReward(mainLevel);
   }
   if (mainLevel >= XP_CAPS.main) {
     mainProg = 0;
@@ -113,9 +135,10 @@ export function applyProgressionXpGain<T extends ProgressXpInput>(
   let nextTypeXp = prev.typeXp;
   let nextTypeProgress = prev.typeProgress;
   let typeLevelUps = 0;
-  if (params.typeId && (params.typeRawXp ?? 0) > 0) {
+  const scaledTypeRaw = Math.round(Math.max(0, params.typeRawXp ?? 0) * xpMult);
+  if (params.typeId && scaledTypeRaw > 0) {
     let typeLevel = Math.min(XP_CAPS.type, Math.max(0, prev.typeXp[params.typeId] ?? 0));
-    let typeProg = Math.max(0, (prev.typeProgress[params.typeId] ?? 0) + (params.typeRawXp ?? 0));
+    let typeProg = Math.max(0, (prev.typeProgress[params.typeId] ?? 0) + scaledTypeRaw);
     while (typeLevel < XP_CAPS.type) {
       const req = getTypeXpRequiredForNextLevel(typeLevel);
       if (typeProg < req) break;
@@ -133,11 +156,12 @@ export function applyProgressionXpGain<T extends ProgressXpInput>(
   let nextBlueprintXp = prev.blueprintXp;
   let nextBlueprintProgress = prev.blueprintProgress;
   let blueprintLevelUps = 0;
-  if (params.blueprintId && (params.blueprintRawXp ?? 0) > 0) {
+  const scaledBpRaw = Math.round(Math.max(0, params.blueprintRawXp ?? 0) * xpMult);
+  if (params.blueprintId && scaledBpRaw > 0) {
     let bpLevel = Math.min(XP_CAPS.blueprint, Math.max(0, prev.blueprintXp[params.blueprintId] ?? 0));
     let bpProg = Math.max(
       0,
-      (prev.blueprintProgress[params.blueprintId] ?? 0) + (params.blueprintRawXp ?? 0)
+      (prev.blueprintProgress[params.blueprintId] ?? 0) + scaledBpRaw
     );
     while (bpLevel < XP_CAPS.blueprint) {
       const req = getBlueprintXpRequiredForNextLevel(bpLevel);
@@ -154,9 +178,9 @@ export function applyProgressionXpGain<T extends ProgressXpInput>(
   }
 
   const researchPointsGained =
-    mainLevelUps * RESEARCH_POINTS_PER_LEVEL.main +
-    typeLevelUps * RESEARCH_POINTS_PER_LEVEL.type +
-    blueprintLevelUps * RESEARCH_POINTS_PER_LEVEL.blueprint;
+    mainSpGained +
+    typeLevelUps * SKILL_POINTS_PER_LEVEL.type +
+    blueprintLevelUps * SKILL_POINTS_PER_LEVEL.blueprint;
 
   return {
     nextXp: {

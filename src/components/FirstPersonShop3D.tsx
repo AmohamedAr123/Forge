@@ -324,6 +324,7 @@ export function FirstPersonShop3D({
   const setExpansionLevelFnRef = useRef<((level: 0 | 1 | 2) => void) | null>(null);
   const updateCoreTransformsFnRef = useRef<((transforms: Record<CoreStationId, StationTransform>) => void) | null>(null);
   const rebuildFurnitureFnRef = useRef<((furniture: PlacedShopFurniture[], gear: VaultGearItem[]) => void) | null>(null);
+  const wakeRenderRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     if (resetNonce > 0) {
@@ -336,6 +337,18 @@ export function FirstPersonShop3D({
   useEffect(() => {
     if (modalOpen) {
       clearKeysFnRef.current?.();
+      const overlayEl = furnaceOverlayRefRef.current?.current;
+      const fallbackEl = furnaceFallbackRefRef.current?.current;
+      if (overlayEl) {
+        overlayEl.style.opacity = '0';
+        overlayEl.style.pointerEvents = 'none';
+      }
+      if (fallbackEl) {
+        fallbackEl.style.opacity = '0';
+        fallbackEl.style.pointerEvents = 'none';
+      }
+    } else {
+      wakeRenderRef.current?.();
     }
     lockFnRef.current?.(pointerLockWanted && !modalOpen && !moveMode);
   }, [pointerLockWanted, modalOpen, moveMode]);
@@ -1274,8 +1287,21 @@ export function FirstPersonShop3D({
       }
     };
 
+    let pausedModal = false;
+
     function tick() {
       if (disposed) return;
+
+      if (modalOpenRef.current) {
+        pausedModal = true;
+        frameId = window.setTimeout(tick, 180);
+        return;
+      }
+
+      if (pausedModal) {
+        pausedModal = false;
+        timer.update();
+      }
 
       timer.update();
       const delta = Math.min(0.08, timer.getDelta());
@@ -1656,6 +1682,13 @@ export function FirstPersonShop3D({
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
     }
+    wakeRenderRef.current = () => {
+      if (disposed || modalOpenRef.current) return;
+      cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
+      timer.update();
+      tick();
+    };
     tick();
 
     const onContextLost = (e: Event) => {
@@ -1667,6 +1700,7 @@ export function FirstPersonShop3D({
 
     return () => {
       disposed = true;
+      wakeRenderRef.current = null;
       rebuildNpcRef.current = null;
       setTextureQualityFnRef.current = null;
       setExpansionLevelFnRef.current = null;

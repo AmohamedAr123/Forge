@@ -44,14 +44,14 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
   },
   {
     id: 'dict_three_tier_xp',
-    term: 'Three-Tier Experience & Research Exp Points (RP)',
+    term: 'Three-Tier Experience & Skill Points (SP)',
     category: 'Forging & Risk',
-    shortTag: 'Main > Type > Blueprint',
+    shortTag: 'Main · Guild · Type · Blueprint',
     definition:
-      'Your smithing mastery grows across three independent tracks with escalating leveling difficulty: Main Level (global forge intuition, hardest to level, cap 200), Type Level (23 separate weapon, armor, accessory, pickaxe, and tool tracks, medium difficulty, cap 200), and Blueprint Level (muscle memory on one pattern, fastest to level, cap 150). Every level-up also grants Research Experience Points (RP) scaled by difficulty: Main +12 RP, Type +5 RP, and Blueprint +2 RP.',
+      'Your smithing mastery grows across three forging tracks plus Guild progression: Main Level (global forge intuition, cap 200), Type Level (23 separate weapon, armor, accessory, pickaxe, and tool tracks, cap 200), and Blueprint Level (one pattern, cap 150). Every level-up feeds your shared Skill Points (SP) pool: Main grants 1 + floor(Lv/25) SP, Guild grants 1 + floor(GuildLv/5) SP, Type grants +5 SP, and Blueprint grants +2 SP.',
     formulaOrRule:
-      'XP Req Next Lv: Main (120+24×Lv) > Type (45+11×Lv) > Blueprint (16+5×Lv) · Level-Up Grant: +12 / +5 / +2 RP.',
-    relatedTerms: ['Readiness Delta', 'Research Workstation, Queue & Tech Tree', 'Ruined / Slag'],
+      'Main SP = 1 + floor(Lv/25) · Guild SP = 1 + floor(GuildLv/5) · Type +5 SP · Blueprint +2 SP.',
+    relatedTerms: ['Readiness Delta', '88-Node Player Skill Tree & Reset Rules', 'Research Workstation, Queue & Tech Tree'],
   },
   {
     id: 'dict_uncertainty',
@@ -143,14 +143,25 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
   },
   {
     id: 'dict_research',
-    term: 'Research Workstation, Queue & Tech Tree',
+    term: 'Research Workstation, Queue & 360° Radial Tech Tree',
     category: 'Forging & Risk',
-    shortTag: '23 Branches × Gold & RP',
+    shortTag: '23 Radial Spokes × Gold & SP',
     definition:
-      'You begin with 5 Starter Blueprints and unlock the full blueprint tree across 23 equipment branches (including Veteran+ Rings, Bracelets & Necklaces) through the Research Workstation Tech Tree (3D Drafting Desk or Blueprints view). Non-starter nodes require Main/Type Levels, parent Rare+/Epic+ mastery, Gold, and Research Experience Points (RP: 4 RP Apprentice → 42 RP Mythic) earned by leveling up. Effort advances day-by-day without instant time-skips.',
+      'You begin with 5 Starter Blueprints and unlock the full blueprint constellation across 23 radiating equipment spokes (including Veteran+ Rings, Bracelets & Necklaces) through the 360° Radial Research Tech Tree (Drafting Desk [R] or Blueprints view). Non-starter nodes require Main/Type Levels, parent Rare+/Epic+ mastery, Gold, and Skill Points (SP: 4 SP Apprentice → 42 SP Mythic). Effort advances day-by-day without instant time-skips.',
     formulaOrRule:
-      'Effort/Day = (18 × DeskFocus) + Blacksmith Effort + (Arcanum × 0.2) · Cancel refunds 50% Gold & RP (Active) / 80% (Queued).',
-    relatedTerms: ['Three-Tier Experience & Research Exp Points (RP)', 'Workshop Floor Layout', 'Daily Upkeep'],
+      'Effort/Day = (18 × DeskFocus) + Blacksmith Effort + (Arcanum × 0.2) + Skill Bonuses · Cancel refunds 50% Gold & SP (Active) / 80% (Queued).',
+    relatedTerms: ['Three-Tier Experience & Skill Points (SP)', '88-Node Player Skill Tree & Reset Rules', 'Workshop Floor Layout'],
+  },
+  {
+    id: 'dict_player_skill_tree',
+    term: '88-Node Player Skill Tree & Reset Rules',
+    category: 'Forging & Risk',
+    shortTag: '4 Branches · 592 Total SP',
+    definition:
+      'Spend shared Skill Points (SP) across 88 radial skill nodes (22 per branch, 592 SP total) in 4 branches: Forging Mastery (heat, Slag control, power, quality odds, craft speed), Commerce & Guilds (commission gold, Grand Auctions, shop discounts, Fame, Customer patience), Scholar & Drafting (strictly faster research effort, duration cuts, research Gold/SP discounts, larger queue capacity, and XP gain %), and Expedition & Survival (squad/solo yield, rare & gem drops, hazard guard, and gear durability).',
+    formulaOrRule:
+      'Reset Gold Cost = 75 + (SpentSP ^ 1.55) × 14 (0g if 0 spent) · Refunds 100% spent SP and NEVER resets unlocked blueprints.',
+    relatedTerms: ['Three-Tier Experience & Skill Points (SP)', 'Research Workstation, Queue & 360° Radial Tech Tree'],
   },
   {
     id: 'dict_workshop_synergies',

@@ -5,7 +5,7 @@ import { TOTAL_NPC_MODULAR_PARTS } from '../data/npcParts';
 import { QUALITY_CLASSES } from '../data/systemsAndLore';
 
 interface CoreSystemsViewProps {
-  onNavigate: (tab: 'systems' | 'planner' | 'blueprints' | 'dictionary' | 'sandbox' | 'world') => void;
+  onNavigate: (tab: 'systems' | 'planner' | 'blueprints' | 'skills' | 'dictionary' | 'sandbox' | 'world') => void;
 }
 
 export function CoreSystemsView({ onNavigate }: CoreSystemsViewProps) {
@@ -117,9 +117,9 @@ export function CoreSystemsView({ onNavigate }: CoreSystemsViewProps) {
               body: 'Town merchants only carry Standard & Pure grades—expeditions and solo Biome raids yield Radiant & Primordial stock plus scarce Lv I–IV Enchantment Gems dropped only by mobs and bosses.',
             },
             {
-              step: 'II. Level, Earn RP & Socket',
-              title: 'Research Trees & Veteran+ Gem Vessels',
-              body: 'Leveling Main (+12 RP), Type (+5 RP), and Blueprint (+2 RP) grants Research Exp to unlock deeper blueprints—including Rings, Bracelets, and Necklaces (starting at Veteran) built to hold 2–6 Enchantment Gems.',
+              step: 'II. Level, Earn SP & Socket',
+              title: '88-Node Skill Tree, Research & Gem Vessels',
+              body: 'Main (+1 to +8 SP scaled), Guild (+1 to +9 SP scaled), Type (+5 SP), and Blueprint (+2 SP) level-ups feed your shared Skill Points (SP) pool—spent on Blueprint Research and the 88-node Player Skill Tree (Forging, Commerce, Scholar & Expedition).',
             },
             {
               step: 'III. Non-Linear Forge & Auction',
@@ -247,15 +247,17 @@ export function CoreSystemsView({ onNavigate }: CoreSystemsViewProps) {
             </p>
             <ul className="space-y-2 text-sm text-stone-300">
               <li>
-                <strong className="text-stone-100">1. Main Level (Hardest · +12 RP/Lv):</strong>{' '}
-                Global furnace intuition, heat window control, and highest Research Exp reward.
+                <strong className="text-stone-100">1. Main &amp; Guild Levels (+1 to +9 SP scaled):</strong>{' '}
+                Global forge intuition and Guild rank grant scaled Skill Points: Main awards{' '}
+                <code className="text-fuchsia-300">1 + floor(Lv/25)</code> SP and Guild awards{' '}
+                <code className="text-fuchsia-300">1 + floor(GuildLv/5)</code> SP.
               </li>
               <li>
-                <strong className="text-stone-100">2. Type Level ({EQUIPMENT_TYPES.length} Tracks · +5 RP/Lv):</strong>{' '}
+                <strong className="text-stone-100">2. Type Level ({EQUIPMENT_TYPES.length} Tracks · +5 SP/Lv):</strong>{' '}
                 Dedicated mastery per equipment branch (Swords, Pickaxes, Rings, Bracelets, Necklaces, etc.).
               </li>
               <li>
-                <strong className="text-stone-100">3. Blueprint Level (Fastest · +2 RP/Lv):</strong>{' '}
+                <strong className="text-stone-100">3. Blueprint Level (Fastest · +2 SP/Lv):</strong>{' '}
                 Muscle memory on one pattern—lowers Slag risk and tightens appraisal bands.
               </li>
             </ul>
@@ -283,16 +285,16 @@ export function CoreSystemsView({ onNavigate }: CoreSystemsViewProps) {
           <div className="rounded-xl border border-amber-500/15 bg-[#12151C] p-6 space-y-3">
             <div className="flex items-center gap-2 text-amber-400 text-sm font-semibold">
               <Flame className="w-4 h-4" />
-              <span>Blueprint Research &amp; Research Experience Points</span>
+              <span>Blueprint Research &amp; 88-Node Skill Tree (SP)</span>
             </div>
             <p className="text-sm text-stone-300 leading-relaxed">
               You open your shop knowing only <strong className="text-stone-100">5 simple starter blueprints</strong>{' '}
               (Crude Iron Dagger, Simple Shortsword, Wooden Buckler, Apprentice Smith Hammer, Starter Copper Pickaxe).
             </p>
             <p className="text-sm text-stone-300 leading-relaxed">
-              Unlocking any of the remaining {ALL_BLUEPRINTS.length - STARTER_BLUEPRINTS.length} blueprints requires{' '}
-              <strong className="text-stone-100">Research</strong>—investing Gold, <strong className="text-fuchsia-300">Research Exp (RP)</strong>,
-              Effort, and Days while meeting Main/Type Level gates and parent Rare+/Epic+ mastery.
+              Unlocking the remaining {ALL_BLUEPRINTS.length - STARTER_BLUEPRINTS.length} blueprints or investing in the{' '}
+              <strong className="text-stone-100">88-Node Skill Tree</strong> spends from your unified{' '}
+              <strong className="text-fuchsia-300">Skill Points (SP)</strong> pool. Resetting Skills refunds 100% of spent SP for a scaling Gold fee without resetting unlocked blueprints.
             </p>
           </div>
 

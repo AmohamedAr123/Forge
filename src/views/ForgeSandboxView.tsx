@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -55,9 +55,10 @@ import { ALL_PURITY_IDS, PURITY_GRADE_SPECS } from '../utils/materialPurity';
 import {
   computeForgeRawXp,
   getBlueprintXpRequiredForNextLevel,
+  getMainLevelSpReward,
   getMainXpRequiredForNextLevel,
   getTypeXpRequiredForNextLevel,
-  RESEARCH_POINTS_PER_LEVEL,
+  SKILL_POINTS_PER_LEVEL,
 } from '../utils/progressionXp';
 
 interface ForgeSandboxViewProps {
@@ -71,7 +72,66 @@ const HEARTH_FUELS = MATERIALS.filter((m) => m.forgeRole === 'fuel');
 const CRUCIBLE_FLUXES = MATERIALS.filter((m) => m.forgeRole === 'flux');
 const QUENCH_MEDIA = MATERIALS.filter((m) => m.forgeRole === 'quench');
 
-function defaultSlotsForBlueprint(bp: Blueprint): SlotSelection[] {
+const SLOT_KINDS = [
+  'metal',
+  'wood',
+  'hide',
+  'structural',
+  'monster_core',
+  'gemstone',
+  'runic',
+] as const;
+
+const CRAFT_MATERIALS_BY_SLOT_KIND: Record<string, Material[]> = Object.fromEntries(
+  SLOT_KINDS.map((kind) => [
+    kind,
+    CRAFT_MATERIALS.filter((m) =>
+      isMaterialAllowedForSlot(m, { slotIndex: 0, kind, label: kind, description: '', quantity: 1 })
+    ),
+  ])
+);
+
+function getAllowedMaterialsForSlot(spec?: Blueprint['slotSpecs'][number]): Material[] {
+  if (!spec) return CRAFT_MATERIALS;
+  return (
+    CRAFT_MATERIALS_BY_SLOT_KIND[spec.kind] ??
+    CRAFT_MATERIALS.filter((m) => isMaterialAllowedForSlot(m, spec))
+  );
+}
+
+function getMaterialQtyFromState(
+  materials: Record<string, number>,
+  materialPurities: Record<string, Partial<Record<MaterialPurityId, number>>>,
+  matId: string
+): number {
+  const buckets = materialPurities[matId];
+  const puritySum = buckets
+    ? ALL_PURITY_IDS.reduce((sum, pid) => sum + (buckets[pid] ?? 0), 0)
+    : 0;
+  return Math.max(puritySum, materials[matId] ?? 0);
+}
+
+function pickBestOwnedPurityFromBuckets(
+  buckets?: Partial<Record<MaterialPurityId, number>>,
+  fallback: MaterialPurityId = 'Standard'
+): MaterialPurityId {
+  if (!buckets) return fallback;
+  const order: MaterialPurityId[] = [
+    'Standard',
+    'Impure',
+    'Cracked',
+    'Pure',
+    'Radiant',
+    'Primordial',
+  ];
+  return order.find((pid) => (buckets[pid] ?? 0) > 0) ?? fallback;
+}
+
+function defaultSlotsForBlueprint(
+  bp: Blueprint,
+  ownedMaterials?: Record<string, number>,
+  ownedPurities?: Record<string, Partial<Record<MaterialPurityId, number>>>
+): SlotSelection[] {
   const preferredByKind: Record<string, string[]> = {
     metal: bp.isStarter ? ['bog_iron', 'bronze', 'carbon_steel'] : ['carbon_steel', 'bog_iron', 'mithril_ore'],
     wood: ['ashwood', 'ironbark', 'whisperwillow'],
@@ -84,15 +144,24 @@ function defaultSlotsForBlueprint(bp: Blueprint): SlotSelection[] {
 
   return bp.slotQuantities.map((_, idx) => {
     const spec = bp.slotSpecs[idx];
-    const allowed = CRAFT_MATERIALS.filter((m) => isMaterialAllowedForSlot(m, spec));
+    const allowed = getAllowedMaterialsForSlot(spec);
     const prefs = spec ? preferredByKind[spec.kind] ?? [] : [];
+    const ownedPick =
+      ownedMaterials && ownedPurities
+        ? prefs.map((id) => allowed.find((m) => m.id === id && getMaterialQtyFromState(ownedMaterials, ownedPurities, m.id) > 0)).find(Boolean) ??
+          allowed.find((m) => getMaterialQtyFromState(ownedMaterials, ownedPurities, m.id) > 0)
+        : undefined;
     const chosen =
+      ownedPick ??
       prefs.map((id) => allowed.find((m) => m.id === id)).find(Boolean) ??
       allowed[0] ??
       CRAFT_MATERIALS[0];
+    const purity = ownedPurities
+      ? pickBestOwnedPurityFromBuckets(ownedPurities[chosen.id], 'Standard')
+      : ('Standard' as MaterialPurityId);
     return {
       material: chosen,
-      purity: 'Standard' as MaterialPurityId,
+      purity,
     };
   });
 }
@@ -637,7 +706,7 @@ function MaterialVisualPicker({
   );
 }
 
-export function ForgeSandboxView({
+export const ForgeSandboxView = memo(function ForgeSandboxView({
   initialBlueprint,
   initialTab,
   onRequestClose,
@@ -645,6 +714,7 @@ export function ForgeSandboxView({
   const {
     state,
     synergies,
+    skillBonuses,
     activeMarketEventSpec,
     startResearch,
     startForgeJob,
@@ -653,25 +723,72 @@ export function ForgeSandboxView({
     dismissSmeltNotice,
   } = useGameState();
 
-  const defaultBp =
-    initialBlueprint ??
-    ALL_BLUEPRINTS.find((b) => b.isStarter && b.typeId === 'daggers') ??
-    ALL_BLUEPRINTS[0];
+  const [initialResolvedBp] = useState<Blueprint>(() => {
+    if (initialBlueprint) return initialBlueprint;
+    const starterOrOwned =
+      ALL_BLUEPRINTS.find(
+        (b) => state.unlockedBlueprintIds.includes(b.id) && b.typeId === 'daggers'
+      ) ??
+      ALL_BLUEPRINTS.find((b) => state.unlockedBlueprintIds.includes(b.id)) ??
+      ALL_BLUEPRINTS.find((b) => b.isStarter && b.typeId === 'daggers') ??
+      ALL_BLUEPRINTS[0];
+    return starterOrOwned;
+  });
 
   const [activeTab, setActiveTab] = useState<'bench' | 'crucible'>(initialTab ?? 'bench');
   const [siloSearch, setSiloSearch] = useState<string>('');
   const [siloFamily, setSiloFamily] = useState<'All' | MaterialFamily>('All');
   const [freeTestMode, setFreeTestMode] = useState<boolean>(false);
-  const [selectedType, setSelectedType] = useState<EquipmentTypeId>(defaultBp.typeId);
-  const [blueprintId, setBlueprintId] = useState<string>(defaultBp.id);
-  const [slots, setSlots] = useState<SlotSelection[]>(() => defaultSlotsForBlueprint(defaultBp));
+  const [selectedType, setSelectedType] = useState<EquipmentTypeId>(initialResolvedBp.typeId);
+  const [blueprintId, setBlueprintId] = useState<string>(initialResolvedBp.id);
+  const [slots, setSlots] = useState<SlotSelection[]>(() =>
+    defaultSlotsForBlueprint(initialResolvedBp, state.materials, state.materialPurities)
+  );
 
-  const [fuelId, setFuelId] = useState<string>('wood_charcoal');
-  const [fuelPurity, setFuelPurity] = useState<MaterialPurityId>('Standard');
-  const [fluxId, setFluxId] = useState<string>('limestone_flux');
-  const [fluxPurity, setFluxPurity] = useState<MaterialPurityId>('Standard');
-  const [quenchId, setQuenchId] = useState<string>('cold_brine');
-  const [quenchPurity, setQuenchPurity] = useState<MaterialPurityId>('Standard');
+  const [fuelId, setFuelId] = useState<string>(() => {
+    const owned = HEARTH_FUELS.find(
+      (f) => getMaterialQtyFromState(state.materials, state.materialPurities, f.id) > 0
+    );
+    return owned?.id ?? 'wood_charcoal';
+  });
+  const [fuelPurity, setFuelPurity] = useState<MaterialPurityId>(() =>
+    pickBestOwnedPurityFromBuckets(
+      state.materialPurities[
+        HEARTH_FUELS.find(
+          (f) => getMaterialQtyFromState(state.materials, state.materialPurities, f.id) > 0
+        )?.id ?? 'wood_charcoal'
+      ],
+      'Standard'
+    )
+  );
+  const [fluxId, setFluxId] = useState<string>(() => {
+    const owned = CRUCIBLE_FLUXES.find(
+      (f) => getMaterialQtyFromState(state.materials, state.materialPurities, f.id) > 0
+    );
+    return owned?.id ?? 'none';
+  });
+  const [fluxPurity, setFluxPurity] = useState<MaterialPurityId>(() => {
+    const owned = CRUCIBLE_FLUXES.find(
+      (f) => getMaterialQtyFromState(state.materials, state.materialPurities, f.id) > 0
+    );
+    return owned
+      ? pickBestOwnedPurityFromBuckets(state.materialPurities[owned.id], 'Standard')
+      : 'Standard';
+  });
+  const [quenchId, setQuenchId] = useState<string>(() => {
+    const owned = QUENCH_MEDIA.find(
+      (q) => getMaterialQtyFromState(state.materials, state.materialPurities, q.id) > 0
+    );
+    return owned?.id ?? 'none';
+  });
+  const [quenchPurity, setQuenchPurity] = useState<MaterialPurityId>(() => {
+    const owned = QUENCH_MEDIA.find(
+      (q) => getMaterialQtyFromState(state.materials, state.materialPurities, q.id) > 0
+    );
+    return owned
+      ? pickBestOwnedPurityFromBuckets(state.materialPurities[owned.id], 'Standard')
+      : 'Standard';
+  });
 
   // Sandbox sliders (used when freeTestMode === true)
   const [sandboxMainXp, setSandboxMainXp] = useState<number>(48);
@@ -691,11 +808,22 @@ export function ForgeSandboxView({
     }
   }, [initialTab]);
 
+  const firstBpEffectRef = useRef(true);
   useEffect(() => {
+    if (firstBpEffectRef.current) {
+      firstBpEffectRef.current = false;
+      return;
+    }
     if (initialBlueprint) {
       setSelectedType(initialBlueprint.typeId);
       setBlueprintId(initialBlueprint.id);
-      setSlots(defaultSlotsForBlueprint(initialBlueprint));
+      setSlots(
+        defaultSlotsForBlueprint(
+          initialBlueprint,
+          freeTestMode ? undefined : state.materials,
+          freeTestMode ? undefined : state.materialPurities
+        )
+      );
       setLastOutcome(null);
       setForgeStatusMsg(null);
     }
@@ -728,13 +856,8 @@ export function ForgeSandboxView({
   );
 
   const getMaterialOwnedQty = useCallback(
-    (matId: string): number => {
-      const buckets = state.materialPurities[matId];
-      const puritySum = buckets
-        ? ALL_PURITY_IDS.reduce((sum, pid) => sum + (buckets[pid] ?? 0), 0)
-        : 0;
-      return Math.max(puritySum, state.materials[matId] ?? 0);
-    },
+    (matId: string): number =>
+      getMaterialQtyFromState(state.materials, state.materialPurities, matId),
     [state.materialPurities, state.materials]
   );
 
@@ -791,18 +914,8 @@ export function ForgeSandboxView({
   }, [freeTestMode, slots, blueprint.slotSpecs, getMaterialOwnedQty]);
 
   const pickBestOwnedPurity = useCallback(
-    (buckets?: Partial<Record<MaterialPurityId, number>>, fallback: MaterialPurityId = 'Standard'): MaterialPurityId => {
-      if (!buckets) return fallback;
-      const order: MaterialPurityId[] = [
-        'Standard',
-        'Impure',
-        'Cracked',
-        'Pure',
-        'Radiant',
-        'Primordial',
-      ];
-      return order.find((pid) => (buckets[pid] ?? 0) > 0) ?? fallback;
-    },
+    (buckets?: Partial<Record<MaterialPurityId, number>>, fallback: MaterialPurityId = 'Standard'): MaterialPurityId =>
+      pickBestOwnedPurityFromBuckets(buckets, fallback),
     []
   );
 
@@ -908,10 +1021,19 @@ export function ForgeSandboxView({
     return missing;
   }, [requiredInventory, getMaterialOwnedQty]);
 
+  const slotColors = useMemo(() => slots.map((s) => s.material.colorHex), [slots]);
+  const slotMaterialIds = useMemo(() => slots.map((s) => s.material.id), [slots]);
+
   const handleSelectBlueprint = (bp: Blueprint) => {
     setSelectedType(bp.typeId);
     setBlueprintId(bp.id);
-    setSlots(defaultSlotsForBlueprint(bp));
+    setSlots(
+      defaultSlotsForBlueprint(
+        bp,
+        freeTestMode ? undefined : state.materials,
+        freeTestMode ? undefined : state.materialPurities
+      )
+    );
     setLastOutcome(null);
     setForgeStatusMsg(null);
   };
@@ -924,7 +1046,13 @@ export function ForgeSandboxView({
       inType[0] ??
       ALL_BLUEPRINTS[0];
     setBlueprintId(first.id);
-    setSlots(defaultSlotsForBlueprint(first));
+    setSlots(
+      defaultSlotsForBlueprint(
+        first,
+        freeTestMode ? undefined : state.materials,
+        freeTestMode ? undefined : state.materialPurities
+      )
+    );
     setLastOutcome(null);
     setForgeStatusMsg(null);
   };
@@ -989,7 +1117,7 @@ export function ForgeSandboxView({
       if (item.auctionEligible) loadoutBonus += 4;
     });
 
-    let displayBonus = 0;
+    let displayBonus = skillBonuses.pedestalFameLuckBonus;
     state.shopFurniture.forEach((f) => {
       if (f.kind === 'arcane_pedestal') displayBonus += 3;
       f.displayedGearIds.forEach((gid) => {
@@ -1019,6 +1147,7 @@ export function ForgeSandboxView({
     state.shopFurniture,
     state.guildStandings,
     state.fame,
+    skillBonuses.pedestalFameLuckBonus,
     quench?.id,
     flux,
     fuelPurity,
@@ -1054,6 +1183,7 @@ export function ForgeSandboxView({
         activeRiskIds,
         executionSkill,
         luck: activeLuck,
+        skillBonuses: freeTestMode ? undefined : skillBonuses,
       }),
     [
       blueprint,
@@ -1074,6 +1204,8 @@ export function ForgeSandboxView({
       activeRiskIds,
       executionSkill,
       activeLuck,
+      freeTestMode,
+      skillBonuses,
     ]
   );
 
@@ -1093,6 +1225,7 @@ export function ForgeSandboxView({
         typeXp: activeTypeXp,
         blueprintXp: activeBlueprintXp,
         blacksmithCraftingSpeedPct: blacksmithBonus.craftingSpeedPct,
+        skillCraftTimeReductionPct: freeTestMode ? 0 : skillBonuses.craftTimeReductionPct,
       }),
     [
       blueprint,
@@ -1108,6 +1241,8 @@ export function ForgeSandboxView({
       activeTypeXp,
       activeBlueprintXp,
       blacksmithBonus.craftingSpeedPct,
+      freeTestMode,
+      skillBonuses.craftTimeReductionPct,
     ]
   );
 
@@ -1174,6 +1309,7 @@ export function ForgeSandboxView({
       activeRiskIds,
       executionSkill,
       luck: activeLuck,
+      skillBonuses: freeTestMode ? undefined : skillBonuses,
     });
 
     if (!freeTestMode) {
@@ -1195,8 +1331,8 @@ export function ForgeSandboxView({
         maxDurability: result.maxDurability,
         rpgStats: result.rpgStats,
         emergedTraits: result.emergedTraits,
-        slotColors: slots.map((s) => s.material.colorHex),
-        slotMaterialIds: slots.map((s) => s.material.id),
+        slotColors,
+        slotMaterialIds,
         materialCost: result.materialCost,
         estimatedValue: topOffer,
         auctionEligible: result.auctionEligible,
@@ -1242,8 +1378,8 @@ export function ForgeSandboxView({
         typeXpGain: rawXp.typeRawXp,
         blueprintXpGain: rawXp.blueprintRawXp,
         newHammerTier: forgedHammerTier,
-        slotColors: slots.map((s) => s.material.colorHex),
-        slotMaterialIds: slots.map((s) => s.material.id),
+        slotColors,
+        slotMaterialIds,
       };
 
       const res = startForgeJob(job, consumedSlots, consumedExtras);
@@ -1835,8 +1971,8 @@ export function ForgeSandboxView({
                   name={blueprint.name}
                   silhouette={blueprint.silhouette}
                   tier={blueprint.tier}
-                  slotColors={slots.map((s) => s.material.colorHex)}
-                  slotMaterialIds={slots.map((s) => s.material.id)}
+                  slotColors={slotColors}
+                  slotMaterialIds={slotMaterialIds}
                   className="w-16 h-16 shrink-0"
                 />
                 <div className="text-xs text-stone-300 space-y-1">
@@ -1853,8 +1989,8 @@ export function ForgeSandboxView({
                   </div>
                   <div className="text-stone-400">
                     {blueprint.isStarter
-                      ? 'Starter Blueprint (Available Day 1 · 0g · 0 RP Research)'
-                      : `Research Cost: ${blueprint.researchCost.gold}g · ${prereqStatus.requiredResearchXp} RP · ${blueprint.researchCost.days}d${
+                      ? 'Starter Blueprint (Available Day 1 · 0g · 0 SP Research)'
+                      : `Research Cost: ${Math.max(5, Math.round(blueprint.researchCost.gold * Math.max(0.65, Math.min(1.25, 1 - synergies.researchBonusPct / 150)) * Math.max(0.55, 1 - skillBonuses.researchGoldDiscountPct / 100)))}g · ${Math.max(1, Math.round(prereqStatus.requiredResearchXp * Math.max(0.55, 1 - skillBonuses.researchSpDiscountPct / 100)))} SP · ${blueprint.researchCost.days}d${
                           blueprint.researchCost.prerequisiteName
                             ? ` · Prereq: ${blueprint.researchCost.prerequisiteName}${
                                 blueprint.requiredParentQuality
@@ -1878,7 +2014,7 @@ export function ForgeSandboxView({
                     ? 'Researching...'
                     : !prereqStatus.ok
                     ? 'Prereqs Unmet'
-                    : `Queue Research (${Math.max(5, Math.round(blueprint.researchCost.gold * Math.max(0.65, 1 - synergies.researchBonusPct / 150)))}g + ${prereqStatus.requiredResearchXp} RP)`}
+                    : `Queue Research (${Math.max(5, Math.round(blueprint.researchCost.gold * Math.max(0.65, 1 - synergies.researchBonusPct / 150) * Math.max(0.55, 1 - skillBonuses.researchGoldDiscountPct / 100)))}g + ${Math.max(1, Math.round(prereqStatus.requiredResearchXp * Math.max(0.55, 1 - skillBonuses.researchSpDiscountPct / 100)))} SP)`}
                 </button>
               )}
             </div>
@@ -1902,9 +2038,7 @@ export function ForgeSandboxView({
                 const qty = blueprint.slotQuantities[idx] ?? 1;
                 const spec = blueprint.slotSpecs[idx];
                 const specialized = spec ? isSpecializedSocket(spec.kind) : false;
-                const allowedMaterials = CRAFT_MATERIALS.filter((m) =>
-                  isMaterialAllowedForSlot(m, spec)
-                );
+                const allowedMaterials = getAllowedMaterialsForSlot(spec);
                 const selectableMaterials = freeTestMode
                   ? allowedMaterials
                   : allowedMaterials.filter((m) => getMaterialOwnedQty(m.id) > 0);
@@ -2281,7 +2415,7 @@ export function ForgeSandboxView({
                     <div className="flex items-center justify-between text-stone-400">
                       <span>Main Level</span>
                       <span className="font-mono text-[10px] text-fuchsia-300">
-                        +{RESEARCH_POINTS_PER_LEVEL.main} RP/Lv
+                        +{getMainLevelSpReward(activeMainXp)} SP/Lv
                       </span>
                     </div>
                     <div className="font-mono text-base font-semibold text-amber-300">
@@ -2310,7 +2444,7 @@ export function ForgeSandboxView({
                     <div className="flex items-center justify-between gap-1 text-stone-400">
                       <span className="truncate">{blueprint.typeName}</span>
                       <span className="font-mono text-[10px] text-fuchsia-300 shrink-0">
-                        +{RESEARCH_POINTS_PER_LEVEL.type} RP/Lv
+                        +{SKILL_POINTS_PER_LEVEL.type} SP/Lv
                       </span>
                     </div>
                     <div className="font-mono text-base font-semibold text-amber-300">
@@ -2340,7 +2474,7 @@ export function ForgeSandboxView({
                     <div className="flex items-center justify-between text-stone-400">
                       <span>Blueprint Lv</span>
                       <span className="font-mono text-[10px] text-fuchsia-300">
-                        +{RESEARCH_POINTS_PER_LEVEL.blueprint} RP/Lv
+                        +{SKILL_POINTS_PER_LEVEL.blueprint} SP/Lv
                       </span>
                     </div>
                     <div className="font-mono text-base font-semibold text-amber-300">
@@ -2367,12 +2501,12 @@ export function ForgeSandboxView({
                     </div>
                   </div>
                   <div className="rounded-lg bg-[#181C24] p-3 space-y-1.5">
-                    <div className="text-stone-400">Hammer &amp; RP Pool</div>
+                    <div className="text-stone-400">Hammer &amp; SP Pool</div>
                     <div className="font-mono text-base font-semibold text-sky-300">
                       Tier +{activeHammerTier} <span className="text-[11px] text-stone-500">/10</span>
                     </div>
                     <div className="font-mono text-xs font-semibold text-fuchsia-300 pt-1">
-                      {state.xp.researchPoints} Research Exp (RP)
+                      {state.xp.researchPoints} Skill Points (SP)
                     </div>
                   </div>
                 </div>
@@ -3207,8 +3341,8 @@ export function ForgeSandboxView({
                     name={blueprint.name}
                     silhouette={blueprint.silhouette}
                     tier={blueprint.tier}
-                    slotColors={slots.map((s) => s.material.colorHex)}
-                    slotMaterialIds={slots.map((s) => s.material.id)}
+                    slotColors={slotColors}
+                    slotMaterialIds={slotMaterialIds}
                     qualityClass={lastOutcome.qualityClass}
                     className="w-14 h-14 shrink-0"
                   />
@@ -3468,4 +3602,5 @@ export function ForgeSandboxView({
       )}
     </div>
   );
-}
+});
+

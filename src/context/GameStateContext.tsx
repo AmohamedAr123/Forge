@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from 'react';
 import type { PlacedStation, StationType } from '../components/IsometricWorkshop3D';
 import { ALL_BLUEPRINTS, STARTER_BLUEPRINTS } from '../data/blueprints';
 import {
@@ -11,6 +11,14 @@ import {
 } from '../data/enchantmentGems';
 import { ALLOY_RECIPES, MATERIALS } from '../data/materials';
 import { generateRandomNpc, type GeneratedNpc, type NpcTraits } from '../data/npcParts';
+import {
+  aggregateSkillBonuses,
+  getSkillResetGoldCost,
+  getSkillSpentSp,
+  isSkillNodeUnlocked,
+  SKILL_NODE_BY_ID,
+  type AggregatedSkillBonuses,
+} from '../data/skillsTree';
 import {
   BIOMES,
   DYNAMIC_MARKET_EVENTS,
@@ -67,6 +75,7 @@ import {
 import {
   applyProgressionXpGain,
   getBlueprintResearchXpCost,
+  getGuildLevelSpReward,
 } from '../utils/progressionXp';
 
 export type TextureQuality = 256 | 512 | 1024;
@@ -382,6 +391,7 @@ export interface GameState {
   };
   guildStandings: Record<string, number>;
   completedContractIds: string[];
+  playerSkillRanks: Record<string, number>;
   playerLoadout: PlayerLoadout;
   endlessDepthUnlocked: number;
   dailySalesTrack: number;
@@ -770,9 +780,14 @@ export function checkBlueprintResearchPrereqs(
   const requiredTypeXp = bp.requiredTypeXpLevel;
   const typeXpOk = currentTypeXp >= requiredTypeXp;
 
+  const sb = aggregateSkillBonuses(state.playerSkillRanks);
   const currentResearchXp = state.xp.researchPoints;
-  const requiredResearchXp =
+  const baseRequiredSp =
     bp.researchCost.xpPoints ?? getBlueprintResearchXpCost(bp.tier, bp.isStarter);
+  const requiredResearchXp =
+    bp.isStarter || baseRequiredSp <= 0
+      ? 0
+      : Math.max(1, Math.round(baseRequiredSp * Math.max(0.5, 1 - sb.researchSpDiscountPct / 100)));
   const researchXpOk = currentResearchXp >= requiredResearchXp;
 
   const reasons: string[] = [];
@@ -789,7 +804,7 @@ export function checkBlueprintResearchPrereqs(
     reasons.push(`${bp.typeName} Lv ${requiredTypeXp} (now ${currentTypeXp})`);
   }
   if (!researchXpOk) {
-    reasons.push(`${requiredResearchXp} Research Exp (now ${currentResearchXp} RP)`);
+    reasons.push(`${requiredResearchXp} Skill Points (now ${currentResearchXp} SP)`);
   }
 
   return {
@@ -1482,6 +1497,7 @@ function loadInitialGameState(): GameState {
       shadow_syndicate: 10,
     },
     completedContractIds: [],
+    playerSkillRanks: {},
     playerLoadout: {
       weaponId: null,
       armorId: null,
@@ -1685,6 +1701,19 @@ function loadInitialGameState(): GameState {
           completedContractIds: Array.isArray(parsed.completedContractIds)
             ? parsed.completedContractIds
             : [],
+          playerSkillRanks: (() => {
+            const raw = parsed.playerSkillRanks;
+            const out: Record<string, number> = {};
+            if (raw && typeof raw === 'object') {
+              for (const [k, v] of Object.entries(raw)) {
+                const node = SKILL_NODE_BY_ID[k];
+                if (node && typeof v === 'number' && v > 0) {
+                  out[k] = Math.min(node.maxRank, Math.floor(v));
+                }
+              }
+            }
+            return out;
+          })(),
           playerLoadout: (() => {
             const rawLoadout = (parsed.playerLoadout ?? {}) as Partial<PlayerLoadout> & {
               trinketId?: string | null;
@@ -1908,11 +1937,44 @@ export type GameAction =
       job: ActiveSmeltJob;
     }
   | { type: 'TICK_CRAFT_JOBS'; deltaSeconds: number }
-  | { type: 'DISMISS_SMELT_NOTICE' };
+  | { type: 'DISMISS_SMELT_NOTICE' }
+  | { type: 'ALLOCATE_SKILL_POINT'; nodeId: string }
+  | { type: 'RESET_PLAYER_SKILLS'; freeTestMode?: boolean };
+
+function applyGuildXpWithSp(
+  prevGuildXp: number,
+  addedGuildXp: number,
+  prevResearchPoints: number
+): {
+  nextGuildXp: number;
+  nextGuildLevel: number;
+  nextResearchPoints: number;
+  guildSpGained: number;
+} {
+  const safeAdd = Math.max(0, Math.round(addedGuildXp));
+  const oldLevel = getGuildLevelFromXp(prevGuildXp);
+  const nextGuildXp = prevGuildXp + safeAdd;
+  const nextGuildLevel = getGuildLevelFromXp(nextGuildXp);
+  let guildSpGained = 0;
+  for (let lv = oldLevel + 1; lv <= nextGuildLevel; lv++) {
+    guildSpGained += getGuildLevelSpReward(lv);
+  }
+  return {
+    nextGuildXp,
+    nextGuildLevel,
+    nextResearchPoints: prevResearchPoints + guildSpGained,
+    guildSpGained,
+  };
+}
 
 function computeResearchEffortPerDay(state: GameState, synergies: WorkshopSynergies): number {
+  const sb = aggregateSkillBonuses(state.playerSkillRanks);
   const baseEffort = 18;
-  const deskFactor = Math.max(0.55, 1 + synergies.researchBonusPct / 100);
+  const deskPct =
+    synergies.researchBonusPct > 0
+      ? synergies.researchBonusPct * (1 + sb.draftingSynergyMultPct / 100)
+      : synergies.researchBonusPct;
+  const deskFactor = Math.max(0.55, 1 + deskPct / 100);
   const blacksmithEffort = state.workers
     .filter((w) => w.role === 'blacksmith')
     .reduce((acc, w) => {
@@ -1925,18 +1987,22 @@ function computeResearchEffortPerDay(state: GameState, synergies: WorkshopSynerg
   const arcanumStanding = state.guildStandings['crimson_arcanum'] ?? 0;
   const guildBoost = Math.floor(arcanumStanding * 0.2);
   const expResearch = SHOP_EXPANSION_TIERS[state.shopExpansionLevel]?.researchBonus ?? 0;
-  return Math.max(8, Math.round(baseEffort * deskFactor + blacksmithEffort + guildBoost + expResearch));
+  const rawTotal = baseEffort * deskFactor + blacksmithEffort + guildBoost + expResearch;
+  return Math.max(8, Math.round(rawTotal * (1 + sb.researchEffortPct / 100)));
 }
 
 function computeHearthFuelCost(state: GameState): { goldCost: number; charcoalPotential: number } {
+  const sb = aggregateSkillBonuses(state.playerSkillRanks);
   const furnaceCount = state.workshopStations.filter(
     (s) => s.type === 'furnace' || s.type === 'crucible'
   ).length;
   const base = 12 + Math.max(1, furnaceCount) * 6;
-  return { goldCost: base, charcoalPotential: Math.min(2, Math.max(1, furnaceCount)) };
+  const goldCost = Math.max(4, Math.round(base * Math.max(0.45, 1 - sb.upkeepSavingsPct / 100)));
+  return { goldCost, charcoalPotential: Math.min(2, Math.max(1, furnaceCount)) };
 }
 
 function advanceSingleDay(state: GameState, extraSalesGold = 0): GameState {
+  const sb = aggregateSkillBonuses(state.playerSkillRanks);
   const synergies = computeWorkshopSynergies(
     state.workshopStations,
     state.shopFurniture,
@@ -1956,11 +2022,13 @@ function advanceSingleDay(state: GameState, extraSalesGold = 0): GameState {
     hearthFuelCost = Math.round(rawHearthGold * 0.45);
   }
 
-  // 2. Worker daily payroll + passive blacksmith/merchant income
-  const wagesPaid = state.workers.reduce((sum, w) => sum + w.dailyWage, 0);
-  const merchantPassiveSales = state.workers
+  // 2. Worker daily payroll + passive blacksmith/merchant income (Branch II Commerce skills)
+  const rawWagesPaid = state.workers.reduce((sum, w) => sum + w.dailyWage, 0);
+  const wagesPaid = Math.round(rawWagesPaid * Math.max(0.5, 1 - sb.wageSavingsPct / 100));
+  const rawMerchantPassive = state.workers
     .filter((w) => w.role === 'merchant')
     .reduce((sum, w) => sum + 14 + w.level * 6, 0);
+  const merchantPassiveSales = Math.round(rawMerchantPassive * (1 + sb.merchantPassivePct / 100));
 
   const totalSalesIncome = state.dailySalesTrack + extraSalesGold + merchantPassiveSales;
   const totalExpenses = wagesPaid + hearthFuelCost;
@@ -2042,6 +2110,7 @@ function advanceSingleDay(state: GameState, extraSalesGold = 0): GameState {
       withHazardSupplies: exp.withHazardSupplies,
       guildLevel: getGuildLevelFromXp(nextGuildXp),
       marketRiskDelta: marketSpec?.minerRiskDelta ?? 0,
+      skillBonuses: sb,
     });
     for (const drop of report.totalLoot) {
       addMaterialUnits(nextMaterials, nextPurities, drop.materialId, drop.qty, drop.purity);
@@ -2053,7 +2122,8 @@ function advanceSingleDay(state: GameState, extraSalesGold = 0): GameState {
     }
     expeditionIncomeEstimate += report.estimatedLootValueGold;
     nextGuildXp += report.guildXpGained;
-    nextFame += report.outcomeTier === 'triumphant' ? 14 : report.outcomeTier === 'completed' ? 6 : 0;
+    const expFameBase = report.outcomeTier === 'triumphant' ? 14 : report.outcomeTier === 'completed' ? 6 : 0;
+    nextFame += Math.round(expFameBase * (1 + sb.fameGainPct / 100));
 
     const squadGearIds = new Set<string>();
     squad.forEach((w) => {
@@ -2087,7 +2157,12 @@ function advanceSingleDay(state: GameState, extraSalesGold = 0): GameState {
     nextLastDetailedReport = report;
     nextDetailedHistory = [report, ...nextDetailedHistory].slice(0, 10);
   }
-  const nextGuildLevel = getGuildLevelFromXp(nextGuildXp);
+  const guildSpApplied = applyGuildXpWithSp(
+    state.guildXp,
+    nextGuildXp - state.guildXp,
+    state.xp.researchPoints
+  );
+  const nextGuildLevel = guildSpApplied.nextGuildLevel;
 
   // 5. Dynamic Market Event rotation
   const nextDay = state.day + 1;
@@ -2129,8 +2204,12 @@ function advanceSingleDay(state: GameState, extraSalesGold = 0): GameState {
     ...state,
     gold: endingGold,
     fame: nextFame,
-    guildXp: nextGuildXp,
+    guildXp: guildSpApplied.nextGuildXp,
     guildLevel: nextGuildLevel,
+    xp:
+      guildSpApplied.guildSpGained > 0
+        ? { ...state.xp, researchPoints: guildSpApplied.nextResearchPoints }
+        : state.xp,
     day: nextDay,
     shopClockMinutes: 480,
     customerSeed: nextSeed,
@@ -2247,6 +2326,11 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       ) {
         return state;
       }
+      const sb = aggregateSkillBonuses(state.playerSkillRanks);
+      const maxQueueSlots = 1 + sb.researchQueueBonus;
+      if (state.activeResearch && state.researchQueue.length >= maxQueueSlots) {
+        return state;
+      }
       const prereqs = checkBlueprintResearchPrereqs(bp, state);
       if (!prereqs.ok) return state;
       const rpCost = action.researchXpCost ?? prereqs.requiredResearchXp;
@@ -2255,7 +2339,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       const project: ActiveResearchProject = {
         blueprintId: action.blueprintId,
         name: action.name,
-        requiredEffort: Math.max(12, action.requiredEffort),
+        requiredEffort: Math.max(8, action.requiredEffort),
         accumulatedEffort: 0,
         goldPaid: action.goldCost,
         researchXpPaid: rpCost,
@@ -2430,26 +2514,33 @@ function gameReducer(state: GameState, action: GameAction): GameState {
             }
           : state.forgedBlueprintMaxQuality;
 
+      const sb = aggregateSkillBonuses(state.playerSkillRanks);
       const xpApplied = applyProgressionXpGain(state.xp, {
         typeId: action.typeId,
         blueprintId: action.blueprintId,
         mainRawXp: action.mainXpGain,
         typeRawXp: action.typeXpGain,
         blueprintRawXp: action.blueprintXpGain,
+        xpMultiplier: 1 + sb.xpGainPct / 100,
       });
 
-      const nextGuildXp = state.guildXp + (action.freeTestMode ? 0 : 14);
+      const guildSp = applyGuildXpWithSp(
+        state.guildXp,
+        action.freeTestMode ? 0 : 14,
+        xpApplied.nextXp.researchPoints
+      );
       return {
         ...state,
         fame: state.fame + action.fameGain,
-        guildXp: nextGuildXp,
-        guildLevel: getGuildLevelFromXp(nextGuildXp),
+        guildXp: guildSp.nextGuildXp,
+        guildLevel: guildSp.nextGuildLevel,
         materials: nextMaterials,
         materialPurities: nextPurities,
         forgedBlueprintMaxQuality: nextForgedMax,
         gearVault: [action.vaultItem, ...nextVaultBase],
         xp: {
           ...xpApplied.nextXp,
+          researchPoints: guildSp.nextResearchPoints,
           hammerTier: Math.max(
             state.xp.hammerTier,
             action.newHammerTier ? Math.min(10, action.newHammerTier) : state.xp.hammerTier
@@ -2504,12 +2595,14 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       const pickup = state.completedForgePickup;
       if (!pickup) return state;
 
+      const sb = aggregateSkillBonuses(state.playerSkillRanks);
       const xpApplied = applyProgressionXpGain(state.xp, {
         typeId: pickup.typeId,
         blueprintId: pickup.blueprintId,
         mainRawXp: pickup.mainXpGain,
         typeRawXp: pickup.typeXpGain,
         blueprintRawXp: pickup.blueprintXpGain,
+        xpMultiplier: 1 + sb.xpGainPct / 100,
       });
 
       const forgedOrder =
@@ -2527,7 +2620,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
             }
           : state.forgedBlueprintMaxQuality;
 
-      const nextGuildXp = state.guildXp + 14;
+      const guildSp = applyGuildXpWithSp(state.guildXp, 14, xpApplied.nextXp.researchPoints);
       let nextFurniture = state.shopFurniture;
       let stockedOnShelf = false;
 
@@ -2580,14 +2673,15 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       return {
         ...state,
         fame: state.fame + pickup.fameGain,
-        guildXp: nextGuildXp,
-        guildLevel: getGuildLevelFromXp(nextGuildXp),
+        guildXp: guildSp.nextGuildXp,
+        guildLevel: guildSp.nextGuildLevel,
         forgedBlueprintMaxQuality: nextForgedMax,
         gearVault: nextVault,
         shopFurniture: nextFurniture,
         completedForgePickup: null,
         xp: {
           ...xpApplied.nextXp,
+          researchPoints: guildSp.nextResearchPoints,
           hammerTier: Math.max(
             state.xp.hammerTier,
             pickup.newHammerTier ? Math.min(10, pickup.newHammerTier) : state.xp.hammerTier
@@ -2739,9 +2833,11 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         necklaceId: state.playerLoadout.necklaceId === action.gearId ? null : state.playerLoadout.necklaceId,
       };
 
+      const sb = aggregateSkillBonuses(state.playerSkillRanks);
+      const effectiveFameGain = Math.round(action.fameGain * (1 + sb.fameGainPct / 100));
       const updated: GameState = {
         ...state,
-        fame: Math.max(0, state.fame + action.fameGain),
+        fame: Math.max(0, state.fame + effectiveFameGain),
         gearVault: state.gearVault.filter((g) => g.id !== action.gearId),
         workers: nextWorkers,
         shopFurniture: nextFurniture,
@@ -2865,6 +2961,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       const zone = EXPEDITION_ZONES.find((z) => z.id === action.zoneId);
       if (!worker || !zone || state.gold < zone.feeGold) return state;
 
+      const sb = aggregateSkillBonuses(state.playerSkillRanks);
       const marketSpec =
         DYNAMIC_MARKET_EVENTS.find((e) => e.id === state.activeMarketEvent.eventId) ?? null;
       const pityBonus = state.expeditionPity[zone.id] ?? 0;
@@ -2878,20 +2975,26 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         pityBonus
       );
 
-      const rollSuccess = Math.random() * 100 <= forecast.successChance;
-      const rollRare = rollSuccess && Math.random() * 100 <= forecast.rareDropChance;
+      const effectiveSuccessChance = Math.min(98, forecast.successChance + Math.round(sb.hazardResistPct * 0.25));
+      const effectiveRareChance = Math.min(95, forecast.rareDropChance + sb.rareDropChancePct);
+      const rollSuccess = Math.random() * 100 <= effectiveSuccessChance;
+      const rollRare = rollSuccess && Math.random() * 100 <= effectiveRareChance;
 
       const primaryGear = worker.equippedPrimaryId
         ? state.gearVault.find((g) => g.id === worker.equippedPrimaryId)
         : null;
-      const yieldMult = 1 + ((primaryGear?.rpgStats.gatherYieldPct ?? 0) / 100);
+      const yieldMult = 1 + ((primaryGear?.rpgStats.gatherYieldPct ?? 0) + sb.gatherYieldPct) / 100;
       const stanceYieldMult = action.stance === 'deep' ? 1.35 : 1.0;
 
       const nextMaterials = { ...state.materials };
       const nextPurities = { ...state.materialPurities };
       const gainedMaterials: ExpeditionResultReport['gainedMaterials'] = [];
 
-      const durabilityLost = action.stance === 'deep' ? 14 : 8;
+      const rawDurLoss = action.stance === 'deep' ? 14 : 8;
+      const durabilityLost = Math.max(
+        2,
+        Math.round(rawDurLoss * Math.max(0.4, 1 - sb.gearDurabilityPreservationPct / 100))
+      );
       const nextVault = state.gearVault.map((g) => {
         if (g.id === worker.equippedPrimaryId || g.id === worker.equippedArmorId) {
           return { ...g, durability: Math.max(0, g.durability - durabilityLost) };
@@ -2935,7 +3038,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       const workerPurityParams = {
         guildLevel: state.guildLevel,
         toolScore: workerToolScore,
-        rareBonusPct: forecast.rareDropChance,
+        rareBonusPct: effectiveRareChance + sb.purityShiftBonus * 1.4,
         biomeTier: zoneBiomeTier as 'I' | 'II' | 'III' | 'IV',
         stanceBonus: action.stance === 'deep' ? 8 : -3,
       };
@@ -3008,7 +3111,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       const gainedGems: EnchantmentGemDropSummary[] = [];
       if (rollSuccess && zone.workerRole === 'hunter' && zone.entityIds.length > 0) {
         for (const entId of zone.entityIds) {
-          const drops = rollMobGemDrops(entId, forecast.rareDropChance);
+          const drops = rollMobGemDrops(entId, effectiveRareChance);
           for (const d of drops) {
             addGemUnits(nextGemInventory, d.gemId, d.level, d.qty);
             gainedGems.push({
@@ -3043,13 +3146,22 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         ? `${worker.name} returned from ${zone.name} with secondary haul (rare miss; Tracking Pity +5% -> +${newPityBonus}%).`
         : `${worker.name} encountered heavy hazard in ${zone.name}! Gear took -${durabilityLost} Durability; Pity +5% -> +${newPityBonus}%.`;
 
-      const nextGuildXp = state.guildXp + (rollRare ? 55 : rollSuccess ? 35 : 12);
+      const guildSp = applyGuildXpWithSp(
+        state.guildXp,
+        rollRare ? 55 : rollSuccess ? 35 : 12,
+        state.xp.researchPoints
+      );
+      const fameAdd = Math.round((rollRare ? 12 : rollSuccess ? 4 : 0) * (1 + sb.fameGainPct / 100));
       return {
         ...state,
         gold: Math.max(0, state.gold - zone.feeGold),
-        fame: state.fame + (rollRare ? 12 : rollSuccess ? 4 : 0),
-        guildXp: nextGuildXp,
-        guildLevel: getGuildLevelFromXp(nextGuildXp),
+        fame: state.fame + fameAdd,
+        guildXp: guildSp.nextGuildXp,
+        guildLevel: guildSp.nextGuildLevel,
+        xp:
+          guildSp.guildSpGained > 0
+            ? { ...state.xp, researchPoints: guildSp.nextResearchPoints }
+            : state.xp,
         materials: nextMaterials,
         materialPurities: nextPurities,
         gemInventory: nextGemInventory,
@@ -3089,6 +3201,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       );
       if (squad.length === 0) return state;
 
+      const sb = aggregateSkillBonuses(state.playerSkillRanks);
       const biome = getWorldBiomeById(action.biomeId);
       const provision = getProvisionTierById(action.provisionTierId);
 
@@ -3105,6 +3218,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
           withHazardSupplies: action.withHazardSupplies,
           guildLevel: state.guildLevel,
           marketRiskDelta: marketSpec?.minerRiskDelta ?? 0,
+          skillBonuses: sb,
         });
         report.totalGoldSpent = action.totalGoldCost;
         report.netProfitGold = report.estimatedLootValueGold - action.totalGoldCost;
@@ -3153,16 +3267,26 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         });
         report.leveledUpWorkerNames = leveledNames;
 
-        const nextGuildXp = state.guildXp + report.guildXpGained;
-        const fameGain =
-          report.outcomeTier === 'triumphant' ? 14 : report.outcomeTier === 'completed' ? 6 : 0;
+        const guildSp = applyGuildXpWithSp(
+          state.guildXp,
+          report.guildXpGained,
+          state.xp.researchPoints
+        );
+        const fameGain = Math.round(
+          (report.outcomeTier === 'triumphant' ? 14 : report.outcomeTier === 'completed' ? 6 : 0) *
+            (1 + sb.fameGainPct / 100)
+        );
 
         return {
           ...state,
           gold: Math.max(0, state.gold - action.totalGoldCost),
           fame: state.fame + fameGain,
-          guildXp: nextGuildXp,
-          guildLevel: getGuildLevelFromXp(nextGuildXp),
+          guildXp: guildSp.nextGuildXp,
+          guildLevel: guildSp.nextGuildLevel,
+          xp:
+            guildSp.guildSpGained > 0
+              ? { ...state.xp, researchPoints: guildSp.nextResearchPoints }
+              : state.xp,
           materials: nextMaterials,
           materialPurities: nextPurities,
           gemInventory: nextGemInventory,
@@ -3200,6 +3324,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
     case 'RESOLVE_ACTIVE_EXPEDITION': {
       const exp = state.activeExpeditions.find((e) => e.id === action.expeditionId);
       if (!exp) return state;
+      const sb = aggregateSkillBonuses(state.playerSkillRanks);
       const squad = state.workers.filter((w) => exp.workerIds.includes(w.id));
       const marketSpec =
         DYNAMIC_MARKET_EVENTS.find((e) => e.id === state.activeMarketEvent.eventId) ?? null;
@@ -3214,6 +3339,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         withHazardSupplies: exp.withHazardSupplies,
         guildLevel: state.guildLevel,
         marketRiskDelta: marketSpec?.minerRiskDelta ?? 0,
+        skillBonuses: sb,
       });
       report.totalGoldSpent = exp.totalGoldPaid;
       report.netProfitGold = report.estimatedLootValueGold - exp.totalGoldPaid;
@@ -3262,15 +3388,25 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       });
       report.leveledUpWorkerNames = leveledNames;
 
-      const nextGuildXp = state.guildXp + report.guildXpGained;
-      const fameGain =
-        report.outcomeTier === 'triumphant' ? 14 : report.outcomeTier === 'completed' ? 6 : 0;
+      const guildSp = applyGuildXpWithSp(
+        state.guildXp,
+        report.guildXpGained,
+        state.xp.researchPoints
+      );
+      const fameGain = Math.round(
+        (report.outcomeTier === 'triumphant' ? 14 : report.outcomeTier === 'completed' ? 6 : 0) *
+          (1 + sb.fameGainPct / 100)
+      );
 
       return {
         ...state,
         fame: state.fame + fameGain,
-        guildXp: nextGuildXp,
-        guildLevel: getGuildLevelFromXp(nextGuildXp),
+        guildXp: guildSp.nextGuildXp,
+        guildLevel: guildSp.nextGuildLevel,
+        xp:
+          guildSp.guildSpGained > 0
+            ? { ...state.xp, researchPoints: guildSp.nextResearchPoints }
+            : state.xp,
         materials: nextMaterials,
         materialPurities: nextPurities,
         gemInventory: nextGemInventory,
@@ -3305,13 +3441,19 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       if (contract.maxWeightKg && gear.weightKg > contract.maxWeightKg) return state;
       if (contract.minDurability && gear.durability < contract.minDurability) return state;
 
+      const sb = aggregateSkillBonuses(state.playerSkillRanks);
       const standingBonusMult = 1 + (state.guildStandings[contract.guildId] ?? 0) / 150;
-      const rewardGold = Math.round((contract.rewardGold + gear.estimatedValue * 0.45) * standingBonusMult);
+      const rewardGold = Math.round(
+        (contract.rewardGold + gear.estimatedValue * 0.45) *
+          standingBonusMult *
+          (1 + sb.commissionBonusGoldPct / 100)
+      );
 
+      const repGain = Math.round(contract.rewardReputation * (1 + sb.guildRepBonusPct / 100));
       const nextStandings = { ...state.guildStandings };
       nextStandings[contract.guildId] = Math.min(
         100,
-        (nextStandings[contract.guildId] ?? 0) + contract.rewardReputation
+        (nextStandings[contract.guildId] ?? 0) + repGain
       );
       if (contract.guildId === 'iron_vanguard' || contract.guildId === 'crown_garrison') {
         nextStandings['shadow_syndicate'] = Math.max(0, (nextStandings['shadow_syndicate'] ?? 0) - 4);
@@ -3339,17 +3481,26 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         blueprintId: gear.blueprintId,
         mainRawXp: 24,
         typeRawXp: 12,
+        xpMultiplier: 1 + sb.xpGainPct / 100,
       });
 
-      const nextGuildXp = state.guildXp + 90 + contract.minQualityTier * 28;
+      const guildSp = applyGuildXpWithSp(
+        state.guildXp,
+        90 + contract.minQualityTier * 28,
+        xpContract.nextXp.researchPoints
+      );
+      const contractFame = Math.round(contract.rewardFame * (1 + sb.fameGainPct / 100));
       return {
         ...state,
         gold: state.gold + rewardGold,
         dailySalesTrack: state.dailySalesTrack + rewardGold,
-        fame: state.fame + contract.rewardFame,
-        guildXp: nextGuildXp,
-        guildLevel: getGuildLevelFromXp(nextGuildXp),
-        xp: xpContract.nextXp,
+        fame: state.fame + contractFame,
+        guildXp: guildSp.nextGuildXp,
+        guildLevel: guildSp.nextGuildLevel,
+        xp: {
+          ...xpContract.nextXp,
+          researchPoints: guildSp.nextResearchPoints,
+        },
         guildStandings: nextStandings,
         completedContractIds: state.completedContractIds.includes(contract.id)
           ? state.completedContractIds
@@ -3378,6 +3529,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       const supplyCost = action.goldCost ?? 0;
       if (supplyCost > 0 && state.gold < supplyCost) return state;
 
+      const sb = aggregateSkillBonuses(state.playerSkillRanks);
       const nextMaterials = { ...state.materials };
       const nextPurities = { ...state.materialPurities };
       const nextGemInventory = { ...state.gemInventory };
@@ -3395,23 +3547,38 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       const equippedIds = new Set(
         Object.values(state.playerLoadout).filter((id): id is string => Boolean(id))
       );
+      const adjDurLoss = Math.max(
+        1,
+        Math.round(action.durabilityLoss * Math.max(0.4, 1 - sb.gearDurabilityPreservationPct / 100))
+      );
       const nextVault = state.gearVault.map((g) =>
         equippedIds.has(g.id)
-          ? { ...g, durability: Math.max(0, g.durability - action.durabilityLoss) }
+          ? { ...g, durability: Math.max(0, g.durability - adjDurLoss) }
           : g
       );
-      const nextGuildXp = state.guildXp + (action.guildXpGain ?? (action.victory ? 32 : 8));
       const xpApplied = action.victory
-        ? applyProgressionXpGain(state.xp, { mainRawXp: 22 })
+        ? applyProgressionXpGain(state.xp, {
+            mainRawXp: 22,
+            xpMultiplier: 1 + sb.xpGainPct / 100,
+          })
         : { nextXp: state.xp };
+      const guildSp = applyGuildXpWithSp(
+        state.guildXp,
+        action.guildXpGain ?? (action.victory ? 32 : 8),
+        xpApplied.nextXp.researchPoints
+      );
+      const biomeFame = Math.round(action.fameReward * (1 + sb.fameGainPct / 100));
 
       return {
         ...state,
         gold: Math.max(0, state.gold - supplyCost + action.goldReward),
-        fame: state.fame + action.fameReward,
-        guildXp: nextGuildXp,
-        guildLevel: getGuildLevelFromXp(nextGuildXp),
-        xp: xpApplied.nextXp,
+        fame: state.fame + biomeFame,
+        guildXp: guildSp.nextGuildXp,
+        guildLevel: guildSp.nextGuildLevel,
+        xp: {
+          ...xpApplied.nextXp,
+          researchPoints: guildSp.nextResearchPoints,
+        },
         materials: nextMaterials,
         materialPurities: nextPurities,
         gemInventory: nextGemInventory,
@@ -3542,6 +3709,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       const trustBonus = 1 + Math.max(0, comm.npc.relationshipScore) / 350;
       const exactBonus = check.exactBlueprint ? 1.25 : 1.0;
 
+      const sb = aggregateSkillBonuses(state.playerSkillRanks);
       const itemPayout = Math.max(
         comm.rewardGoldPerItem,
         Math.round(
@@ -3549,24 +3717,39 @@ function gameReducer(state: GameState, action: GameAction): GameState {
             trafficBonus *
             trustBonus *
             marketMult *
-            exactBonus
+            exactBonus *
+            (1 + sb.offerGoldPct / 100)
         )
       );
 
       const nextDelivered = [...comm.deliveredGearIds, item.id];
       const nowCompleted = nextDelivered.length >= comm.requiredQty;
-      const totalGoldEarned = itemPayout + (nowCompleted ? comm.bonusGoldOnCompletion : 0);
-      const totalFameGain = (item.auctionEligible ? 12 : 5) + (nowCompleted ? comm.bonusFame : 0);
+      const commBonusGold = nowCompleted
+        ? Math.round(comm.bonusGoldOnCompletion * (1 + sb.commissionBonusGoldPct / 100))
+        : 0;
+      const totalGoldEarned = itemPayout + commBonusGold;
+      const totalFameGain = Math.round(
+        ((item.auctionEligible ? 12 : 5) + (nowCompleted ? comm.bonusFame : 0)) *
+          (1 + sb.fameGainPct / 100)
+      );
 
-      const commGuildXp = nowCompleted ? 45 + comm.minQualityTier * 15 : 16;
-      const nextGuildXp = state.guildXp + commGuildXp;
+      const commXpMult = 1 + sb.commissionBonusXpPct / 100;
+      const commGuildXp = Math.round(
+        (nowCompleted ? 45 + comm.minQualityTier * 15 : 16) * commXpMult
+      );
       const xpDelivery = applyProgressionXpGain(state.xp, {
         typeId: item.typeId,
         blueprintId: item.blueprintId,
-        mainRawXp: nowCompleted ? 28 : 12,
-        typeRawXp: 14,
-        blueprintRawXp: 8,
+        mainRawXp: Math.round((nowCompleted ? 28 : 12) * commXpMult),
+        typeRawXp: Math.round(14 * commXpMult),
+        blueprintRawXp: Math.round(8 * commXpMult),
+        xpMultiplier: 1 + sb.xpGainPct / 100,
       });
+      const guildSp = applyGuildXpWithSp(
+        state.guildXp,
+        commGuildXp,
+        xpDelivery.nextXp.researchPoints
+      );
       const nextLoadout: PlayerLoadout = {
         weaponId: state.playerLoadout.weaponId === item.id ? null : state.playerLoadout.weaponId,
         armorId: state.playerLoadout.armorId === item.id ? null : state.playerLoadout.armorId,
@@ -3580,9 +3763,12 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         gold: state.gold + totalGoldEarned,
         dailySalesTrack: state.dailySalesTrack + totalGoldEarned,
         fame: state.fame + totalFameGain,
-        guildXp: nextGuildXp,
-        guildLevel: getGuildLevelFromXp(nextGuildXp),
-        xp: xpDelivery.nextXp,
+        guildXp: guildSp.nextGuildXp,
+        guildLevel: guildSp.nextGuildLevel,
+        xp: {
+          ...xpDelivery.nextXp,
+          researchPoints: guildSp.nextResearchPoints,
+        },
         gearVault: state.gearVault.filter((g) => g.id !== item.id),
         shopFurniture: state.shopFurniture.map((f) => ({
           ...f,
@@ -3987,6 +4173,44 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       };
     }
 
+    case 'ALLOCATE_SKILL_POINT': {
+      const node = SKILL_NODE_BY_ID[action.nodeId];
+      if (!node) return state;
+      const currentRank = Math.max(0, Math.floor(state.playerSkillRanks[node.id] ?? 0));
+      if (currentRank >= node.maxRank) return state;
+      if (!isSkillNodeUnlocked(node, state.playerSkillRanks)) return state;
+      if (state.xp.researchPoints < node.costPerRank) return state;
+
+      return {
+        ...state,
+        xp: {
+          ...state.xp,
+          researchPoints: state.xp.researchPoints - node.costPerRank,
+        },
+        playerSkillRanks: {
+          ...state.playerSkillRanks,
+          [node.id]: currentRank + 1,
+        },
+      };
+    }
+
+    case 'RESET_PLAYER_SKILLS': {
+      const spent = getSkillSpentSp(state.playerSkillRanks);
+      if (spent <= 0) return state;
+      const goldCost = action.freeTestMode ? 0 : getSkillResetGoldCost(spent);
+      if (!action.freeTestMode && state.gold < goldCost) return state;
+
+      return {
+        ...state,
+        gold: Math.max(0, state.gold - goldCost),
+        xp: {
+          ...state.xp,
+          researchPoints: state.xp.researchPoints + spent,
+        },
+        playerSkillRanks: {},
+      };
+    }
+
     default:
       return state;
   }
@@ -3995,6 +4219,9 @@ function gameReducer(state: GameState, action: GameAction): GameState {
 interface GameStateContextValue {
   state: GameState;
   synergies: WorkshopSynergies;
+  skillBonuses: AggregatedSkillBonuses;
+  skillTreeSpentSp: number;
+  maxResearchQueueSlots: number;
   activeMarketEventSpec: MarketEventSpec;
   dailyResearchEffortPerDay: number;
   dailyWageTotal: number;
@@ -4015,6 +4242,8 @@ interface GameStateContextValue {
   buyGear: (item: Omit<VaultGearItem, 'createdDay' | 'source'>) => boolean;
   startResearch: (blueprintId: string) => { ok: boolean; message: string };
   cancelResearch: (blueprintId: string) => void;
+  allocateSkillPoint: (nodeId: string) => { ok: boolean; message: string };
+  resetPlayerSkills: (freeTestMode?: boolean) => { ok: boolean; message: string };
   smeltAlloy: (recipeId: string) => { ok: boolean; message: string };
   startRefiningJob: (
     materialId: string,
@@ -4056,14 +4285,36 @@ const GameStateContext = createContext<GameStateContextValue | null>(null);
 
 export function GameStateProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(gameReducer, undefined, loadInitialGameState);
+  const latestStateRef = useRef(state);
+  latestStateRef.current = state;
 
   useEffect(() => {
-    try {
-      localStorage.setItem(UNIFIED_STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // ignore storage quota errors
-    }
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(UNIFIED_STORAGE_KEY, JSON.stringify(latestStateRef.current));
+      } catch {
+        // ignore storage quota errors
+      }
+    }, 600);
+    return () => window.clearTimeout(timer);
   }, [state]);
+
+  useEffect(() => {
+    const flushSave = () => {
+      try {
+        localStorage.setItem(UNIFIED_STORAGE_KEY, JSON.stringify(latestStateRef.current));
+      } catch {
+        // ignore storage quota errors
+      }
+    };
+    window.addEventListener('pagehide', flushSave);
+    window.addEventListener('beforeunload', flushSave);
+    return () => {
+      window.removeEventListener('pagehide', flushSave);
+      window.removeEventListener('beforeunload', flushSave);
+      flushSave();
+    };
+  }, []);
 
   // Persistent real-time workshop clock (1x = 1 in-game min/sec, 2x = 2 min/sec, 0 = paused)
   useEffect(() => {
@@ -4097,6 +4348,18 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
     [state.workshopStations, state.shopFurniture, state.shopExpansionLevel, state.gearVault]
   );
 
+  const skillBonuses = useMemo(
+    () => aggregateSkillBonuses(state.playerSkillRanks),
+    [state.playerSkillRanks]
+  );
+
+  const skillTreeSpentSp = useMemo(
+    () => getSkillSpentSp(state.playerSkillRanks),
+    [state.playerSkillRanks]
+  );
+
+  const maxResearchQueueSlots = 1 + skillBonuses.researchQueueBonus;
+
   const activeMarketEventSpec = useMemo(
     () =>
       DYNAMIC_MARKET_EVENTS.find((e) => e.id === state.activeMarketEvent.eventId) ??
@@ -4109,10 +4372,10 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
     [state, synergies]
   );
 
-  const dailyWageTotal = useMemo(
-    () => state.workers.reduce((sum, w) => sum + w.dailyWage, 0),
-    [state.workers]
-  );
+  const dailyWageTotal = useMemo(() => {
+    const raw = state.workers.reduce((sum, w) => sum + w.dailyWage, 0);
+    return Math.round(raw * Math.max(0.5, 1 - skillBonuses.wageSavingsPct / 100));
+  }, [state.workers, skillBonuses.wageSavingsPct]);
 
   const dailyHearthUpkeep = useMemo(() => computeHearthFuelCost(state), [state]);
 
@@ -4126,6 +4389,9 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
     return {
       state,
       synergies,
+      skillBonuses,
+      skillTreeSpentSp,
+      maxResearchQueueSlots,
       activeMarketEventSpec,
       dailyResearchEffortPerDay,
       dailyWageTotal,
@@ -4163,32 +4429,48 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
         ) {
           return { ok: false, message: `${bp.name} is already in your Research Queue.` };
         }
+        if (state.activeResearch && state.researchQueue.length >= maxResearchQueueSlots) {
+          return {
+            ok: false,
+            message: `Research Queue full (${state.researchQueue.length}/${maxResearchQueueSlots}). Unlock Research Queue Capacity in Scholar & Drafting or cancel a queued study.`,
+          };
+        }
         const prereqs = checkBlueprintResearchPrereqs(bp, state);
         if (!prereqs.ok && prereqs.reason) {
           return { ok: false, message: prereqs.reason };
         }
         const focusScale = Math.max(0.65, Math.min(1.25, 1 - synergies.researchBonusPct / 150));
-        const goldCost = bp.isStarter ? 0 : Math.max(5, Math.round(bp.researchCost.gold * focusScale));
-        const rpCost = prereqs.requiredResearchXp;
+        const goldSkillMult = Math.max(0.5, 1 - skillBonuses.researchGoldDiscountPct / 100);
+        const goldCost = bp.isStarter
+          ? 0
+          : Math.max(5, Math.round(bp.researchCost.gold * focusScale * goldSkillMult));
+        const spCost = prereqs.requiredResearchXp;
         if (state.gold < goldCost) {
           return { ok: false, message: `Need ${goldCost}g to fund research for ${bp.name}.` };
         }
-        if (state.xp.researchPoints < rpCost) {
+        if (state.xp.researchPoints < spCost) {
           return {
             ok: false,
-            message: `Need ${rpCost} Research Exp (RP) to research ${bp.name} (you have ${state.xp.researchPoints} RP).`,
+            message: `Need ${spCost} Skill Points (SP) to research ${bp.name} (you have ${state.xp.researchPoints} SP).`,
           };
         }
+        const effRequiredEffort = Math.max(
+          8,
+          Math.round(
+            bp.researchCost.effort *
+              Math.max(0.45, 1 - skillBonuses.researchDurationReductionPct / 100)
+          )
+        );
         dispatch({
           type: 'START_RESEARCH',
           blueprintId: bp.id,
           name: bp.name,
-          requiredEffort: bp.researchCost.effort,
+          requiredEffort: effRequiredEffort,
           goldCost,
-          researchXpCost: rpCost,
+          researchXpCost: spCost,
         });
-        const estDays = Math.max(1, Math.ceil(bp.researchCost.effort / dailyResearchEffortPerDay));
-        const costNote = rpCost > 0 ? `${goldCost}g + ${rpCost} RP` : `${goldCost}g`;
+        const estDays = Math.max(1, Math.ceil(effRequiredEffort / dailyResearchEffortPerDay));
+        const costNote = spCost > 0 ? `${goldCost}g + ${spCost} SP` : `${goldCost}g`;
         return {
           ok: true,
           message: state.activeResearch
@@ -4197,6 +4479,51 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
         };
       },
       cancelResearch: (blueprintId) => dispatch({ type: 'CANCEL_RESEARCH', blueprintId }),
+      allocateSkillPoint: (nodeId) => {
+        const node = SKILL_NODE_BY_ID[nodeId];
+        if (!node) return { ok: false, message: 'Skill node not found.' };
+        const currentRank = Math.max(0, Math.floor(state.playerSkillRanks[node.id] ?? 0));
+        if (currentRank >= node.maxRank) {
+          return { ok: false, message: `${node.name} is already at Max Rank (${node.maxRank}/${node.maxRank}).` };
+        }
+        if (!isSkillNodeUnlocked(node, state.playerSkillRanks)) {
+          return {
+            ok: false,
+            message: `Unlock a connected parent skill node first before learning ${node.name}.`,
+          };
+        }
+        if (state.xp.researchPoints < node.costPerRank) {
+          return {
+            ok: false,
+            message: `Need ${node.costPerRank} SP for ${node.name} (you have ${state.xp.researchPoints} SP).`,
+          };
+        }
+        dispatch({ type: 'ALLOCATE_SKILL_POINT', nodeId });
+        return {
+          ok: true,
+          message: `Upgraded ${node.name} to Rank ${currentRank + 1}/${node.maxRank} (-${node.costPerRank} SP).`,
+        };
+      },
+      resetPlayerSkills: (freeTestMode = false) => {
+        const spent = getSkillSpentSp(state.playerSkillRanks);
+        if (spent <= 0) {
+          return { ok: false, message: 'No Skill Points have been allocated yet.' };
+        }
+        const goldCost = freeTestMode ? 0 : getSkillResetGoldCost(spent);
+        if (!freeTestMode && state.gold < goldCost) {
+          return {
+            ok: false,
+            message: `Need ${goldCost.toLocaleString()}g to reset ${spent} SP in your Skill Tree.`,
+          };
+        }
+        dispatch({ type: 'RESET_PLAYER_SKILLS', freeTestMode });
+        return {
+          ok: true,
+          message: freeTestMode
+            ? `Sandbox Reset: Refunded ${spent} SP (0g fee). Unlocked blueprints preserved.`
+            : `Skill Tree Reset (-${goldCost.toLocaleString()}g): Refunded ${spent} SP! Unlocked blueprints preserved.`,
+        };
+      },
       smeltAlloy: (recipeId) => {
         const recipe = ALLOY_RECIPES.find((r) => r.id === recipeId);
         if (!recipe) return { ok: false, message: 'Unknown alloy recipe.' };
@@ -4485,6 +4812,9 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
   }, [
     state,
     synergies,
+    skillBonuses,
+    skillTreeSpentSp,
+    maxResearchQueueSlots,
     activeMarketEventSpec,
     dailyResearchEffortPerDay,
     dailyWageTotal,

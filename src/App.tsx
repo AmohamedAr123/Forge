@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, FastForward, Pause, Play, Search, Timer } from 'lucide-react';
 import { DictionaryIcon } from './components/DictionaryIcon';
 import { SearchModal } from './components/SearchModal';
+import { SkillsTechTree } from './components/SkillsTechTree';
 import { EQUIPMENT_TYPES } from './data/blueprints';
 import {
   formatShopClock,
@@ -42,6 +43,7 @@ type AppTab =
   | 'shop'
   | 'sandbox'
   | 'blueprints'
+  | 'skills'
   | 'materials'
   | 'dictionary'
   | 'planner'
@@ -236,7 +238,7 @@ function AppShell() {
                   title={`Main Level XP: ${state.xp.mainProgress}/${getMainXpRequiredForNextLevel(state.xp.mainXp)}`}
                 >
                   Lv {state.xp.mainXp}
-                  <span className="text-fuchsia-300">· {state.xp.researchPoints} RP</span>
+                  <span className="text-fuchsia-300">· {state.xp.researchPoints} SP</span>
                 </span>
                 <div className="flex items-center gap-0.5 border-l border-slate-400/15 pl-2">
                   {[
@@ -276,6 +278,7 @@ function AppShell() {
 
             <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto max-w-full">
               {[
+                { id: 'skills' as AppTab, label: `Skill Tree (${state.xp.researchPoints} SP)` },
                 { id: 'planner' as AppTab, label: '3D Floor Layout' },
                 { id: 'world' as AppTab, label: 'NPCs & Guilds' },
                 { id: 'systems' as AppTab, label: 'Core Rules' },
@@ -307,6 +310,7 @@ function AppShell() {
               initialBlueprintId={focusedBlueprintId}
             />
           )}
+          {activeTab === 'skills' && <SkillsTechTree />}
           {activeTab === 'materials' && <MaterialsAndSetsView initialSection="materials" />}
           {activeTab === 'dictionary' && <MaterialsAndSetsView initialSection="dictionary" />}
           {activeTab === 'planner' && <WorkshopPlannerView />}

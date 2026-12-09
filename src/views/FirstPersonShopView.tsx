@@ -59,6 +59,7 @@ import { GemIconSvg } from '../components/GemIconSvg';
 import { MaterialIconSvg } from '../components/MaterialIconSvg';
 import { NpcPortraitSvg } from '../components/NpcPortraitSvg';
 import { ResearchTechTree } from '../components/ResearchTechTree';
+import { SkillsTechTree } from '../components/SkillsTechTree';
 import {
   evaluateCommissionItemMatch,
   formatShopClock,
@@ -164,6 +165,7 @@ export function FirstPersonShopView({
   const {
     state,
     synergies,
+    skillBonuses,
     activeMarketEventSpec,
     dailyResearchEffortPerDay,
     dailyWageTotal,
@@ -278,6 +280,7 @@ export function FirstPersonShopView({
   const [counterFeedback, setCounterFeedback] = useState<string | null>(null);
   const [researchModalOpen, setResearchModalOpen] = useState(false);
   const [researchFocusTypeId, setResearchFocusTypeId] = useState<EquipmentTypeId>('longswords');
+  const [skillTreeOpen, setSkillTreeOpen] = useState(false);
 
   // Outside Town Store & Storage Chest
   const [outsideStoreOpen, setOutsideStoreOpen] = useState(false);
@@ -348,6 +351,7 @@ export function FirstPersonShopView({
     settingsOpen ||
     ledgerOpen ||
     researchModalOpen ||
+    skillTreeOpen ||
     furnitureShopOpen ||
     activeShelfId !== null ||
     gemAltarOpen ||
@@ -381,6 +385,7 @@ export function FirstPersonShopView({
         setSettingsOpen(false);
         setLedgerOpen(false);
         setResearchModalOpen(false);
+        setSkillTreeOpen(false);
         setFurnitureShopOpen(false);
         setActiveShelfId(null);
         setGemAltarOpen(false);
@@ -414,6 +419,8 @@ export function FirstPersonShopView({
       } else if (k === 't') {
         setResearchFocusTypeId(activeCustomer.typeId);
         setResearchModalOpen((prev) => !prev);
+      } else if (k === 'k') {
+        setSkillTreeOpen((prev) => !prev);
       } else if (k === 'm') {
         setMoveMode((prev) => {
           const next = !prev;
@@ -461,6 +468,7 @@ export function FirstPersonShopView({
     const q = storeSearch.trim().toLowerCase();
     const rareSet = new Set(state.activeMarketEvent.rareShopMaterialIds);
     const taxFactor = 1 - guildTaxDiscountPct / 100;
+    const skillDiscountFactor = Math.max(0.65, 1 - skillBonuses.shopMaterialDiscountPct / 100);
     const purityCostMult = PURITY_GRADE_SPECS[selectedShopPurity].shopPriceMult;
 
     return MATERIALS.filter((m) => {
@@ -478,7 +486,13 @@ export function FirstPersonShopView({
       const unitPrice = Math.max(
         5,
         Math.round(
-          m.baseMarketCost * tierMarkup * purityCostMult * eventMatMult * eventFamMult * taxFactor
+          m.baseMarketCost *
+            tierMarkup *
+            purityCostMult *
+            eventMatMult *
+            eventFamMult *
+            taxFactor *
+            skillDiscountFactor
         )
       );
       const rareStock =
@@ -492,6 +506,7 @@ export function FirstPersonShopView({
     state.activeMarketEvent.rareShopStock,
     activeMarketEventSpec,
     guildTaxDiscountPct,
+    skillBonuses.shopMaterialDiscountPct,
   ]);
 
   const storeGearStock = useMemo<Omit<PurchasedGearItem, 'boughtDay'>[]>(() => {
@@ -568,6 +583,7 @@ export function FirstPersonShopView({
     setSettingsOpen(false);
     setLedgerOpen(false);
     setResearchModalOpen(false);
+    setSkillTreeOpen(false);
     setFurnitureShopOpen(false);
     setActiveShelfId(null);
     setGemAltarOpen(false);
@@ -700,8 +716,9 @@ export function FirstPersonShopView({
     const trafficMult = 1 + synergies.shopTrafficPct / 150;
     const marketMult = activeMarketEventSpec.sellTypeMultipliers[item.typeId] ?? 1.0;
     const guildBonus = 1 + guildTaxDiscountPct / 150;
+    const skillAuctionMult = 1 + skillBonuses.auctionValuePct / 100;
     const auctionGold = Math.round(
-      item.estimatedValue * qualityMult * trafficMult * marketMult * guildBonus
+      item.estimatedValue * qualityMult * trafficMult * marketMult * guildBonus * skillAuctionMult
     );
     const baseFame =
       item.qualityClass === 'Mysterious'
@@ -894,7 +911,7 @@ export function FirstPersonShopView({
           <div className="rounded-lg border border-slate-400/20 bg-[#12151C] px-2.5 min-h-[34px] flex items-center gap-2 text-[11px] shadow-lg">
             <div
               className="flex items-center gap-1.5 pr-1 border-r border-slate-400/15"
-              title={`Main Level ${state.xp.mainXp} (${state.xp.mainProgress}/${getMainXpRequiredForNextLevel(state.xp.mainXp)} XP) · Research Exp Pool: ${state.xp.researchPoints} RP`}
+              title={`Main Level ${state.xp.mainXp} (${state.xp.mainProgress}/${getMainXpRequiredForNextLevel(state.xp.mainXp)} XP) · Skill Points Pool: ${state.xp.researchPoints} SP`}
             >
               <span className="font-mono font-bold text-sky-300 tabular-nums">
                 Lv {state.xp.mainXp}
@@ -915,7 +932,7 @@ export function FirstPersonShopView({
                 />
               </span>
               <span className="font-mono font-semibold text-fuchsia-300 tabular-nums">
-                {state.xp.researchPoints} RP
+                {state.xp.researchPoints} SP
               </span>
             </div>
             <div className="flex items-center gap-1">
@@ -1033,6 +1050,16 @@ export function FirstPersonShopView({
             <FlaskConical className="w-3.5 h-3.5 text-sky-400" />
             <span className="hidden lg:inline">Tech</span>
             <span className="font-mono text-[9px] text-sky-300/75">[T]</span>
+          </button>
+
+          <button
+            onClick={() => setSkillTreeOpen(true)}
+            className="inline-flex items-center gap-1 rounded-lg border border-fuchsia-500/40 bg-[#12151C] hover:border-fuchsia-400 px-2 min-h-[34px] text-[11px] font-medium text-fuchsia-200 shadow-lg cursor-pointer"
+            title="Blacksmith 88-Node Skill Tree [K]"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-fuchsia-400" />
+            <span className="hidden lg:inline">Skills</span>
+            <span className="font-mono text-[9px] text-fuchsia-300/80">[K]</span>
           </button>
 
           <button
@@ -2088,9 +2115,13 @@ export function FirstPersonShopView({
                           const shelfMult = 1 + synergies.shopTrafficPct / 100;
                           const marketMult = activeMarketEventSpec.sellTypeMultipliers[g.typeId] ?? 1.0;
                           const guildBonus = 1 + guildTaxDiscountPct / 200;
+                          const offerSkillMult = 1 + skillBonuses.offerGoldPct / 100;
+                          const auctionSkillMult = 1 + skillBonuses.auctionValuePct / 100;
                           const quickPrice = Math.max(
                             10,
-                            Math.round(g.estimatedValue * shelfMult * marketMult * guildBonus)
+                            Math.round(
+                              g.estimatedValue * shelfMult * marketMult * guildBonus * offerSkillMult
+                            )
                           );
                           const auctionEst = Math.round(
                             g.estimatedValue *
@@ -2103,7 +2134,8 @@ export function FirstPersonShopView({
                                 : 1.55) *
                               (1 + synergies.shopTrafficPct / 150) *
                               marketMult *
-                              guildBonus
+                              guildBonus *
+                              auctionSkillMult
                           );
 
                           return (
@@ -2741,6 +2773,17 @@ export function FirstPersonShopView({
                   }
                 }}
               />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* IN-SHOP MODAL: 88-NODE BLACKSMITH SKILL TREE [K] */}
+      {skillTreeOpen && (
+        <div className="absolute inset-0 z-30 bg-[#07090D]/90 flex items-center justify-center p-2 sm:p-4">
+          <div className="w-full max-w-6xl max-h-[92dvh] rounded-xl border border-fuchsia-500/35 bg-[#12151C] flex flex-col overflow-hidden shadow-2xl">
+            <div className="flex-1 overflow-y-auto p-3 sm:p-4">
+              <SkillsTechTree onClose={closeAllModalsAndRelock} />
             </div>
           </div>
         </div>
@@ -3464,7 +3507,8 @@ export function FirstPersonShopView({
           (equippedWeapon?.rpgStats.rareDropChancePct ?? 0) +
           (equippedPick?.rpgStats.rareDropChancePct ?? 0) +
           accRare +
-          accPct.rareDropChancePct;
+          accPct.rareDropChancePct +
+          skillBonuses.rareDropChancePct;
         const { toolScore: soloToolScore, bestToolLabel: soloBestToolLabel } = computeToolQualityScore(
           [
             equippedPick,
@@ -3489,7 +3533,7 @@ export function FirstPersonShopView({
         const soloPurityDist = computeGatheredPurityDistribution({
           guildLevel: guildProgress.level,
           toolScore: soloToolScore,
-          rareBonusPct: playerRareBonus,
+          rareBonusPct: playerRareBonus + skillBonuses.purityShiftBonus * 1.4,
           biomeTier: selectedBiome.tier,
         });
 
@@ -3574,12 +3618,13 @@ export function FirstPersonShopView({
             for (const d of picked.drops) {
               const effChance = Math.min(98, (d.dropChancePercent + playerRareBonus * 0.5) * powerRatio);
               if (Math.random() * 100 <= effChance) {
-                const qty =
+                const rawQty =
                   d.minQty + Math.floor(Math.random() * Math.max(1, d.maxQty - d.minQty + 1));
+                const qty = Math.max(1, Math.round(rawQty * (1 + skillBonuses.gatherYieldPct / 100)));
                 const purity = rollGatheredMaterialPurity({
                   guildLevel: guildProgress.level,
                   toolScore: soloToolScore,
-                  rareBonusPct: playerRareBonus,
+                  rareBonusPct: playerRareBonus + skillBonuses.purityShiftBonus * 1.4,
                   biomeTier: selectedBiome.tier,
                   isBoss: picked.kind === 'boss',
                 });
@@ -3634,9 +3679,13 @@ export function FirstPersonShopView({
           const guildXpGained = Math.round(
             (32 + selectedBiome.requiredGuildLevel * 12) * (bossSlain ? 1.35 : 1.0)
           );
-          const durabilityLost = Math.round(
-            (3 + selectedBiome.requiredGuildLevel * 0.25) *
-              (packHazardSupplies ? 1 : selectedBiome.hazard.durabilityWearMult ?? 1.35)
+          const durabilityLost = Math.max(
+            1,
+            Math.round(
+              (3 + selectedBiome.requiredGuildLevel * 0.25) *
+                (packHazardSupplies ? 1 : selectedBiome.hazard.durabilityWearMult ?? 1.35) *
+                Math.max(0.4, 1 - skillBonuses.gearDurabilityPreservationPct / 100)
+            )
           );
           const summary = `Raided ${selectedBiome.name} (${cycles} encounters${
             bossSlain ? ', Boss encountered!' : ''

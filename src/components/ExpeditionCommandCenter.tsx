@@ -66,7 +66,7 @@ function outcomeStyle(tier: DetailedExpeditionReport['outcomeTier']): string {
 }
 
 export function ExpeditionCommandCenter() {
-  const { state, activeMarketEventSpec, dispatch } = useGameState();
+  const { state, skillBonuses, activeMarketEventSpec, dispatch } = useGameState();
 
   const guildProgress = useMemo(
     () => getGuildXpProgress(state.guildXp),
@@ -131,6 +131,7 @@ export function ExpeditionCommandCenter() {
       withHazardSupplies,
       guildLevel: guildProgress.level,
       marketRiskDelta: activeMarketEventSpec.minerRiskDelta,
+      skillBonuses,
     });
   }, [
     activeBiome.id,
@@ -141,6 +142,7 @@ export function ExpeditionCommandCenter() {
     withHazardSupplies,
     guildProgress.level,
     activeMarketEventSpec.minerRiskDelta,
+    skillBonuses,
   ]);
 
   const toggleWorkerInSquad = (workerId: string) => {

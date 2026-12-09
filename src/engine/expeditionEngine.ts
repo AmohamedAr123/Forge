@@ -5,6 +5,7 @@ import {
   rollMobGemDrops,
 } from '../data/enchantmentGems';
 import { MATERIALS } from '../data/materials';
+import type { AggregatedSkillBonuses } from '../data/skillsTree';
 import type {
   BlueprintTier,
   DetailedExpeditionReport,
@@ -344,10 +345,12 @@ export function evaluateSquadExpeditionForecast(params: {
   withHazardSupplies: boolean;
   guildLevel: number;
   marketRiskDelta?: number;
+  skillBonuses?: Partial<AggregatedSkillBonuses>;
 }): ExpeditionSquadForecast {
   const biome = getWorldBiomeById(params.biomeId);
   const provision = getProvisionTierById(params.provisionTierId);
   const squad = params.squad;
+  const sb = params.skillBonuses;
 
   const memberDiagnostics = squad.map((w) =>
     diagnoseSquadMember(w, params.gearVault, provision.durationHours)
@@ -373,19 +376,24 @@ export function evaluateSquadExpeditionForecast(params: {
   );
   const combinedYieldPct = Math.round(
     memberDiagnostics.reduce((s, m) => s + m.gatherYieldPct, 0) / count +
-      Math.min(35, (count - 1) * 5)
+      Math.min(35, (count - 1) * 5) +
+      (sb?.gatherYieldPct ?? 0)
   );
   const combinedRarePct = Math.round(
     Math.max(0, ...memberDiagnostics.map((m) => m.rareDropChancePct)) +
-      Math.min(18, (count - 1) * 2.5)
+      Math.min(18, (count - 1) * 2.5) +
+      (sb?.rareDropChancePct ?? 0)
   );
 
   const avgSpeedMult =
-    memberDiagnostics.reduce((s, m) => s + m.rank.speedMultiplier, 0) / count || 1;
+    (memberDiagnostics.reduce((s, m) => s + m.rank.speedMultiplier, 0) / count || 1) *
+    (1 + (sb?.expeditionSpeedPct ?? 0) / 100);
   const avgHazardResist =
-    memberDiagnostics.reduce((s, m) => s + m.rank.hazardResistPct, 0) / count || 0;
+    (memberDiagnostics.reduce((s, m) => s + m.rank.hazardResistPct, 0) / count || 0) +
+    (sb?.hazardResistPct ?? 0);
   const avgSupplyBurnMult =
-    memberDiagnostics.reduce((s, m) => s + m.rank.supplyBurnMultiplier, 0) / count || 1;
+    (memberDiagnostics.reduce((s, m) => s + m.rank.supplyBurnMultiplier, 0) / count || 1) *
+    Math.max(0.45, 1 - (sb?.supplyBurnReductionPct ?? 0) / 100);
 
   const miningSpeedBoost =
     biome.hazard.miningSpeedBonusPct && params.focus !== 'hunting'
@@ -395,7 +403,7 @@ export function evaluateSquadExpeditionForecast(params: {
     biome.hazard.attackSpeedPenaltyPct && !params.withHazardSupplies ? 1.15 : 1;
 
   const expectedDurationHours = Math.max(
-    1.5,
+    1.2,
     Number(
       ((provision.durationHours / avgSpeedMult / miningSpeedBoost) * chillPenalty).toFixed(1)
     )
@@ -517,7 +525,8 @@ export function evaluateSquadExpeditionForecast(params: {
       : Math.round(biome.hazard.unmitigatedInjuryPenaltyPct + heavyPlateRisk * 0.6)) +
     (biome.hazard.injuryRiskDeltaPct ?? 0) -
     vanguardProtectionBonusPct -
-    Math.round(avgHazardResist * 0.3);
+    Math.round(avgHazardResist * 0.3) -
+    Math.round(sb?.injuryRiskReductionPct ?? 0);
 
   const injuryRiskPercent =
     squad.length === 0 ? 100 : Math.max(2, Math.min(92, Math.round(rawInjury)));
@@ -547,7 +556,7 @@ export function evaluateSquadExpeditionForecast(params: {
   const purityDist = computeGatheredPurityDistribution({
     guildLevel: params.guildLevel,
     toolScore,
-    rareBonusPct: combinedRarePct,
+    rareBonusPct: combinedRarePct + (sb?.purityShiftBonus ?? 0) * 1.4,
     biomeTier: biome.tier,
   });
 
@@ -663,10 +672,12 @@ export function simulateSquadExpedition(params: {
   withHazardSupplies: boolean;
   guildLevel: number;
   marketRiskDelta?: number;
+  skillBonuses?: Partial<AggregatedSkillBonuses>;
 }): DetailedExpeditionReport {
   const biome = getWorldBiomeById(params.biomeId);
   const provision = getProvisionTierById(params.provisionTierId);
   const forecast = evaluateSquadExpeditionForecast(params);
+  const sb = params.skillBonuses;
   const { toolScore: squadToolScore } = computeToolQualityScore(
     params.squad.flatMap((w) => [
       w.equippedPrimaryId ? params.gearVault.find((g) => g.id === w.equippedPrimaryId) : null,
@@ -707,9 +718,11 @@ export function simulateSquadExpedition(params: {
 
   let squadHp = 100;
   let remainingSupplies = 100;
+  const supplyBurnSkillMult = Math.max(0.45, 1 - (sb?.supplyBurnReductionPct ?? 0) / 100);
   const supplyDrainPerCycle =
     (100 / Math.max(1, provision.cyclesCount)) *
-    (biome.hazard.supplyBurnMult && !params.withHazardSupplies ? biome.hazard.supplyBurnMult : 0.92);
+    (biome.hazard.supplyBurnMult && !params.withHazardSupplies ? biome.hazard.supplyBurnMult : 0.92) *
+    supplyBurnSkillMult;
 
   const cycleLogs: ExpeditionCycleEvent[] = [];
   const lootAccumulator = new Map<
@@ -785,7 +798,8 @@ export function simulateSquadExpedition(params: {
           const purity = rollGatheredMaterialPurity({
             guildLevel: params.guildLevel,
             toolScore: squadToolScore,
-            rareBonusPct: forecast.combinedStats.rareDropChancePct,
+            rareBonusPct:
+              forecast.combinedStats.rareDropChancePct + (sb?.purityShiftBonus ?? 0) * 1.4,
             biomeTier: biome.tier,
             isBoss: enc.kind === 'boss',
           });
@@ -946,14 +960,16 @@ export function simulateSquadExpedition(params: {
     }, 0) +
     totalGems.reduce((sum, g) => sum + getGemGoldValue(g.gemId, g.level) * g.qty, 0);
 
+  const gearKeepMult = Math.max(0.4, 1 - (sb?.gearDurabilityPreservationPct ?? 0) / 100);
   const rawDurability =
     (6 + cyclesCompleted * 1.1) *
     provision.durabilityWearMult *
     (biome.hazard.durabilityWearMult && !params.withHazardSupplies
       ? biome.hazard.durabilityWearMult
       : 1.0) *
-    (outcomeTier === 'critical_failure' ? 1.45 : 1.0);
-  const durabilityLost = Math.max(4, Math.round(rawDurability));
+    (outcomeTier === 'critical_failure' ? 1.45 : 1.0) *
+    gearKeepMult;
+  const durabilityLost = Math.max(3, Math.round(rawDurability));
 
   // Injury rolls per member
   const injuredWorkers: { workerId: string; workerName: string; daysLeft: number }[] = [];
