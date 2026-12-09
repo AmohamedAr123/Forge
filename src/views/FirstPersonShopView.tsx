@@ -44,6 +44,7 @@ import { EncounterIconSvg } from '../components/EncounterIconSvg';
 import { EquipmentSvg } from '../components/EquipmentSvg';
 import {
   FirstPersonShop3D,
+  type RenderPerfStats,
   type ShopInteractableId,
   type ShopInteractableInfo,
 } from '../components/FirstPersonShop3D';
@@ -196,6 +197,8 @@ export function FirstPersonShopView({
     getNpcTextureQuality()
   );
   const [liveFps, setLiveFps] = useState<number>(60);
+  const [telemetryOpen, setTelemetryOpen] = useState<boolean>(false);
+  const [perfStats, setPerfStats] = useState<RenderPerfStats | null>(null);
 
   // Camera sensitivity & Invert Y (persisted)
   const [lookSensitivity, setLookSensitivity] = useState<number>(() => {
@@ -816,6 +819,7 @@ export function FirstPersonShopView({
         onInteract={handleStationInteract}
         npcTraits={activeCustomer.npc.traits}
         onFpsUpdate={setLiveFps}
+        onPerfStatsUpdate={telemetryOpen ? setPerfStats : undefined}
       />
 
       {/* Center Reticle Crosshair */}
@@ -1067,21 +1071,102 @@ export function FirstPersonShopView({
             })}
           </div>
 
-          <div
-            className="rounded-lg border border-slate-400/20 bg-[#12151C] px-2 min-h-[34px] flex items-center text-[11px] font-mono shadow-lg whitespace-nowrap shrink-0 tabular-nums"
-            title="Live Rendered Frames Per Second"
-          >
-            <span
-              className={
-                liveFps >= 50
-                  ? 'text-emerald-400 font-semibold'
-                  : liveFps >= 30
-                  ? 'text-amber-300 font-semibold'
-                  : 'text-rose-400 font-semibold'
-              }
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => setTelemetryOpen((prev) => !prev)}
+              className={`rounded-lg border px-2 min-h-[34px] flex items-center gap-1.5 text-[11px] font-mono shadow-lg whitespace-nowrap tabular-nums cursor-pointer transition-colors ${
+                telemetryOpen
+                  ? 'border-amber-500 bg-[#1B160C]'
+                  : 'border-slate-400/20 bg-[#12151C] hover:border-amber-500/45'
+              }`}
+              title="Toggle Live 3D Render Telemetry"
             >
-              {liveFps} FPS
-            </span>
+              <span
+                className={
+                  liveFps >= 50
+                    ? 'text-emerald-400 font-semibold'
+                    : liveFps >= 30
+                    ? 'text-amber-300 font-semibold'
+                    : 'text-rose-400 font-semibold'
+                }
+              >
+                {liveFps} FPS
+              </span>
+            </button>
+
+            {telemetryOpen && (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                className="absolute top-full right-0 mt-1.5 z-30 w-72 rounded-xl border border-slate-400/25 bg-[#12151C] p-3 shadow-2xl text-[11px] font-mono tabular-nums space-y-2"
+              >
+                <div className="flex items-center justify-between border-b border-slate-400/15 pb-1.5">
+                  <span className="font-sans font-semibold text-[#F3EFE6]">3D Render Telemetry</span>
+                  <div className="flex items-center gap-1.5">
+                    {perfStats && (
+                      <span className="px-1.5 py-0.5 rounded bg-[#1B2230] text-[10px] uppercase text-sky-300">
+                        {perfStats.zone}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setTelemetryOpen(false)}
+                      className="w-6 h-6 flex items-center justify-center rounded border border-slate-400/20 text-stone-400 hover:text-stone-100 cursor-pointer"
+                      aria-label="Close Telemetry"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+
+                {perfStats ? (
+                  <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[10.5px]">
+                    <span className="text-stone-400">Frame Rate</span>
+                    <span className="text-right text-emerald-300">
+                      {perfStats.fps} FPS ({perfStats.frameMs}ms)
+                    </span>
+
+                    <span className="text-stone-400">Draw Calls</span>
+                    <span className="text-right text-amber-300">{perfStats.drawCalls}</span>
+
+                    <span className="text-stone-400">Triangles</span>
+                    <span className="text-right text-stone-100">
+                      {perfStats.triangles.toLocaleString()}
+                    </span>
+
+                    <span className="text-stone-400">Shaders / Geo / Tex</span>
+                    <span className="text-right text-stone-200">
+                      {perfStats.programs} / {perfStats.geometries} / {perfStats.textures}
+                    </span>
+
+                    <span className="text-stone-400">Meshes (Vis/Tot)</span>
+                    <span className="text-right text-stone-200">
+                      {perfStats.visibleMeshes} / {perfStats.totalMeshes}
+                    </span>
+
+                    <span className="text-stone-400">Skinned Meshes</span>
+                    <span className="text-right text-sky-300">{perfStats.visibleSkinnedMeshes}</span>
+
+                    <span className="text-stone-400">Bones (Render)</span>
+                    <span className="text-right text-stone-200">{perfStats.renderedBones}</span>
+
+                    <span className="text-stone-400">Skeletons / Bones</span>
+                    <span className="text-right text-stone-200">
+                      {perfStats.uniqueVisibleSkeletons} ({perfStats.totalSkeletonBones})
+                    </span>
+
+                    <span className="text-stone-400">Visible NPCs</span>
+                    <span className="text-right text-emerald-300">{perfStats.visibleNpcs}</span>
+
+                    <span className="text-stone-400">Active Lights</span>
+                    <span className="text-right text-amber-200">{perfStats.activeLights}</span>
+                  </div>
+                ) : (
+                  <div className="text-center py-2 text-stone-400">Sampling frame stats...</div>
+                )}
+              </div>
+            )}
           </div>
 
           <button

@@ -33,6 +33,25 @@ export interface ShopInteractableInfo {
   furnitureId?: string;
 }
 
+export interface RenderPerfStats {
+  fps: number;
+  frameMs: number;
+  drawCalls: number;
+  triangles: number;
+  programs: number;
+  geometries: number;
+  textures: number;
+  visibleMeshes: number;
+  totalMeshes: number;
+  visibleSkinnedMeshes: number;
+  renderedBones: number;
+  uniqueVisibleSkeletons: number;
+  totalSkeletonBones: number;
+  visibleNpcs: number;
+  activeLights: number;
+  zone: 'inside' | 'doorway' | 'outside';
+}
+
 export const SHOP_INTERACTABLES: Record<string, ShopInteractableInfo> = {
   forge_anvil: {
     id: 'forge_anvil',
@@ -152,6 +171,7 @@ interface FirstPersonShop3DProps {
   onInteract: (id: ShopInteractableId, townNpc?: GeneratedNpc) => void;
   npcTraits?: NpcTraits;
   onFpsUpdate?: (fps: number) => void;
+  onPerfStatsUpdate?: (stats: RenderPerfStats) => void;
   relockRef?: MutableRefObject<(() => void) | null>;
 }
 
@@ -161,6 +181,8 @@ const _pointer = new THREE.Vector2();
 const _forward = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _tmpPropBox = new THREE.Box3();
+const _tmpPropSize = new THREE.Vector3();
 
 function rotateXZ(x: number, z: number, rotY: number): [number, number] {
   const c = Math.cos(rotY);
@@ -238,6 +260,7 @@ export function FirstPersonShop3D({
   onInteract,
   npcTraits = DEFAULT_NPC_TRAITS,
   onFpsUpdate,
+  onPerfStatsUpdate,
   relockRef,
 }: FirstPersonShop3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -248,6 +271,7 @@ export function FirstPersonShop3D({
   const onPlaceMoveRef = useRef(onPlaceMoveTarget);
   const onRotateMoveRef = useRef(onRotateMoveTarget);
   const onFpsUpdateRef = useRef(onFpsUpdate);
+  const onPerfStatsUpdateRef = useRef(onPerfStatsUpdate);
 
   onHoverRef.current = onHoverChange;
   onInteractRef.current = onInteract;
@@ -256,6 +280,7 @@ export function FirstPersonShop3D({
   onPlaceMoveRef.current = onPlaceMoveTarget;
   onRotateMoveRef.current = onRotateMoveTarget;
   onFpsUpdateRef.current = onFpsUpdate;
+  onPerfStatsUpdateRef.current = onPerfStatsUpdate;
 
   const pointerLockWantedRef = useRef(pointerLockWanted);
   pointerLockWantedRef.current = pointerLockWanted;
@@ -377,6 +402,11 @@ export function FirstPersonShop3D({
     renderer.toneMappingExposure = 1.18;
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
+
+    let shadowDirty = true;
+    let renderFrameCounter = 0;
 
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
@@ -403,6 +433,9 @@ export function FirstPersonShop3D({
     keyLight.shadow.camera.updateProjectionMatrix();
     keyLight.shadow.bias = -0.0005;
     keyLight.shadow.normalBias = 0.02;
+    keyLight.updateMatrixWorld(true);
+    keyLight.matrixAutoUpdate = false;
+    keyLight.matrixWorldAutoUpdate = false;
     scene.add(keyLight);
 
     const hearthLight = new THREE.PointLight(0xff6b1a, 4.5, 11, 1.5);
@@ -411,10 +444,16 @@ export function FirstPersonShop3D({
 
     const chandelierLight = new THREE.PointLight(0xfbbf24, 2.5, 12, 1.55);
     chandelierLight.position.set(0, 3.6, 0.5);
+    chandelierLight.updateMatrixWorld(true);
+    chandelierLight.matrixAutoUpdate = false;
+    chandelierLight.matrixWorldAutoUpdate = false;
     scene.add(chandelierLight);
 
     const moonlight = new THREE.DirectionalLight(0x60a5fa, 0.72);
     moonlight.position.set(-8, 12, 24);
+    moonlight.updateMatrixWorld(true);
+    moonlight.matrixAutoUpdate = false;
+    moonlight.matrixWorldAutoUpdate = false;
     scene.add(moonlight);
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
@@ -441,6 +480,7 @@ export function FirstPersonShop3D({
     setExpansionLevelFnRef.current = (level) => {
       env.setExpansionLevel(level);
       outside.setExpansionLevel(level);
+      shadowDirty = true;
     };
 
     const baseHitboxes: THREE.Mesh[] = [
@@ -454,9 +494,13 @@ export function FirstPersonShop3D({
     const coreStationMap = new Map<CoreStationId, THREE.Group>();
 
     stationsData.stations.forEach((st) => {
+      st.group.updateMatrixWorld(true);
       st.group.traverse((child) => {
         if ((child as THREE.Mesh).isMesh) {
-          child.castShadow = true;
+          _tmpPropBox.setFromObject(child);
+          _tmpPropBox.getSize(_tmpPropSize);
+          const maxDim = Math.max(_tmpPropSize.x, _tmpPropSize.y, _tmpPropSize.z);
+          child.castShadow = maxDim >= 0.35;
           child.receiveShadow = true;
         }
       });
@@ -468,6 +512,7 @@ export function FirstPersonShop3D({
       hit.userData = { interactId: st.id, isCore: true };
       st.group.add(hit);
       baseHitboxes.push(hit);
+      st.group.updateMatrixWorld(true);
       scene.add(st.group);
       coreStationMap.set(st.id, st.group);
       if (st.id === 'shop_counter') {
@@ -483,7 +528,9 @@ export function FirstPersonShop3D({
         const y = key === 'layout_board' ? 1.68 : 0;
         grp.position.set(t.x, y, t.z);
         grp.rotation.y = t.rotY;
+        grp.updateMatrixWorld(true);
       });
+      shadowDirty = true;
     };
 
     // Walking Town NPCs
@@ -523,9 +570,13 @@ export function FirstPersonShop3D({
       furnitureList.forEach((item) => {
         furnitureMap.set(item.id, item);
         const built = buildPurchasedFurnitureGroup(item, gearList, env.mats);
+        built.group.updateMatrixWorld(true);
         built.group.traverse((child) => {
           if ((child as THREE.Mesh).isMesh) {
-            child.castShadow = true;
+            _tmpPropBox.setFromObject(child);
+            _tmpPropBox.getSize(_tmpPropSize);
+            const maxDim = Math.max(_tmpPropSize.x, _tmpPropSize.y, _tmpPropSize.z);
+            child.castShadow = maxDim >= 0.35;
             child.receiveShadow = true;
           }
           if (child.userData.isSpinning) {
@@ -548,6 +599,9 @@ export function FirstPersonShop3D({
         });
       });
 
+      furnitureRoot.updateMatrixWorld(true);
+      furnitureRoot.matrixWorldAutoUpdate = moveModeRef.current;
+      shadowDirty = true;
       activeHitboxes = [...baseHitboxes, ...furnitureHitboxes];
     };
 
@@ -604,6 +658,7 @@ export function FirstPersonShop3D({
       rig.triggerGesture?.('greet');
       counterGroupRef.add(rig.group);
       activeCustomerRig = rig;
+      shadowDirty = true;
     };
     mountCustomer(initialTraitsRef.current);
     rebuildNpcRef.current = mountCustomer;
@@ -1150,18 +1205,52 @@ export function FirstPersonShop3D({
     let lastCenterScan = 0;
     let outsideFrameTick = 0;
     let outsideAccumDelta = 0;
+    let lastOutsideVisible = true;
+    let lastIndoorLightsVisible = true;
     let fpsFrames = 0;
     let fpsLastSample = performance.now();
+
+    const perfSkeletonSet = new Set<THREE.Skeleton>();
+    const perfCounts = {
+      visibleMeshes: 0,
+      totalMeshes: 0,
+      visibleSkinnedMeshes: 0,
+      renderedBones: 0,
+      activeLights: 0,
+    };
+    const walkTelemetry = (obj: THREE.Object3D, parentVisible: boolean) => {
+      const effectiveVisible = parentVisible && obj.visible;
+      if ((obj as THREE.SkinnedMesh).isSkinnedMesh) {
+        perfCounts.totalMeshes += 1;
+        if (effectiveVisible) {
+          perfCounts.visibleSkinnedMeshes += 1;
+          const skel = (obj as THREE.SkinnedMesh).skeleton;
+          if (skel) {
+            perfCounts.renderedBones += skel.bones.length;
+            perfSkeletonSet.add(skel);
+          }
+        }
+      } else if ((obj as THREE.Mesh).isMesh) {
+        perfCounts.totalMeshes += 1;
+        if (effectiveVisible) {
+          const mat = (obj as THREE.Mesh).material;
+          const isHiddenMat = !Array.isArray(mat) && mat && mat.visible === false;
+          if (!isHiddenMat) {
+            perfCounts.visibleMeshes += 1;
+          }
+        }
+      } else if ((obj as THREE.Light).isLight && effectiveVisible) {
+        perfCounts.activeLights += 1;
+      }
+
+      const children = obj.children;
+      for (let i = 0; i < children.length; i++) {
+        walkTelemetry(children[i], effectiveVisible);
+      }
+    };
+
     function tick() {
       if (disposed) return;
-      const nowMs = performance.now();
-      fpsFrames += 1;
-      const fpsElapsedMs = nowMs - fpsLastSample;
-      if (fpsElapsedMs >= 500) {
-        onFpsUpdateRef.current?.(Math.max(1, Math.round((fpsFrames * 1000) / fpsElapsedMs)));
-        fpsFrames = 0;
-        fpsLastSample = nowMs;
-      }
 
       timer.update();
       const delta = Math.min(0.08, timer.getDelta());
@@ -1327,12 +1416,40 @@ export function FirstPersonShop3D({
         moveGhostGroup.visible = false;
       }
 
+      const wantFurnMatrixUpdate = moveModeRef.current;
+      if (furnitureRoot.matrixWorldAutoUpdate !== wantFurnMatrixUpdate) {
+        furnitureRoot.matrixWorldAutoUpdate = wantFurnMatrixUpdate;
+        if (wantFurnMatrixUpdate) {
+          furnitureRoot.updateMatrixWorld(true);
+        }
+      }
+
+      const showOutside = !(wasInsideShop && playerState.z < 1.8);
+      const justEnabledOutside = showOutside && !lastOutsideVisible;
+      if (showOutside !== lastOutsideVisible) {
+        lastOutsideVisible = showOutside;
+        outside.setOutsideDetailVisible(showOutside);
+      }
+
+      const showIndoorLights = wasInsideShop || playerState.z <= 6.5;
+      if (showIndoorLights !== lastIndoorLightsVisible) {
+        lastIndoorLightsVisible = showIndoorLights;
+        hearthLight.visible = showIndoorLights;
+        chandelierLight.visible = showIndoorLights;
+        for (let i = 0; i < env.torches.length; i++) {
+          env.torches[i].visible = showIndoorLights;
+        }
+        sparkMesh.visible = showIndoorLights;
+      }
+
       const forgeTf = coreTransformsRef.current.forge_anvil;
-      hearthLight.position.set(forgeTf.x, 1.5, forgeTf.z - 0.6);
-      hearthLight.intensity = 4.2 + Math.sin(elapsed * 7.5) * 0.65 + Math.cos(elapsed * 13) * 0.25;
-      chandelierLight.intensity = 2.35 + Math.sin(elapsed * 4.2) * 0.2;
-      for (let i = 0; i < env.torches.length; i++) {
-        env.torches[i].intensity = 1.75 + Math.sin(elapsed * 8.2 + i * 1.9) * 0.28;
+      if (showIndoorLights) {
+        hearthLight.position.set(forgeTf.x, 1.5, forgeTf.z - 0.6);
+        hearthLight.intensity = 4.2 + Math.sin(elapsed * 7.5) * 0.65 + Math.cos(elapsed * 13) * 0.25;
+        chandelierLight.intensity = 2.35 + Math.sin(elapsed * 4.2) * 0.2;
+        for (let i = 0; i < env.torches.length; i++) {
+          env.torches[i].intensity = 1.75 + Math.sin(elapsed * 8.2 + i * 1.9) * 0.28;
+        }
       }
 
       if (activeCustomerRig) {
@@ -1356,11 +1473,15 @@ export function FirstPersonShop3D({
         activeCustomerRig.update('idle', elapsed, delta);
       }
 
-      outsideAccumDelta += delta;
-      outsideFrameTick += 1;
-      const throttleOutside = wasInsideShop && playerState.z < 3.5;
-      if (!throttleOutside || outsideFrameTick === 1 || outsideFrameTick % 4 === 0) {
-        outside.update(elapsed, outsideAccumDelta, playerState.x, playerState.z);
+      if (showOutside) {
+        outsideAccumDelta += delta;
+        outsideFrameTick += 1;
+        const throttleOutside = wasInsideShop && playerState.z < 3.5;
+        if (justEnabledOutside || !throttleOutside || outsideFrameTick === 1 || outsideFrameTick % 4 === 0) {
+          outside.update(elapsed, outsideAccumDelta, playerState.x, playerState.z);
+          outsideAccumDelta = 0;
+        }
+      } else {
         outsideAccumDelta = 0;
       }
 
@@ -1368,25 +1489,87 @@ export function FirstPersonShop3D({
         baseSpinningObjects[i].rotation.y += delta * 1.1;
       }
       for (let i = 0; i < furnitureSpinningObjects.length; i++) {
-        furnitureSpinningObjects[i].rotation.y += delta * 1.1;
+        const obj = furnitureSpinningObjects[i];
+        obj.rotation.y += delta * 1.1;
+        if (!furnitureRoot.matrixWorldAutoUpdate) {
+          obj.updateMatrixWorld(true);
+        }
       }
 
-      for (let i = 0; i < sparkCount; i++) {
-        const s = sparkSeeds[i];
-        const phase = (elapsed * s.speed + s.offset) % 1;
-        dummy.position.set(
-          forgeTf.x - 0.2 + s.rx * 0.48 + Math.sin(elapsed * 3 + i) * 0.08,
-          0.95 + phase * 1.7,
-          forgeTf.z - 0.5 + s.rz * 0.65
-        );
-        const sc = 1 - phase * 0.7;
-        dummy.scale.set(sc, sc, sc);
-        dummy.updateMatrix();
-        sparkMesh.setMatrixAt(i, dummy.matrix);
+      if (showIndoorLights) {
+        for (let i = 0; i < sparkCount; i++) {
+          const s = sparkSeeds[i];
+          const phase = (elapsed * s.speed + s.offset) % 1;
+          dummy.position.set(
+            forgeTf.x - 0.2 + s.rx * 0.48 + Math.sin(elapsed * 3 + i) * 0.08,
+            0.95 + phase * 1.7,
+            forgeTf.z - 0.5 + s.rz * 0.65
+          );
+          const sc = 1 - phase * 0.7;
+          dummy.scale.set(sc, sc, sc);
+          dummy.updateMatrix();
+          sparkMesh.setMatrixAt(i, dummy.matrix);
+        }
+        sparkMesh.instanceMatrix.needsUpdate = true;
       }
-      sparkMesh.instanceMatrix.needsUpdate = true;
+
+      renderFrameCounter += 1;
+      if (renderer.shadowMap.enabled && (shadowDirty || renderFrameCounter % 3 === 0)) {
+        renderer.shadowMap.needsUpdate = true;
+        shadowDirty = false;
+      }
 
       renderer.render(scene, camera);
+
+      fpsFrames += 1;
+      const nowPostMs = performance.now();
+      const fpsElapsedMs = nowPostMs - fpsLastSample;
+      if (fpsElapsedMs >= 500) {
+        const fps = Math.max(1, Math.round((fpsFrames * 1000) / fpsElapsedMs));
+        onFpsUpdateRef.current?.(fps);
+
+        if (onPerfStatsUpdateRef.current) {
+          perfCounts.visibleMeshes = 0;
+          perfCounts.totalMeshes = 0;
+          perfCounts.visibleSkinnedMeshes = 0;
+          perfCounts.renderedBones = 0;
+          perfCounts.activeLights = 0;
+          perfSkeletonSet.clear();
+          walkTelemetry(scene, true);
+
+          let totalSkeletonBones = 0;
+          perfSkeletonSet.forEach((skel) => {
+            totalSkeletonBones += skel.bones.length;
+          });
+
+          onPerfStatsUpdateRef.current({
+            fps,
+            frameMs: Number((fpsElapsedMs / Math.max(1, fpsFrames)).toFixed(1)),
+            drawCalls: renderer.info.render.calls,
+            triangles: renderer.info.render.triangles,
+            programs: renderer.info.programs?.length ?? 0,
+            geometries: renderer.info.memory.geometries,
+            textures: renderer.info.memory.textures,
+            visibleMeshes: perfCounts.visibleMeshes,
+            totalMeshes: perfCounts.totalMeshes,
+            visibleSkinnedMeshes: perfCounts.visibleSkinnedMeshes,
+            renderedBones: perfCounts.renderedBones,
+            uniqueVisibleSkeletons: perfSkeletonSet.size,
+            totalSkeletonBones,
+            visibleNpcs: (activeCustomerRig?.group.visible ? 1 : 0) + outside.getVisibleNpcCount(),
+            activeLights: perfCounts.activeLights,
+            zone:
+              !wasInsideShop && playerState.z > 6.5
+                ? 'outside'
+                : wasInsideShop && playerState.z < 1.8
+                ? 'inside'
+                : 'doorway',
+          });
+        }
+
+        fpsFrames = 0;
+        fpsLastSample = nowPostMs;
+      }
 
       if (isSoftwareGl) {
         afterDraw(tick);

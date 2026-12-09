@@ -28,6 +28,8 @@ export interface ShopCustomerRig {
   legRightPivot: THREE.Group;
   legLeftPivot: THREE.Group;
   capePivot: THREE.Object3D | null;
+  faceDetailMeshes: THREE.Object3D[];
+  setFaceDetailVisible?: (visible: boolean) => void;
   setAnimationState?: (mode: NpcAnimMode) => void;
   triggerGesture?: (gesture: NpcGesture) => void;
   update: (mode: NpcAnimMode, elapsed: number, delta: number, walkPhase?: number) => void;
@@ -1002,6 +1004,8 @@ export function buildShopCustomer3D(
   // Populated once async glTF assembly completes
   let bodySceneRef: THREE.Object3D | null = null;
   let drivers: Record<string, BoneDriver | undefined> = {};
+  const faceDetailMeshes: THREE.Object3D[] = [];
+  let faceDetailVisible = true;
 
   const registryEntry: ActiveNpcEntry = {
     getBodyScene: () => bodySceneRef,
@@ -1192,10 +1196,10 @@ export function buildShopCustomer3D(
       const hoodObjects: THREE.Object3D[] = [];
       const attachModularPart = (
         partGltf: GLTF | null,
-        opts: { isHood?: boolean; scaleXZ?: number; castShadowPart?: boolean } = {}
+        opts: { isHood?: boolean; isFaceDetail?: boolean; scaleXZ?: number; castShadowPart?: boolean } = {}
       ) => {
         if (!partGltf) return;
-        const { isHood = false, scaleXZ = 1, castShadowPart = false } = opts;
+        const { isHood = false, isFaceDetail = false, scaleXZ = 1, castShadowPart = false } = opts;
         const cloned = SkeletonUtils.clone(partGltf.scene);
         cloned.updateMatrixWorld(true);
 
@@ -1254,6 +1258,11 @@ export function buildShopCustomer3D(
           if (isHood) {
             hoodObjects.push(skinned);
           }
+          if (isFaceDetail) {
+            skinned.userData.__isFaceDetail = true;
+            skinned.visible = faceDetailVisible;
+            faceDetailMeshes.push(skinned);
+          }
         }
 
         for (let i = 0; i < staticToMove.length; i++) {
@@ -1277,6 +1286,11 @@ export function buildShopCustomer3D(
           if (isHood) {
             hoodObjects.push(mesh);
           }
+          if (isFaceDetail) {
+            mesh.userData.__isFaceDetail = true;
+            mesh.visible = faceDetailVisible;
+            faceDetailMeshes.push(mesh);
+          }
         }
       };
 
@@ -1286,7 +1300,7 @@ export function buildShopCustomer3D(
       attachModularPart(hoodGltf, { isHood: true });
       attachModularPart(pauldronGltf);
       attachModularPart(headGltf);
-      attachModularPart(eyesAndEyebrowsGltf);
+      attachModularPart(eyesAndEyebrowsGltf, { isFaceDetail: true });
       attachModularPart(hairGltf, { scaleXZ: loadout.hasHood ? 0.95 : 1 });
       attachModularPart(beardGltf);
 
@@ -1392,6 +1406,13 @@ export function buildShopCustomer3D(
       console.error('Failed to load modular NPC assets:', err);
     });
 
+  const setFaceDetailVisible = (visible: boolean) => {
+    faceDetailVisible = visible;
+    for (let i = 0; i < faceDetailMeshes.length; i++) {
+      faceDetailMeshes[i].visible = visible;
+    }
+  };
+
   const setAnimationState = (mode: NpcAnimMode) => {
     currentMode = mode;
   };
@@ -1436,12 +1457,15 @@ export function buildShopCustomer3D(
     legRightPivot,
     legLeftPivot,
     capePivot: null,
+    faceDetailMeshes,
+    setFaceDetailVisible,
     setAnimationState,
     triggerGesture,
     update,
     cleanup: () => {
       disposed = true;
       activeNpcs.delete(registryEntry);
+      faceDetailMeshes.length = 0;
       bodySceneRef = null;
     },
   };

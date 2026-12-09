@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { generateRandomNpc, type GeneratedNpc, type NpcRole } from '../data/npcParts';
-import type { ShopEnvironmentMaterials } from './shopEnvironment3D';
+import { mergeAndFreezeStaticGroup, type ShopEnvironmentMaterials } from './shopEnvironment3D';
 import { buildShopCustomer3D, type ShopCustomerRig } from './shopNpc3D';
 
 export interface WalkingNpcActor {
@@ -214,6 +214,8 @@ export function buildOutsideWorld(
   aabbObstacles: AabbObstacle[];
   circleObstacles: CircleObstacle[];
   setExpansionLevel: (level: 0 | 1 | 2) => void;
+  setOutsideDetailVisible: (visible: boolean) => void;
+  getVisibleNpcCount: () => number;
   update: (elapsed: number, delta: number, playerX: number, playerZ: number) => void;
   cleanup: () => void;
 } {
@@ -235,10 +237,16 @@ export function buildOutsideWorld(
   const aabbObstacles: AabbObstacle[] = [];
   const circleObstacles: CircleObstacle[] = [];
 
+  const staticTownGroup = new THREE.Group();
+  scene.add(staticTownGroup);
+
   // 1. Twilight Sky Dome & Larger Guild District Ground
   const skyTex = trackTex(createSkyDomeTexture());
   const skyMat = trackMat(new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false }));
   const skyDome = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(110, 24, 16)), skyMat);
+  skyDome.updateMatrixWorld(true);
+  skyDome.matrixAutoUpdate = false;
+  skyDome.matrixWorldAutoUpdate = false;
   scene.add(skyDome);
 
   const meadowMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x18241a, roughness: 0.96, metalness: 0.0 }));
@@ -284,7 +292,7 @@ export function buildOutsideWorld(
   gableFront.position.set(0, 5.45, 4.92);
   const extChimney = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.05, 3.2, 1.05)), mats.stoneTrimMat);
   extChimney.position.set(-3.95, 5.8, -1.1);
-  scene.add(roofSlopeL, roofSlopeR, gableFront, extChimney);
+  staticTownGroup.add(roofSlopeL, roofSlopeR, gableFront, extChimney);
 
   const eastWingRoof = new THREE.Group();
   const eastRoofDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.4, 0.26, 10.6)), roofAccentMat);
@@ -316,7 +324,8 @@ export function buildOutsideWorld(
   signArm.position.set(-2.1, 2.95, 5.4);
   const signBoard = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.1, 0.44, 0.06)), signBoardMat);
   signBoard.position.set(-2.05, 2.62, 5.4);
-  scene.add(signPost, signArm, signBoard);
+  staticTownGroup.add(signPost, signArm);
+  scene.add(signBoard);
 
   // 3. Central Octagonal Stone Fountain + Water Spout (x=0, z=15.0)
   const fountainGroup = new THREE.Group();
@@ -688,7 +697,12 @@ export function buildOutsideWorld(
     biomeTravelHitbox
   );
   biomeGateGroup.traverse((c) => {
-    if ((c as THREE.Mesh).isMesh && c !== biomeTravelHitbox && c !== portalVeil) {
+    if (
+      (c as THREE.Mesh).isMesh &&
+      c !== biomeTravelHitbox &&
+      c !== portalVeil &&
+      c.parent !== wayfarerRig.group
+    ) {
       c.castShadow = true;
       c.receiveShadow = true;
     }
@@ -805,7 +819,7 @@ export function buildOutsideWorld(
     arm.position.set(x + 0.18, 3.0, z);
     const bulb = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.14, 0)), mats.emberMat);
     bulb.position.set(x + 0.36, 2.86, z);
-    scene.add(post, arm, bulb);
+    staticTownGroup.add(post, arm, bulb);
     circleObstacles.push({ x, z, r: 0.35 });
   };
   [
@@ -873,6 +887,7 @@ export function buildOutsideWorld(
   ];
 
   const treeCanopies: THREE.Group[] = [];
+  const treeTrunks: THREE.Mesh[] = [];
   treeCoords.forEach(([tx, tz, sc], idx) => {
     const tree = new THREE.Group();
     tree.position.set(tx, 0, tz);
@@ -888,9 +903,63 @@ export function buildOutsideWorld(
     canopy.add(c1, c2, c3);
     tree.add(trunk, canopy);
     scene.add(tree);
+    mergeAndFreezeStaticGroup(canopy, disposables, { keepRootDynamic: true });
+    canopy.children.forEach((leafChild) => {
+      leafChild.matrixAutoUpdate = false;
+      leafChild.matrixWorldAutoUpdate = false;
+    });
+    treeTrunks.push(trunk);
     treeCanopies.push(canopy);
     circleObstacles.push({ x: tx, z: tz, r: 0.75 * sc });
   });
+
+  // Reparent static ground, town buildings, stalls, fountain base, gatehouse, wagon, and trunks into staticTownGroup
+  scene.updateMatrixWorld(true);
+  staticTownGroup.attach(meadow);
+  staticTownGroup.attach(plaza);
+  staticTownGroup.attach(tavern);
+  staticTownGroup.attach(assayHouse);
+  staticTownGroup.attach(stables);
+  staticTownGroup.attach(foundryYard);
+  staticTownGroup.attach(wagon);
+  for (let i = 0; i < treeTrunks.length; i++) {
+    staticTownGroup.attach(treeTrunks[i]);
+  }
+  const reparentStaticChildren = (grp: THREE.Group, skipSet: Set<THREE.Object3D>) => {
+    const toMove: THREE.Object3D[] = [];
+    for (let i = 0; i < grp.children.length; i++) {
+      const child = grp.children[i];
+      if (!skipSet.has(child) && !child.userData.isSpinning) {
+        toMove.push(child);
+      }
+    }
+    for (let i = 0; i < toMove.length; i++) {
+      staticTownGroup.attach(toMove[i]);
+    }
+    grp.matrixAutoUpdate = false;
+  };
+  reparentStaticChildren(fountainGroup, new Set([fFinial]));
+  reparentStaticChildren(storeGroup, new Set([merchantRig.group, storeHitbox]));
+  reparentStaticChildren(furnShopGroup, new Set([sampleOrb, carpenterRig.group, furnitureShopHitbox]));
+  reparentStaticChildren(recruitGroup, new Set([quartermasterRig.group, recruitShopHitbox]));
+  reparentStaticChildren(biomeGateGroup, new Set([portalCrystal, wayfarerRig.group, biomeTravelHitbox]));
+  reparentStaticChildren(observatory, new Set([obsCrystal]));
+  reparentStaticChildren(gateGroup, new Set(banners));
+
+  [storeHitbox, furnitureShopHitbox, recruitShopHitbox, biomeTravelHitbox].forEach((hb) => {
+    hb.updateMatrixWorld(true);
+    hb.matrixAutoUpdate = false;
+    hb.matrixWorldAutoUpdate = false;
+  });
+  [lampLight1, lampLight2, lampLight3, fountainGlow].forEach((lt) => {
+    lt.updateMatrixWorld(true);
+    lt.matrixAutoUpdate = false;
+    lt.matrixWorldAutoUpdate = false;
+  });
+
+  mergeAndFreezeStaticGroup(eastWingRoof, disposables);
+  mergeAndFreezeStaticGroup(westNorthWingRoof, disposables);
+  mergeAndFreezeStaticGroup(staticTownGroup, disposables);
 
   // 11. CHIMNEY SMOKE & FIREFLIES
   const smokeCount = 16;
@@ -1002,9 +1071,31 @@ export function buildOutsideWorld(
   ];
   const stationaryPoseDeltas = new Float64Array(stationaryNpcs.length);
   const walkerPoseDeltas = new Float64Array(walkingNpcs.length);
+  const lastStationaryFaceLod = new Int8Array(stationaryNpcs.length).fill(-1);
+  const lastWalkerFaceLod = new Int8Array(walkingNpcs.length).fill(-1);
   let worldFrame = 0;
+  let outsideDetailVisible = true;
+
+  const setOutsideDetailVisible = (visible: boolean) => {
+    if (outsideDetailVisible === visible) return;
+    outsideDetailVisible = visible;
+    dropInst.visible = visible;
+    smokeInst.visible = visible;
+    ffInst.visible = visible;
+    lampLight1.visible = visible;
+    lampLight2.visible = visible;
+    lampLight3.visible = visible;
+    fountainGlow.visible = visible;
+    for (let i = 0; i < stationaryNpcs.length; i++) {
+      stationaryNpcs[i].rig.group.visible = visible;
+    }
+    for (let i = 0; i < walkingNpcs.length; i++) {
+      walkingNpcs[i].rig.group.visible = visible;
+    }
+  };
 
   const update = (elapsed: number, delta: number, playerX: number, playerZ: number) => {
+    if (!outsideDetailVisible) return;
     worldFrame += 1;
 
     for (let i = 0; i < dropCount; i++) {
@@ -1057,7 +1148,18 @@ export function buildOutsideWorld(
     for (let i = 0; i < stationaryNpcs.length; i++) {
       const st = stationaryNpcs[i];
       const dist = Math.hypot(playerX - st.x, playerZ - st.z);
-      if (dist > 22) continue;
+      const isVisible = dist <= 26;
+      if (st.rig.group.visible !== isVisible) {
+        st.rig.group.visible = isVisible;
+      }
+      if (!isVisible) continue;
+
+      const showFace = dist <= 12 ? 1 : 0;
+      if (lastStationaryFaceLod[i] !== showFace) {
+        lastStationaryFaceLod[i] = showFace;
+        st.rig.setFaceDetailVisible?.(showFace === 1);
+      }
+
       stationaryPoseDeltas[i] += delta;
       if (dist <= 18 || (worldFrame + i) % 3 === 0) {
         st.rig.update('idle', elapsed + st.phase, stationaryPoseDeltas[i]);
@@ -1110,13 +1212,35 @@ export function buildOutsideWorld(
         }
       }
 
-      if (distToPlayer > 22) continue;
+      const isVisible = distToPlayer <= 26;
+      if (actor.rig.group.visible !== isVisible) {
+        actor.rig.group.visible = isVisible;
+      }
+      if (!isVisible) continue;
+
+      const showFace = distToPlayer <= 12 ? 1 : 0;
+      if (lastWalkerFaceLod[i] !== showFace) {
+        lastWalkerFaceLod[i] = showFace;
+        actor.rig.setFaceDetailVisible?.(showFace === 1);
+      }
+
       walkerPoseDeltas[i] += delta;
       if (distToPlayer <= 18 || (worldFrame + i) % 3 === 0) {
         actor.rig.update(animMode, elapsed, walkerPoseDeltas[i], actor.walkPhase);
         walkerPoseDeltas[i] = 0;
       }
     }
+  };
+
+  const getVisibleNpcCount = () => {
+    let count = 0;
+    for (let i = 0; i < stationaryNpcs.length; i++) {
+      if (stationaryNpcs[i].rig.group.visible) count += 1;
+    }
+    for (let i = 0; i < walkingNpcs.length; i++) {
+      if (walkingNpcs[i].rig.group.visible) count += 1;
+    }
+    return count;
   };
 
   return {
@@ -1128,6 +1252,8 @@ export function buildOutsideWorld(
     aabbObstacles,
     circleObstacles,
     setExpansionLevel,
+    setOutsideDetailVisible,
+    getVisibleNpcCount,
     update,
     cleanup: () => {
       merchantRig.cleanup();

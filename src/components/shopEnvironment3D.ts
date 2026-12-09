@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export interface ShopEnvironmentMaterials {
   timberMat: THREE.MeshStandardMaterial;
@@ -296,6 +297,156 @@ function createRunnerRugTexture(maxAniso: number): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;
   return tex;
+}
+
+export interface MergeStaticGroupOptions {
+  skip?: Set<THREE.Object3D>;
+  keepRootDynamic?: boolean;
+}
+
+export function mergeAndFreezeStaticGroup(
+  root: THREE.Object3D,
+  disposables: Array<{ dispose: () => void }>,
+  options: MergeStaticGroupOptions = {}
+): void {
+  const { skip, keepRootDynamic = false } = options;
+  root.updateMatrixWorld(true);
+  const rootInv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+
+  interface MergeCandidate {
+    mesh: THREE.Mesh;
+    mat: THREE.Material;
+    castShadow: boolean;
+    receiveShadow: boolean;
+  }
+
+  const candidates: MergeCandidate[] = [];
+  const collect = (obj: THREE.Object3D) => {
+    if (skip?.has(obj)) return;
+    if (
+      (obj as THREE.Mesh).isMesh &&
+      !(obj as THREE.InstancedMesh).isInstancedMesh &&
+      !(obj as THREE.SkinnedMesh).isSkinnedMesh
+    ) {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.visible && !Array.isArray(mesh.material) && mesh.geometry && !mesh.userData.isSpinning) {
+        candidates.push({
+          mesh,
+          mat: mesh.material,
+          castShadow: mesh.castShadow,
+          receiveShadow: mesh.receiveShadow,
+        });
+      }
+    }
+    const children = obj.children;
+    for (let i = 0; i < children.length; i++) {
+      collect(children[i]);
+    }
+  };
+  collect(root);
+
+  const buckets = new Map<string, MergeCandidate[]>();
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
+    const key = `${c.mat.uuid}|${c.castShadow ? 1 : 0}|${c.receiveShadow ? 1 : 0}`;
+    let list = buckets.get(key);
+    if (!list) {
+      list = [];
+      buckets.set(key, list);
+    }
+    list.push(c);
+  }
+
+  const relMat = new THREE.Matrix4();
+  buckets.forEach((bucket) => {
+    if (bucket.length < 2) return;
+
+    const clonedGeos: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < bucket.length; i++) {
+      const m = bucket[i].mesh;
+      const g = m.geometry.clone();
+      relMat.copy(rootInv).multiply(m.matrixWorld);
+      g.applyMatrix4(relMat);
+      clonedGeos.push(g);
+    }
+
+    // Intersect vertex attribute names across all geometries in the bucket
+    const commonAttrs = new Set<string>(Object.keys(clonedGeos[0].attributes));
+    for (let i = 1; i < clonedGeos.length; i++) {
+      const attrs = clonedGeos[i].attributes;
+      commonAttrs.forEach((name) => {
+        if (!attrs[name]) commonAttrs.delete(name);
+      });
+    }
+
+    const anyIndexed = clonedGeos.some((g) => g.index !== null);
+    const allIndexed = clonedGeos.every((g) => g.index !== null);
+
+    const prepared: THREE.BufferGeometry[] = clonedGeos.map((g) => {
+      for (const name of Object.keys(g.attributes)) {
+        if (!commonAttrs.has(name)) {
+          g.deleteAttribute(name);
+        }
+      }
+      if (anyIndexed && !allIndexed && g.index) {
+        const nonIdx = g.toNonIndexed();
+        g.dispose();
+        return nonIdx;
+      }
+      return g;
+    });
+
+    const mergedGeo = mergeGeometries(prepared, false);
+    for (let i = 0; i < prepared.length; i++) {
+      prepared[i].dispose();
+    }
+    if (!mergedGeo) return;
+
+    disposables.push(mergedGeo);
+    for (let i = 0; i < bucket.length; i++) {
+      const m = bucket[i].mesh;
+      m.parent?.remove(m);
+    }
+
+    const mergedMesh = new THREE.Mesh(mergedGeo, bucket[0].mat);
+    mergedMesh.castShadow = bucket[0].castShadow;
+    mergedMesh.receiveShadow = bucket[0].receiveShadow;
+    mergedMesh.matrixAutoUpdate = false;
+    mergedMesh.matrixWorldAutoUpdate = false;
+    root.add(mergedMesh);
+  });
+
+  // Prune empty non-skipped Groups left behind after flattening meshes into root
+  const pruneEmpty = (obj: THREE.Object3D): boolean => {
+    for (let i = obj.children.length - 1; i >= 0; i--) {
+      const child = obj.children[i];
+      if (skip?.has(child)) continue;
+      if (pruneEmpty(child)) {
+        obj.remove(child);
+      }
+    }
+    return (
+      obj !== root &&
+      obj.type === 'Group' &&
+      obj.children.length === 0 &&
+      !skip?.has(obj)
+    );
+  };
+  pruneEmpty(root);
+
+  root.updateMatrixWorld(true);
+  if (!keepRootDynamic) {
+    const freezeAll = (obj: THREE.Object3D) => {
+      if (skip?.has(obj)) return;
+      obj.matrixAutoUpdate = false;
+      obj.matrixWorldAutoUpdate = false;
+      const children = obj.children;
+      for (let i = 0; i < children.length; i++) {
+        freezeAll(children[i]);
+      }
+    };
+    freezeAll(root);
+  }
 }
 
 export function buildShopEnvironment(
@@ -780,6 +931,21 @@ export function buildShopEnvironment(
   addSconceToGroup(westNorthWingGroup, 4.2, 2.15, -9.3, 0);
   addSconceToGroup(westNorthWingGroup, -10.2, 2.15, 2.0, Math.PI / 2);
   scene.add(westNorthWingGroup);
+
+  // Merge static architectural meshes per material within each visibility group & freeze matrices
+  floorClickMesh.updateMatrixWorld(true);
+  floorClickMesh.matrixAutoUpdate = false;
+  floorClickMesh.matrixWorldAutoUpdate = false;
+
+  mergeAndFreezeStaticGroup(baseGroup, disposables);
+  mergeAndFreezeStaticGroup(starterEastGroup, disposables);
+  mergeAndFreezeStaticGroup(starterWestGroup, disposables);
+  mergeAndFreezeStaticGroup(starterNorthGroup, disposables);
+  mergeAndFreezeStaticGroup(eastReserveGroup, disposables);
+  mergeAndFreezeStaticGroup(westNorthReserveGroup, disposables);
+  mergeAndFreezeStaticGroup(eastWingGroup, disposables);
+  mergeAndFreezeStaticGroup(eastWingNorthClosure, disposables);
+  mergeAndFreezeStaticGroup(westNorthWingGroup, disposables);
 
   const setExpansionLevel = (level: 0 | 1 | 2) => {
     starterEastGroup.visible = level === 0;
