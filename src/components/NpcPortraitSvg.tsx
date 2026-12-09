@@ -1,11 +1,9 @@
 import { useMemo } from 'react';
-import { useGameState } from '../context/GameStateContext';
 import type { NpcTraits } from '../data/npcParts';
 
 interface NpcPortraitSvgProps {
   traits: NpcTraits;
   className?: string;
-  hideHelmets?: boolean;
 }
 
 const PORTRAIT_CACHE = new Map<string, string>();
@@ -252,8 +250,8 @@ function drawEye(
   ctx.restore();
 }
 
-function paintPortraitDataUrl(traits: NpcTraits, hideHelmets: boolean): string {
-  const key = `${hideHelmets ? 1 : 0}:${JSON.stringify(traits)}`;
+function paintPortraitDataUrl(traits: NpcTraits): string {
+  const key = JSON.stringify(traits);
   const cached = PORTRAIT_CACHE.get(key);
   if (cached) return cached;
   if (PORTRAIT_CACHE.size > 220) {
@@ -283,9 +281,9 @@ function paintPortraitDataUrl(traits: NpcTraits, hideHelmets: boolean): string {
     outfitStyle,
     outfitColor,
     cloakOrPauldron,
+    hatOrHelm,
     propItem,
   } = traits;
-  const hatOrHelm = hideHelmets ? 0 : traits.hatOrHelm;
 
   // ------------------------------------------------------------------
   // 1. TAVERN / FORGE PORTRAIT BACKDROP & DUAL RIM LIGHTING
@@ -1365,14 +1363,8 @@ function paintPortraitDataUrl(traits: NpcTraits, hideHelmets: boolean): string {
 export function NpcPortraitSvg({
   traits,
   className = 'w-32 h-32',
-  hideHelmets,
 }: NpcPortraitSvgProps) {
-  const { state } = useGameState();
-  const effectiveHide = hideHelmets ?? state.hideNpcHelmets;
-  const src = useMemo(
-    () => paintPortraitDataUrl(traits, effectiveHide),
-    [traits, effectiveHide]
-  );
+  const src = useMemo(() => paintPortraitDataUrl(traits), [traits]);
 
   return (
     <img

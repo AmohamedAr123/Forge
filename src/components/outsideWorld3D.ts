@@ -204,8 +204,7 @@ export function buildOutsideWorld(
   scene: THREE.Scene,
   mats: ShopEnvironmentMaterials,
   maxAniso: number,
-  initialExpansionLevel: 0 | 1 | 2 = 0,
-  initialHideNpcHelmets = true
+  initialExpansionLevel: 0 | 1 | 2 = 0
 ): {
   walkingNpcs: WalkingNpcActor[];
   storeHitbox: THREE.Mesh;
@@ -215,7 +214,6 @@ export function buildOutsideWorld(
   aabbObstacles: AabbObstacle[];
   circleObstacles: CircleObstacle[];
   setExpansionLevel: (level: 0 | 1 | 2) => void;
-  setHideNpcHelmets: (hide: boolean) => void;
   update: (elapsed: number, delta: number, playerX: number, playerZ: number) => void;
   cleanup: () => void;
 } {
@@ -428,7 +426,7 @@ export function buildOutsideWorld(
     cloakOrPauldron: 5,
     hatOrHelm: 4,
     propItem: 3,
-  }, initialHideNpcHelmets, 'Independent Merchant');
+  }, 'Independent Merchant', { deferFrames: 2 });
   merchantRig.group.position.set(0.15, 0.14, 0.0);
   storeGroup.add(
     stallDeck,
@@ -507,7 +505,7 @@ export function buildOutsideWorld(
     cloakOrPauldron: 2,
     hatOrHelm: 0,
     propItem: 1,
-  }, initialHideNpcHelmets, 'Hired Employee');
+  }, 'Hired Employee', { deferFrames: 4 });
   carpenterRig.group.position.set(-0.2, 0.14, 1.55);
 
   const furnitureShopHitbox = new THREE.Mesh(
@@ -577,7 +575,7 @@ export function buildOutsideWorld(
     cloakOrPauldron: 4,
     hatOrHelm: 3,
     propItem: 2,
-  }, initialHideNpcHelmets, 'Guild Envoy');
+  }, 'Guild Envoy', { deferFrames: 6 });
   quartermasterRig.group.position.set(0, 0, 2.25);
 
   const recruitShopHitbox = new THREE.Mesh(
@@ -663,8 +661,8 @@ export function buildOutsideWorld(
       hatOrHelm: 4,
       propItem: 2,
     },
-    initialHideNpcHelmets,
-    'Hunter'
+    'Hunter',
+    { deferFrames: 8 }
   );
   wayfarerRig.group.position.set(-1.05, 0, 0.25);
 
@@ -955,7 +953,7 @@ export function buildOutsideWorld(
 
   const walkingNpcs: WalkingNpcActor[] = npcConfigs.map((cfg, i) => {
     const data = generateRandomNpc(cfg.role);
-    const rig = buildShopCustomer3D(data.traits, initialHideNpcHelmets, cfg.role);
+    const rig = buildShopCustomer3D(data.traits, cfg.role, { deferFrames: 10 + i * 3 });
     const [sx, sz] = cfg.waypoints[0];
     rig.group.position.set(sx, 0, sz);
 
@@ -1099,16 +1097,6 @@ export function buildOutsideWorld(
     }
   };
 
-  const setHideNpcHelmets = (hide: boolean) => {
-    merchantRig.setHideHelmets(hide);
-    carpenterRig.setHideHelmets(hide);
-    quartermasterRig.setHideHelmets(hide);
-    wayfarerRig.setHideHelmets(hide);
-    for (let i = 0; i < walkingNpcs.length; i++) {
-      walkingNpcs[i].rig.setHideHelmets(hide);
-    }
-  };
-
   return {
     walkingNpcs,
     storeHitbox,
@@ -1118,7 +1106,6 @@ export function buildOutsideWorld(
     aabbObstacles,
     circleObstacles,
     setExpansionLevel,
-    setHideNpcHelmets,
     update,
     cleanup: () => {
       merchantRig.cleanup();

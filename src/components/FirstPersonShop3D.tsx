@@ -151,7 +151,7 @@ interface FirstPersonShop3DProps {
   onHoverChange: (info: ShopInteractableInfo | null) => void;
   onInteract: (id: ShopInteractableId, townNpc?: GeneratedNpc) => void;
   npcTraits?: NpcTraits;
-  hideNpcHelmets?: boolean;
+  onFpsUpdate?: (fps: number) => void;
   relockRef?: MutableRefObject<(() => void) | null>;
 }
 
@@ -237,7 +237,7 @@ export function FirstPersonShop3D({
   onHoverChange,
   onInteract,
   npcTraits = DEFAULT_NPC_TRAITS,
-  hideNpcHelmets = true,
+  onFpsUpdate,
   relockRef,
 }: FirstPersonShop3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -247,6 +247,7 @@ export function FirstPersonShop3D({
   const onSelectMoveRef = useRef(onSelectMoveTarget);
   const onPlaceMoveRef = useRef(onPlaceMoveTarget);
   const onRotateMoveRef = useRef(onRotateMoveTarget);
+  const onFpsUpdateRef = useRef(onFpsUpdate);
 
   onHoverRef.current = onHoverChange;
   onInteractRef.current = onInteract;
@@ -254,6 +255,7 @@ export function FirstPersonShop3D({
   onSelectMoveRef.current = onSelectMoveTarget;
   onPlaceMoveRef.current = onPlaceMoveTarget;
   onRotateMoveRef.current = onRotateMoveTarget;
+  onFpsUpdateRef.current = onFpsUpdate;
 
   const pointerLockWantedRef = useRef(pointerLockWanted);
   pointerLockWantedRef.current = pointerLockWanted;
@@ -276,13 +278,10 @@ export function FirstPersonShop3D({
   initialTraitsRef.current = npcTraits;
   const initialTextureQualityRef = useRef<TextureQuality>(textureQuality);
   initialTextureQualityRef.current = textureQuality;
-  const hideNpcHelmetsRef = useRef(hideNpcHelmets);
-  hideNpcHelmetsRef.current = hideNpcHelmets;
 
   const resetFnRef = useRef<(() => void) | null>(null);
   const lockFnRef = useRef<((want: boolean) => void) | null>(null);
   const rebuildNpcRef = useRef<((traits: NpcTraits) => void) | null>(null);
-  const setHideNpcHelmetsFnRef = useRef<((hide: boolean) => void) | null>(null);
   const setTextureQualityFnRef = useRef<((quality: TextureQuality) => void) | null>(null);
   const setExpansionLevelFnRef = useRef<((level: 0 | 1 | 2) => void) | null>(null);
   const updateCoreTransformsFnRef = useRef<((transforms: Record<CoreStationId, StationTransform>) => void) | null>(null);
@@ -306,10 +305,6 @@ export function FirstPersonShop3D({
   useEffect(() => {
     rebuildNpcRef.current?.(npcTraits);
   }, [npcTraits]);
-
-  useEffect(() => {
-    setHideNpcHelmetsFnRef.current?.(hideNpcHelmets);
-  }, [hideNpcHelmets]);
 
   useEffect(() => {
     setTextureQualityFnRef.current?.(textureQuality);
@@ -437,8 +432,7 @@ export function FirstPersonShop3D({
       scene,
       env.mats,
       maxAniso,
-      shopExpansionLevelRef.current,
-      hideNpcHelmetsRef.current
+      shopExpansionLevelRef.current
     );
 
     setExpansionLevelFnRef.current = (level) => {
@@ -586,7 +580,7 @@ export function FirstPersonShop3D({
         activeCustomerRig.cleanup();
         activeCustomerRig = null;
       }
-      const rig = buildShopCustomer3D(traits, hideNpcHelmetsRef.current, 'Customer / Adventurer');
+      const rig = buildShopCustomer3D(traits, 'Customer / Adventurer', { deferFrames: 0 });
       rig.group.position.set(0.05, 0, 1.12);
       rig.group.rotation.y = Math.PI;
       rig.triggerGesture?.('greet');
@@ -601,10 +595,6 @@ export function FirstPersonShop3D({
     };
     mountCustomer(initialTraitsRef.current);
     rebuildNpcRef.current = mountCustomer;
-    setHideNpcHelmetsFnRef.current = (hide: boolean) => {
-      activeCustomerRig?.setHideHelmets(hide);
-      outside.setHideNpcHelmets(hide);
-    };
 
     // Rising Hearth Sparks Pool
     const sparkCount = 24;
@@ -1146,8 +1136,19 @@ export function FirstPersonShop3D({
     }
 
     let lastCenterScan = 0;
+    let fpsFrames = 0;
+    let fpsLastSample = performance.now();
     function tick() {
       if (disposed) return;
+      const nowMs = performance.now();
+      fpsFrames += 1;
+      const fpsElapsedMs = nowMs - fpsLastSample;
+      if (fpsElapsedMs >= 500) {
+        onFpsUpdateRef.current?.(Math.max(1, Math.round((fpsFrames * 1000) / fpsElapsedMs)));
+        fpsFrames = 0;
+        fpsLastSample = nowMs;
+      }
+
       timer.update();
       const delta = Math.min(0.08, timer.getDelta());
       const elapsed = timer.getElapsed();
@@ -1388,7 +1389,6 @@ export function FirstPersonShop3D({
     return () => {
       disposed = true;
       rebuildNpcRef.current = null;
-      setHideNpcHelmetsFnRef.current = null;
       setTextureQualityFnRef.current = null;
       setExpansionLevelFnRef.current = null;
       updateCoreTransformsFnRef.current = null;

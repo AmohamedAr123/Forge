@@ -9,8 +9,6 @@ import {
   Coins,
   Compass,
   Crown,
-  Eye,
-  EyeOff,
   FastForward,
   FlaskConical,
   Gamepad2,
@@ -49,6 +47,11 @@ import {
   type ShopInteractableId,
   type ShopInteractableInfo,
 } from '../components/FirstPersonShop3D';
+import {
+  getNpcTextureQuality,
+  setNpcTextureQuality,
+  type NpcTextureQuality,
+} from '../components/shopNpc3D';
 import { GemAltarModal } from '../components/GemAltarModal';
 import { GemIconSvg } from '../components/GemIconSvg';
 import { MaterialIconSvg } from '../components/MaterialIconSvg';
@@ -169,7 +172,6 @@ export function FirstPersonShopView({
     sellVaultGear,
     repairVaultGear,
     setTextureQuality,
-    setHideNpcHelmets,
     moveShopObject,
     buyShopFurniture,
     upgradeShopExpansion,
@@ -190,6 +192,10 @@ export function FirstPersonShopView({
   const [pointerLockWanted, setPointerLockWanted] = useState<boolean>(() => !isTouchScreen);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [resetNonce, setResetNonce] = useState(0);
+  const [npcTexQuality, setNpcTexQualityState] = useState<NpcTextureQuality>(() =>
+    getNpcTextureQuality()
+  );
+  const [liveFps, setLiveFps] = useState<number>(60);
 
   // Camera sensitivity & Invert Y (persisted)
   const [lookSensitivity, setLookSensitivity] = useState<number>(() => {
@@ -809,7 +815,7 @@ export function FirstPersonShopView({
         onHoverChange={setHoveredInfo}
         onInteract={handleStationInteract}
         npcTraits={activeCustomer.npc.traits}
-        hideNpcHelmets={state.hideNpcHelmets}
+        onFpsUpdate={setLiveFps}
       />
 
       {/* Center Reticle Crosshair */}
@@ -1033,8 +1039,51 @@ export function FirstPersonShopView({
           </button>
         </div>
 
-        {/* Right Group: Dictionary [G], Sensitivity [O], Touch Pad [U], FPS Lock [X] */}
+        {/* Right Group: Tex Quality, Live FPS, Dictionary [G], Sensitivity [O], Touch Pad [U], FPS Lock [X] */}
         <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+          <div
+            className="inline-flex items-center gap-0.5 rounded-lg border border-slate-400/20 bg-[#12151C] p-0.5 shadow-lg whitespace-nowrap shrink-0"
+            title="Live NPC Modular Texture Resolution (1024 / 512 / 256)"
+          >
+            <span className="px-1.5 text-[10px] font-mono text-stone-400">Tex:</span>
+            {([1024, 512, 256] as const).map((q) => {
+              const active = npcTexQuality === q;
+              return (
+                <button
+                  key={q}
+                  onClick={() => {
+                    setNpcTextureQuality(q);
+                    setNpcTexQualityState(q);
+                  }}
+                  className={`px-1.5 min-h-[28px] rounded text-[10px] font-mono font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-amber-500 text-[#0B0D11]'
+                      : 'text-stone-400 hover:text-stone-100'
+                  }`}
+                >
+                  {q}
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            className="rounded-lg border border-slate-400/20 bg-[#12151C] px-2 min-h-[34px] flex items-center text-[11px] font-mono shadow-lg whitespace-nowrap shrink-0 tabular-nums"
+            title="Live Rendered Frames Per Second"
+          >
+            <span
+              className={
+                liveFps >= 50
+                  ? 'text-emerald-400 font-semibold'
+                  : liveFps >= 30
+                  ? 'text-amber-300 font-semibold'
+                  : 'text-rose-400 font-semibold'
+              }
+            >
+              {liveFps} FPS
+            </span>
+          </div>
+
           <button
             onClick={() => setDictionaryOpen(true)}
             className="inline-flex items-center gap-1 rounded-lg border border-amber-500/45 bg-[#12151C] hover:border-amber-400 px-2 min-h-[34px] text-[11px] font-semibold text-amber-200 transition-colors cursor-pointer shadow-lg whitespace-nowrap shrink-0"
@@ -1206,27 +1255,6 @@ export function FirstPersonShopView({
                 Perf (512p)
               </button>
             </div>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-400/15 text-xs">
-            <span className="inline-flex items-center gap-1.5 text-stone-300">
-              {state.hideNpcHelmets ? (
-                <EyeOff className="w-3.5 h-3.5 text-amber-400" />
-              ) : (
-                <Eye className="w-3.5 h-3.5 text-sky-400" />
-              )}
-              <span>NPC Helmets</span>
-            </span>
-            <button
-              onClick={() => setHideNpcHelmets(!state.hideNpcHelmets)}
-              className={`px-3 min-h-[34px] rounded-md border text-[11px] font-medium cursor-pointer ${
-                state.hideNpcHelmets
-                  ? 'border-amber-500 bg-amber-500 text-[#0B0D11] font-semibold'
-                  : 'border-slate-400/20 bg-[#181C24] text-stone-300 hover:text-stone-100'
-              }`}
-            >
-              {state.hideNpcHelmets ? 'Hidden' : 'Shown'}
-            </button>
           </div>
 
           <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-400/15">
