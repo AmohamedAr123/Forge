@@ -179,7 +179,7 @@ function createFloorPlanBoardTexture(maxAniso: number, quality: TextureQuality =
   return tex;
 }
 
-function getQualityAccentHex(qualityClass: string): number {
+export function getQualityAccentHex(qualityClass: string): number {
   switch (qualityClass) {
     case 'Uncommon':
       return 0x34d399;
@@ -200,7 +200,7 @@ function getQualityAccentHex(qualityClass: string): number {
   }
 }
 
-function buildMiniCraftedGearMesh(
+export function buildMiniCraftedGearMesh(
   gear: VaultGearItem,
   mats: ShopEnvironmentMaterials,
   trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,

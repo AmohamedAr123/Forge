@@ -16,6 +16,7 @@ import {
   Gavel,
   Gift,
   Hammer,
+  Hand,
   Handshake,
   Layers,
   MessageSquare,
@@ -185,9 +186,14 @@ export function FirstPersonShopView({
     assignShelfGear,
     refreshHirePool,
     collectForgedItem,
+    setHeldGear,
     dismissSmeltNotice,
   } = useGameState();
   const vaultGear = state.gearVault;
+  const heldGear = useMemo(
+    () => (state.heldGearId ? vaultGear.find((g) => g.id === state.heldGearId) ?? null : null),
+    [state.heldGearId, vaultGear]
+  );
   const textureQuality = state.textureQuality;
 
   const isTouchScreen = useMemo(() => {
@@ -635,6 +641,16 @@ export function FirstPersonShopView({
       if (furn?.stationType === 'gem_altar') {
         setGemAltarOpen(true);
       } else if (furn && furn.slotCapacity > 0) {
+        if (heldGear) {
+          const emptyIdx = Array.from({ length: furn.slotCapacity }, (_, i) => i).find(
+            (i) => !(furn.displayedGearIds[i] ?? '')
+          );
+          if (emptyIdx !== undefined) {
+            assignShelfGear(furn.id, emptyIdx, heldGear.id);
+            relockRef.current?.();
+            return;
+          }
+        }
         setActiveShelfId(furn.id);
       } else {
         onNavigateView('planner');
@@ -645,8 +661,8 @@ export function FirstPersonShopView({
       setCounterOpen(true);
     } else if (id === 'forge_anvil') {
       if (state.completedForgePickup) {
-        setPickupFeedback(null);
-        setPickupModalOpen(true);
+        collectForgedItem('hand');
+        relockRef.current?.();
       } else if (state.activeSmeltJob && !state.activeForgeJob) {
         setForgeInitialTab('crucible');
         setForgeOpen(true);
@@ -889,6 +905,8 @@ export function FirstPersonShopView({
         furnaceActive={Boolean(state.activeForgeJob || state.activeSmeltJob)}
         furnaceOverlayRef={hasFurnaceStatus ? furnaceOverlayRef : undefined}
         furnaceFallbackRef={hasFurnaceStatus ? furnaceFallbackRef : undefined}
+        heldGear={heldGear}
+        readyPickupGear={state.completedForgePickup?.vaultItem ?? null}
         onFpsUpdate={setLiveFps}
         onPerfStatsUpdate={telemetryOpen ? setPerfStats : undefined}
       />
@@ -1549,21 +1567,22 @@ export function FirstPersonShopView({
                   <div className="grid grid-cols-2 gap-1.5">
                     <button
                       onClick={() => {
-                        setPickupFeedback(null);
-                        setPickupModalOpen(true);
+                        collectForgedItem('hand');
+                        relockRef.current?.();
                       }}
-                      className="min-h-[30px] px-2 rounded-md bg-amber-500 hover:bg-amber-400 text-[#0B0D11] text-[11px] font-semibold cursor-pointer"
+                      className="min-h-[30px] px-2 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#0B0D11] text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
                     >
-                      Put on Shelf
+                      <Hand className="w-3 h-3" />
+                      <span>Grab in Hand</span>
                     </button>
                     <button
                       onClick={() => {
-                        collectForgedItem('storage');
-                        relockRef.current?.();
+                        setPickupFeedback(null);
+                        setPickupModalOpen(true);
                       }}
                       className="min-h-[30px] px-2 rounded-md border border-slate-400/25 bg-[#181C24] hover:border-amber-500/50 text-stone-200 text-[11px] font-medium cursor-pointer"
                     >
-                      Store in Vault
+                      Shelf / Options
                     </button>
                   </div>
                 </div>
@@ -1697,21 +1716,22 @@ export function FirstPersonShopView({
                 <div className="grid grid-cols-2 gap-1.5">
                   <button
                     onClick={() => {
-                      setPickupFeedback(null);
-                      setPickupModalOpen(true);
+                      collectForgedItem('hand');
+                      relockRef.current?.();
                     }}
-                    className="min-h-[28px] rounded bg-amber-500 text-[#0B0D11] text-[10px] font-semibold cursor-pointer"
+                    className="min-h-[28px] rounded bg-emerald-500 hover:bg-emerald-400 text-[#0B0D11] text-[10px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
                   >
-                    Shelf / Collect
+                    <Hand className="w-3 h-3" />
+                    <span>Grab</span>
                   </button>
                   <button
                     onClick={() => {
-                      collectForgedItem('storage');
-                      relockRef.current?.();
+                      setPickupFeedback(null);
+                      setPickupModalOpen(true);
                     }}
                     className="min-h-[28px] rounded border border-slate-400/25 bg-[#181C24] text-stone-200 text-[10px] cursor-pointer"
                   >
-                    Vault
+                    Shelf
                   </button>
                 </div>
               </>
@@ -1751,31 +1771,98 @@ export function FirstPersonShopView({
         </>
       )}
 
-      {/* Tappable Gaze Interaction Prompt (No Bottom Dock!) */}
-      {hoveredInfo && !anyModalOpen && (
-        <div className="absolute left-1/2 -translate-x-1/2 bottom-4 z-20">
-          <button
-            onClick={() => handleStationInteract(hoveredInfo.id, hoveredInfo.townNpc)}
-            className="rounded-lg border border-amber-400 bg-[#12151C] hover:bg-[#1B1E29] px-4 min-h-[44px] py-1.5 text-center shadow-2xl cursor-pointer whitespace-nowrap"
-          >
-            <div className="text-xs font-semibold text-amber-300">
-              {hoveredInfo.id === 'forge_anvil' && state.completedForgePickup
-                ? `Finished: ${state.completedForgePickup.vaultItem.name}`
-                : hoveredInfo.id === 'forge_anvil' && state.activeForgeJob
-                ? `Forging ${state.activeForgeJob.blueprintName}`
-                : hoveredInfo.title}
+      {/* Held Crafted Item HUD (Bottom-Left) */}
+      {heldGear && !anyModalOpen && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className={`absolute left-3 z-20 w-64 sm:w-72 rounded-xl border border-amber-500/45 bg-[#12151C]/95 p-2.5 shadow-2xl space-y-2 ${
+            showTouchPad ? 'bottom-32' : 'bottom-3'
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
+            <EquipmentSvg
+              typeId={heldGear.typeId}
+              blueprintId={heldGear.blueprintId}
+              name={heldGear.name}
+              silhouette={heldGear.silhouette}
+              tier={heldGear.tier}
+              slotColors={heldGear.slotColors}
+              slotMaterialIds={heldGear.slotMaterialIds}
+              qualityClass={heldGear.qualityClass}
+              socketedGems={heldGear.socketedGems}
+              className="w-11 h-11 shrink-0"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1 text-[10px] font-mono uppercase tracking-wider text-amber-400">
+                <Hand className="w-3 h-3 shrink-0" />
+                <span>Holding in Hand</span>
+              </div>
+              <div className="text-xs font-semibold text-[#F3EFE6] truncate">{heldGear.name}</div>
+              <div className="text-[10px] font-mono text-stone-400 truncate tabular-nums">
+                {heldGear.qualityClass} · {heldGear.primaryStatLabel} {heldGear.power}
+              </div>
             </div>
-            <div className="text-[11px] font-mono text-stone-200">
-              Click or Press [F] ·{' '}
-              {hoveredInfo.id === 'forge_anvil' && state.completedForgePickup
-                ? 'Collect for Shelf or Storage'
-                : hoveredInfo.id === 'forge_anvil' && state.activeForgeJob
-                ? `Inspect Bench (${formatCraftDuration(state.activeForgeJob.remainingSeconds)} left)`
-                : hoveredInfo.actionLabel}
-            </div>
-          </button>
+          </div>
+          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-400/15">
+            <span className="text-[10px] text-stone-400 truncate">
+              [F] on Shelf to display · Counter to deliver
+            </span>
+            <button
+              onClick={() => {
+                setHeldGear(null);
+                relockRef.current?.();
+              }}
+              className="px-2.5 min-h-[28px] rounded-md border border-slate-400/25 bg-[#181C24] hover:border-amber-500/50 text-[10px] font-medium text-stone-200 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              Put in Storage
+            </button>
+          </div>
         </div>
       )}
+
+      {/* Tappable Gaze Interaction Prompt (No Bottom Dock!) */}
+      {hoveredInfo && !anyModalOpen && (() => {
+        const hoveredFurn =
+          hoveredInfo.id.startsWith('furn_')
+            ? state.shopFurniture.find((f) => f.id === hoveredInfo.id) ?? null
+            : null;
+        const hoveredEmptySlot =
+          hoveredFurn && hoveredFurn.slotCapacity > 0
+            ? Array.from({ length: hoveredFurn.slotCapacity }, (_, i) => i).find(
+                (i) => !(hoveredFurn.displayedGearIds[i] ?? '')
+              )
+            : undefined;
+        let promptTitle = hoveredInfo.title;
+        let promptAction = hoveredInfo.actionLabel;
+        if (hoveredInfo.id === 'forge_anvil' && state.completedForgePickup) {
+          promptTitle = `Ready at Anvil: ${state.completedForgePickup.vaultItem.name}`;
+          promptAction = 'Grab in Hand';
+        } else if (hoveredInfo.id === 'forge_anvil' && state.activeForgeJob) {
+          promptTitle = `Forging ${state.activeForgeJob.blueprintName}`;
+          promptAction = `Inspect Bench (${formatCraftDuration(state.activeForgeJob.remainingSeconds)} left)`;
+        } else if (heldGear && hoveredFurn && hoveredFurn.slotCapacity > 0) {
+          promptTitle = `Place ${heldGear.name} on ${hoveredInfo.title}`;
+          promptAction =
+            hoveredEmptySlot !== undefined
+              ? `Display in Slot #${hoveredEmptySlot + 1}`
+              : 'Open Shelf Slots';
+        } else if (heldGear && hoveredInfo.id === 'shop_counter') {
+          promptAction = `Deliver ${heldGear.name} / Talk`;
+        }
+        return (
+          <div className="absolute left-1/2 -translate-x-1/2 bottom-4 z-20">
+            <button
+              onClick={() => handleStationInteract(hoveredInfo.id, hoveredInfo.townNpc)}
+              className="rounded-lg border border-amber-400 bg-[#12151C] hover:bg-[#1B1E29] px-4 min-h-[44px] py-1.5 text-center shadow-2xl cursor-pointer whitespace-nowrap"
+            >
+              <div className="text-xs font-semibold text-amber-300">{promptTitle}</div>
+              <div className="text-[11px] font-mono text-stone-200">
+                Click or Press [F] · {promptAction}
+              </div>
+            </button>
+          </div>
+        );
+      })()}
 
       {/* IN-WORLD MODAL: OUTSIDE STORE (Materials + Forged Gear + Satchel) */}
       {outsideStoreOpen && (
@@ -2043,6 +2130,42 @@ export function FirstPersonShopView({
 
               {storeTab === 'satchel' && (
                 <div className="space-y-5">
+                  {heldGear && (
+                    <div className="rounded-xl border border-emerald-500/40 bg-[#102119] p-3 flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <EquipmentSvg
+                          typeId={heldGear.typeId}
+                          blueprintId={heldGear.blueprintId}
+                          name={heldGear.name}
+                          silhouette={heldGear.silhouette}
+                          tier={heldGear.tier}
+                          slotColors={heldGear.slotColors}
+                          slotMaterialIds={heldGear.slotMaterialIds}
+                          qualityClass={heldGear.qualityClass}
+                          socketedGems={heldGear.socketedGems}
+                          className="w-10 h-10 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-[10px] font-mono uppercase tracking-wider text-emerald-300">
+                            Currently Holding in Hand
+                          </div>
+                          <div className="text-xs font-semibold text-[#F3EFE6] truncate">
+                            {heldGear.name} ({heldGear.qualityClass})
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => {
+                          setHeldGear(null);
+                          setStoreFeedback(`Stored ${heldGear.name} away into your Gear Vault.`);
+                        }}
+                        className="px-3 min-h-[34px] rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#0B0D11] text-xs font-semibold cursor-pointer whitespace-nowrap"
+                      >
+                        Store Held Item in Vault
+                      </button>
+                    </div>
+                  )}
+
                   {/* Set Pedestal Bundles */}
                   {activeSetMatches.length > 0 && (
                     <div className="rounded-xl border border-amber-500/40 bg-[#1B160D] p-3.5 space-y-2.5">
@@ -2091,7 +2214,7 @@ export function FirstPersonShopView({
                         Finished Gear Vault ({vaultGear.length})
                       </h3>
                       <span className="text-[11px] text-stone-400">
-                        Shelf Stocking · Counter Sales · Epic+ Grand Auctions
+                        Hold in Hand · Shelf Stocking · Epic+ Grand Auctions
                       </span>
                     </div>
                     {vaultGear.length === 0 ? (
@@ -2112,17 +2235,9 @@ export function FirstPersonShopView({
                     ) : (
                       <div className="grid sm:grid-cols-2 gap-3">
                         {vaultGear.map((g) => {
-                          const shelfMult = 1 + synergies.shopTrafficPct / 100;
                           const marketMult = activeMarketEventSpec.sellTypeMultipliers[g.typeId] ?? 1.0;
                           const guildBonus = 1 + guildTaxDiscountPct / 200;
-                          const offerSkillMult = 1 + skillBonuses.offerGoldPct / 100;
                           const auctionSkillMult = 1 + skillBonuses.auctionValuePct / 100;
-                          const quickPrice = Math.max(
-                            10,
-                            Math.round(
-                              g.estimatedValue * shelfMult * marketMult * guildBonus * offerSkillMult
-                            )
-                          );
                           const auctionEst = Math.round(
                             g.estimatedValue *
                               (g.qualityClass === 'Mysterious'
@@ -2137,6 +2252,7 @@ export function FirstPersonShopView({
                               guildBonus *
                               auctionSkillMult
                           );
+                          const isHeld = state.heldGearId === g.id;
 
                           return (
                             <div
@@ -2210,6 +2326,27 @@ export function FirstPersonShopView({
 
                               <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-400/10">
                                 <button
+                                  disabled={Boolean(g.assignedToWorkerId)}
+                                  onClick={() => {
+                                    if (isHeld) {
+                                      setHeldGear(null);
+                                      setStoreFeedback(`Stored ${g.name} away into your Gear Vault.`);
+                                    } else {
+                                      setHeldGear(g.id);
+                                      closeAllModalsAndRelock();
+                                    }
+                                  }}
+                                  className={`inline-flex items-center gap-1 px-2.5 min-h-[32px] rounded text-[11px] font-semibold cursor-pointer border disabled:opacity-40 whitespace-nowrap ${
+                                    isHeld
+                                      ? 'border-emerald-400 bg-emerald-500 text-[#0B0D11]'
+                                      : 'border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
+                                  }`}
+                                >
+                                  <Hand className="w-3 h-3" />
+                                  <span>{isHeld ? 'Put Away' : 'Hold in Hand'}</span>
+                                </button>
+
+                                <button
                                   onClick={() =>
                                     dispatch({ type: 'TOGGLE_SHELF_STOCK', gearId: g.id })
                                   }
@@ -2238,17 +2375,6 @@ export function FirstPersonShopView({
                                     <Wrench className="w-3 h-3" /> Repair
                                   </button>
                                 )}
-
-                                <button
-                                  disabled={Boolean(g.assignedToWorkerId)}
-                                  onClick={() => {
-                                    sellVaultGear(g.id, quickPrice, g.tier === 'Mythic' ? 16 : 6, false);
-                                    setStoreFeedback(`Sold ${g.name} at Counter for ${quickPrice}g.`);
-                                  }}
-                                  className="px-2.5 min-h-[32px] rounded bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-[#0B0D11] text-[11px] font-semibold cursor-pointer"
-                                >
-                                  Sell ({quickPrice}g)
-                                </button>
 
                                 {g.auctionEligible && (
                                   <button
@@ -2665,20 +2791,68 @@ export function FirstPersonShopView({
                     </button>
                   </div>
                 ) : (
-                  <div className="rounded-lg border border-slate-400/15 bg-[#0D1017] p-3 space-y-2">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-mono uppercase tracking-wider text-amber-400">
-                        Deliver Crafted Gear From Vault ({vaultGear.length})
-                      </span>
-                      <span className="text-stone-400">
-                        Exact Blueprint grants +25% payout
-                      </span>
-                    </div>
-                    {vaultGear.length === 0 ? (
-                      <p className="text-xs text-stone-400 py-2">
-                        Your Gear Vault has no items yet. Click &ldquo;Forge {activeCustomer.blueprintName}&rdquo; above to craft the order!
-                      </p>
-                    ) : (
+                  <div className="space-y-2.5">
+                    {heldGear && (() => {
+                      const heldMatch = evaluateCommissionItemMatch(heldGear, activeCustomer);
+                      const heldPay = Math.max(
+                        activeCustomer.rewardGoldPerItem,
+                        Math.round(
+                          Math.max(heldGear.estimatedValue, activeCustomer.rewardGoldPerItem) *
+                            (1 + synergies.shopTrafficPct / 100) *
+                            (1 + Math.max(0, activeCustomer.npc.relationshipScore) / 350) *
+                            (activeMarketEventSpec.sellTypeMultipliers[heldGear.typeId] ?? 1.0) *
+                            (heldMatch.exactBlueprint ? 1.25 : 1.0)
+                        )
+                      );
+                      return (
+                        <div className="rounded-lg border border-emerald-500/45 bg-[#102119] p-3 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <Hand className="w-4 h-4 text-emerald-400 shrink-0" />
+                            <div className="min-w-0">
+                              <div className="font-semibold text-emerald-200 truncate">
+                                Held in Hand: {heldGear.name}{' '}
+                                {heldMatch.exactBlueprint && (
+                                  <span className="text-[10px] font-mono text-amber-300">
+                                    · Exact Pattern +25%
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10px] text-stone-300">
+                                {heldGear.qualityClass} · {heldGear.primaryStatLabel} {heldGear.power} ·{' '}
+                                {heldGear.weightKg}kg · Dur {heldGear.durability}
+                              </div>
+                              {!heldMatch.canDeliver && (
+                                <div className="text-[10px] text-rose-300 mt-0.5">
+                                  Missing: {heldMatch.reasons.join(' · ')}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          <button
+                            onClick={() => handleDeliverCommissionItem(heldGear)}
+                            disabled={!heldMatch.canDeliver}
+                            className="px-3 min-h-[34px] rounded-md bg-emerald-500 hover:bg-emerald-400 disabled:opacity-35 text-[#0B0D11] text-[11px] font-semibold cursor-pointer shrink-0 whitespace-nowrap"
+                          >
+                            Deliver Held Item ({heldPay}g)
+                          </button>
+                        </div>
+                      );
+                    })()}
+
+                    <div className="rounded-lg border border-slate-400/15 bg-[#0D1017] p-3 space-y-2">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-mono uppercase tracking-wider text-amber-400">
+                          Deliver Crafted Gear From Vault ({vaultGear.length})
+                        </span>
+                        <span className="text-stone-400">
+                          Exact Blueprint grants +25% payout
+                        </span>
+                      </div>
+                      {vaultGear.length === 0 ? (
+                        <p className="text-xs text-stone-400 py-2">
+                          Your Gear Vault has no items yet. Click &ldquo;Forge {activeCustomer.blueprintName}&rdquo; above to craft the order!
+                        </p>
+                      ) : (
                       <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
                         {vaultGear.map((item) => {
                           const match = evaluateCommissionItemMatch(item, activeCustomer);
@@ -2730,6 +2904,7 @@ export function FirstPersonShopView({
                         })}
                       </div>
                     )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -3253,7 +3428,20 @@ export function FirstPersonShopView({
                         </div>
                       </div>
                     ) : (
-                      <div className="text-xs text-stone-400">Slot empty — pick an item below:</div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs text-stone-400">
+                          Slot empty — pick an item below:
+                        </span>
+                        {heldGear && (
+                          <button
+                            onClick={() => assignShelfGear(activeShelf.id, slotIdx, heldGear.id)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-[#0B0D11] text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                          >
+                            <Hand className="w-3 h-3" />
+                            <span>Place Held ({heldGear.name})</span>
+                          </button>
+                        )}
+                      </div>
                     )}
 
                     {availableGear.length > 0 ? (
@@ -4234,17 +4422,30 @@ export function FirstPersonShopView({
                       </div>
                     )}
 
-                    <button
-                      onClick={() => {
-                        collectForgedItem('storage');
-                        setPickupModalOpen(false);
-                        relockRef.current?.();
-                      }}
-                      className="w-full min-h-[44px] rounded-xl bg-amber-500 hover:bg-amber-400 text-[#0B0D11] font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <Package className="w-4 h-4" />
-                      <span>Take to Storage (Gear Vault)</span>
-                    </button>
+                    <div className="grid sm:grid-cols-2 gap-2">
+                      <button
+                        onClick={() => {
+                          collectForgedItem('hand');
+                          setPickupModalOpen(false);
+                          relockRef.current?.();
+                        }}
+                        className="w-full min-h-[44px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#0B0D11] font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <Hand className="w-4 h-4" />
+                        <span>Grab in Hand</span>
+                      </button>
+                      <button
+                        onClick={() => {
+                          collectForgedItem('storage');
+                          setPickupModalOpen(false);
+                          relockRef.current?.();
+                        }}
+                        className="w-full min-h-[44px] rounded-xl border border-slate-400/30 bg-[#181C24] hover:border-amber-500/50 text-stone-200 font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <Package className="w-4 h-4" />
+                        <span>Put in Storage (Vault)</span>
+                      </button>
+                    </div>
 
                     <div className="space-y-2.5 pt-2 border-t border-slate-400/15">
                       <div className="flex items-center justify-between text-xs font-semibold text-stone-200">

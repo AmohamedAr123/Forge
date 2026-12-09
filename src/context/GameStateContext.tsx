@@ -411,6 +411,7 @@ export interface GameState {
   townNpcTrust: Record<string, number>;
   activeForgeJob: ActiveForgeJob | null;
   completedForgePickup: CompletedForgePickup | null;
+  heldGearId: string | null;
   activeSmeltJob: ActiveSmeltJob | null;
   completedSmeltNotice: CompletedSmeltNotice | null;
 }
@@ -1536,6 +1537,7 @@ function loadInitialGameState(): GameState {
     townNpcTrust: {},
     activeForgeJob: null,
     completedForgePickup: null,
+    heldGearId: null,
     activeSmeltJob: null,
     completedSmeltNotice: null,
   };
@@ -1793,6 +1795,12 @@ function loadInitialGameState(): GameState {
                   vaultItem: hydrateVaultItem(parsed.completedForgePickup.vaultItem),
                 }
               : null,
+          heldGearId: (() => {
+            if (typeof parsed.heldGearId !== 'string' || !parsed.heldGearId) return null;
+            const match = hydratedVault.find((g) => g.id === parsed.heldGearId);
+            if (!match || match.assignedToWorkerId || match.stockedOnShelf) return null;
+            return match.id;
+          })(),
           activeSmeltJob:
             parsed.activeSmeltJob && typeof parsed.activeSmeltJob.remainingSeconds === 'number'
               ? parsed.activeSmeltJob
@@ -1928,10 +1936,11 @@ export type GameAction =
     }
   | {
       type: 'COLLECT_FORGED_ITEM';
-      target: 'storage' | 'shelf';
+      target: 'hand' | 'storage' | 'shelf';
       furnitureId?: string;
       slotIndex?: number;
     }
+  | { type: 'SET_HELD_GEAR'; gearId: string | null }
   | {
       type: 'START_SMELT_JOB';
       job: ActiveSmeltJob;
@@ -2679,6 +2688,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         gearVault: nextVault,
         shopFurniture: nextFurniture,
         completedForgePickup: null,
+        heldGearId: action.target === 'hand' ? insertedItem.id : state.heldGearId,
         xp: {
           ...xpApplied.nextXp,
           researchPoints: guildSp.nextResearchPoints,
@@ -2687,6 +2697,30 @@ function gameReducer(state: GameState, action: GameAction): GameState {
             pickup.newHammerTier ? Math.min(10, pickup.newHammerTier) : state.xp.hammerTier
           ),
         },
+      };
+    }
+
+    case 'SET_HELD_GEAR': {
+      if (!action.gearId) {
+        return state.heldGearId ? { ...state, heldGearId: null } : state;
+      }
+      const target = state.gearVault.find((g) => g.id === action.gearId);
+      if (!target || target.assignedToWorkerId) return state;
+      const nextFurniture = state.shopFurniture.map((f) => ({
+        ...f,
+        displayedGearIds: f.displayedGearIds.map((id) => (id === action.gearId ? '' : id)),
+      }));
+      const displayedSet = new Set(
+        nextFurniture.flatMap((f) => f.displayedGearIds).filter(Boolean)
+      );
+      return {
+        ...state,
+        heldGearId: target.id,
+        shopFurniture: nextFurniture,
+        gearVault: state.gearVault.map((g) => ({
+          ...g,
+          stockedOnShelf: displayedSet.has(g.id),
+        })),
       };
     }
 
@@ -2839,6 +2873,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         ...state,
         fame: Math.max(0, state.fame + effectiveFameGain),
         gearVault: state.gearVault.filter((g) => g.id !== action.gearId),
+        heldGearId: state.heldGearId === action.gearId ? null : state.heldGearId,
         workers: nextWorkers,
         shopFurniture: nextFurniture,
         playerLoadout: nextLoadout,
@@ -2953,6 +2988,8 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         workers: nextWorkers,
         gearVault: nextVault,
         shopFurniture: nextFurniture,
+        heldGearId:
+          action.gearId && state.heldGearId === action.gearId ? null : state.heldGearId,
       };
     }
 
@@ -3506,6 +3543,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
           ? state.completedContractIds
           : [...state.completedContractIds, contract.id],
         gearVault: state.gearVault.filter((g) => g.id !== gear.id),
+        heldGearId: state.heldGearId === gear.id ? null : state.heldGearId,
         workers: nextWorkers,
         shopFurniture: state.shopFurniture.map((f) => ({
           ...f,
@@ -3770,6 +3808,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
           researchPoints: guildSp.nextResearchPoints,
         },
         gearVault: state.gearVault.filter((g) => g.id !== item.id),
+        heldGearId: state.heldGearId === item.id ? null : state.heldGearId,
         shopFurniture: state.shopFurniture.map((f) => ({
           ...f,
           displayedGearIds: f.displayedGearIds.map((id) => (id === item.id ? '' : id)),
@@ -4032,6 +4071,8 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         ...state,
         shopFurniture: nextFurniture,
         gearVault: nextVault,
+        heldGearId:
+          action.gearId && state.heldGearId === action.gearId ? null : state.heldGearId,
       };
     }
 
@@ -4273,10 +4314,11 @@ interface GameStateContextValue {
     consumedExtras: Record<string, number | { qty: number; purity?: MaterialPurityId }>
   ) => { ok: boolean; message: string };
   collectForgedItem: (
-    target: 'storage' | 'shelf',
+    target: 'hand' | 'storage' | 'shelf',
     furnitureId?: string,
     slotIndex?: number
   ) => { ok: boolean; message: string };
+  setHeldGear: (gearId: string | null) => void;
   startSmeltJob: (recipeId: string, totalSeconds: number) => { ok: boolean; message: string };
   dismissSmeltNotice: () => void;
 }
@@ -4747,11 +4789,14 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
         return {
           ok: true,
           message:
-            target === 'shelf'
-              ? `Placed ${pickup.vaultItem.name} onto your shop display shelf (+6% Shop Traffic)!`
-              : `Stored ${pickup.vaultItem.name} in your Finished Gear Vault!`,
+            target === 'hand'
+              ? `Grabbed ${pickup.vaultItem.name} in your hand! Walk to a Display Shelf or Customer Counter to place or deliver it.`
+              : target === 'shelf'
+                ? `Placed ${pickup.vaultItem.name} onto your shop display shelf (+6% Shop Traffic)!`
+                : `Stored ${pickup.vaultItem.name} in your Finished Gear Vault!`,
         };
       },
+      setHeldGear: (gearId) => dispatch({ type: 'SET_HELD_GEAR', gearId }),
       startSmeltJob: (recipeId, totalSeconds) => {
         if (state.activeSmeltJob) {
           return {

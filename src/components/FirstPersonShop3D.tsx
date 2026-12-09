@@ -12,7 +12,7 @@ import {
 import { buildOutsideWorld, type WalkingNpcActor } from './outsideWorld3D';
 import { buildShopEnvironment, type TextureQuality } from './shopEnvironment3D';
 import { buildShopCustomer3D, type ShopCustomerRig } from './shopNpc3D';
-import { buildAllShopStations, buildPurchasedFurnitureGroup } from './shopStations3D';
+import { buildAllShopStations, buildMiniCraftedGearMesh, buildPurchasedFurnitureGroup } from './shopStations3D';
 
 export type ShopInteractableId =
   | CoreStationId
@@ -173,6 +173,8 @@ interface FirstPersonShop3DProps {
   furnaceActive?: boolean;
   furnaceOverlayRef?: MutableRefObject<HTMLDivElement | null>;
   furnaceFallbackRef?: MutableRefObject<HTMLDivElement | null>;
+  heldGear?: VaultGearItem | null;
+  readyPickupGear?: VaultGearItem | null;
   onFpsUpdate?: (fps: number) => void;
   onPerfStatsUpdate?: (stats: RenderPerfStats) => void;
   relockRef?: MutableRefObject<(() => void) | null>;
@@ -266,6 +268,8 @@ export function FirstPersonShop3D({
   furnaceActive = false,
   furnaceOverlayRef,
   furnaceFallbackRef,
+  heldGear = null,
+  readyPickupGear = null,
   onFpsUpdate,
   onPerfStatsUpdate,
   relockRef,
@@ -311,6 +315,10 @@ export function FirstPersonShop3D({
   furnaceOverlayRefRef.current = furnaceOverlayRef;
   const furnaceFallbackRefRef = useRef(furnaceFallbackRef);
   furnaceFallbackRefRef.current = furnaceFallbackRef;
+  const heldGearRef = useRef<VaultGearItem | null>(heldGear);
+  heldGearRef.current = heldGear;
+  const readyPickupGearRef = useRef<VaultGearItem | null>(readyPickupGear);
+  readyPickupGearRef.current = readyPickupGear;
 
   const initialTraitsRef = useRef(npcTraits);
   initialTraitsRef.current = npcTraits;
@@ -324,6 +332,8 @@ export function FirstPersonShop3D({
   const setExpansionLevelFnRef = useRef<((level: 0 | 1 | 2) => void) | null>(null);
   const updateCoreTransformsFnRef = useRef<((transforms: Record<CoreStationId, StationTransform>) => void) | null>(null);
   const rebuildFurnitureFnRef = useRef<((furniture: PlacedShopFurniture[], gear: VaultGearItem[]) => void) | null>(null);
+  const rebuildHeldGearFnRef = useRef<((gear: VaultGearItem | null) => void) | null>(null);
+  const rebuildAnvilPickupFnRef = useRef<((gear: VaultGearItem | null) => void) | null>(null);
   const wakeRenderRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -374,6 +384,14 @@ export function FirstPersonShop3D({
   }, [shopFurniture, vaultGear]);
 
   useEffect(() => {
+    rebuildHeldGearFnRef.current?.(heldGear);
+  }, [heldGear]);
+
+  useEffect(() => {
+    rebuildAnvilPickupFnRef.current?.(readyPickupGear);
+  }, [readyPickupGear]);
+
+  useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
@@ -399,6 +417,7 @@ export function FirstPersonShop3D({
     scene.fog = new THREE.FogExp2(0x111827, 0.014);
 
     const camera = new THREE.PerspectiveCamera(65, width / height, 0.1, 180);
+    scene.add(camera);
     const eyeHeight = 1.66;
     const playerState = {
       x: 0.25,
@@ -695,6 +714,101 @@ export function FirstPersonShop3D({
     };
     mountCustomer(initialTraitsRef.current);
     rebuildNpcRef.current = mountCustomer;
+
+    // First-Person Held Gear Viewmodel (bottom-right hand)
+    const heldItemPivot = new THREE.Group();
+    heldItemPivot.visible = false;
+    camera.add(heldItemPivot);
+    let heldDisposables: Array<{ dispose: () => void }> = [];
+    let heldIsToolOrBlade = false;
+
+    const rebuildHeldGear = (gear: VaultGearItem | null) => {
+      heldDisposables.forEach((d) => d.dispose());
+      heldDisposables = [];
+      while (heldItemPivot.children.length > 0) {
+        heldItemPivot.remove(heldItemPivot.children[0]);
+      }
+      if (!gear) {
+        heldItemPivot.visible = false;
+        heldItemPivot.updateMatrixWorld(true);
+        return;
+      }
+      const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+        heldDisposables.push(g);
+        return g;
+      };
+      const trackMat = <T extends THREE.Material>(m: T): T => {
+        heldDisposables.push(m);
+        return m;
+      };
+      const mesh = buildMiniCraftedGearMesh(gear, env.mats, trackGeo, trackMat);
+      mesh.traverse((child) => {
+        if ((child as THREE.Mesh).isMesh) {
+          child.castShadow = false;
+          child.receiveShadow = false;
+        }
+      });
+      const t = gear.typeId;
+      heldIsToolOrBlade =
+        t === 'shortswords' ||
+        t === 'longswords' ||
+        t === 'greatswords' ||
+        t === 'daggers' ||
+        t === 'spears' ||
+        t === 'axes' ||
+        t === 'warhammers' ||
+        t === 'pickaxes' ||
+        t === 'forge_hammers' ||
+        t === 'staves';
+      if (heldIsToolOrBlade) {
+        mesh.rotation.set(-0.52, -0.22, 0.24);
+        mesh.scale.setScalar(0.95);
+      } else {
+        mesh.rotation.set(-0.14, -0.42, 0.08);
+        mesh.scale.setScalar(0.88);
+      }
+      heldItemPivot.add(mesh);
+      heldItemPivot.position.set(0.35, -0.32, -0.54);
+      heldItemPivot.visible = true;
+      heldItemPivot.updateMatrixWorld(true);
+    };
+    rebuildHeldGear(heldGearRef.current);
+    rebuildHeldGearFnRef.current = rebuildHeldGear;
+
+    // Ready-to-Grab Finished Gear Floating on the Master Anvil
+    const anvilPickupPivot = new THREE.Group();
+    anvilPickupPivot.position.set(0.85, 1.15, -0.2);
+    anvilPickupPivot.visible = false;
+    coreStationMap.get('forge_anvil')?.add(anvilPickupPivot);
+    let anvilPickupDisposables: Array<{ dispose: () => void }> = [];
+
+    const rebuildAnvilPickup = (gear: VaultGearItem | null) => {
+      anvilPickupDisposables.forEach((d) => d.dispose());
+      anvilPickupDisposables = [];
+      while (anvilPickupPivot.children.length > 0) {
+        anvilPickupPivot.remove(anvilPickupPivot.children[0]);
+      }
+      if (!gear) {
+        anvilPickupPivot.visible = false;
+        anvilPickupPivot.updateMatrixWorld(true);
+        return;
+      }
+      const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+        anvilPickupDisposables.push(g);
+        return g;
+      };
+      const trackMat = <T extends THREE.Material>(m: T): T => {
+        anvilPickupDisposables.push(m);
+        return m;
+      };
+      const mesh = buildMiniCraftedGearMesh(gear, env.mats, trackGeo, trackMat);
+      mesh.scale.setScalar(1.08);
+      anvilPickupPivot.add(mesh);
+      anvilPickupPivot.visible = true;
+      anvilPickupPivot.updateMatrixWorld(true);
+    };
+    rebuildAnvilPickup(readyPickupGearRef.current);
+    rebuildAnvilPickupFnRef.current = rebuildAnvilPickup;
 
     // Rising Hearth Sparks Pool
     const sparkCount = 24;
@@ -1415,7 +1529,23 @@ export function FirstPersonShop3D({
       camera.position.set(playerState.x, playerState.y + bobY + playerState.landingDip, playerState.z);
       _euler.set(playerState.pitch, playerState.yaw, 0, 'YXZ');
       camera.quaternion.setFromEuler(_euler);
-      camera.updateMatrixWorld();
+      if (heldItemPivot.visible) {
+        const handSwayX =
+          isMoving && playerState.grounded
+            ? Math.cos(playerState.walkBob * 0.5) * (isSprinting ? 0.018 : 0.01)
+            : Math.sin(elapsed * 1.6) * 0.004;
+        const handSwayY =
+          isMoving && playerState.grounded
+            ? Math.abs(Math.sin(playerState.walkBob)) * (isSprinting ? -0.022 : -0.012)
+            : Math.cos(elapsed * 2.1) * 0.005;
+        heldItemPivot.position.set(0.35 + handSwayX, -0.32 + handSwayY, -0.54);
+        heldItemPivot.rotation.set(
+          0,
+          0,
+          heldIsToolOrBlade ? Math.sin(elapsed * 1.4) * 0.02 : Math.sin(elapsed * 1.4) * 0.015
+        );
+      }
+      camera.updateMatrixWorld(true);
       camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
 
       if (Math.abs(moveFwd) > 0.05 || Math.abs(moveStrafe) > 0.05 || activePointerId !== null) {
@@ -1571,6 +1701,12 @@ export function FirstPersonShop3D({
         sparkMesh.instanceMatrix.needsUpdate = true;
       }
 
+      if (anvilPickupPivot.visible) {
+        anvilPickupPivot.rotation.y += delta * 1.5;
+        anvilPickupPivot.position.y = 1.15 + Math.sin(elapsed * 3.1) * 0.04;
+        anvilPickupPivot.updateMatrixWorld(true);
+      }
+
       renderFrameCounter += 1;
       if (renderer.shadowMap.enabled && (shadowDirty || renderFrameCounter % 3 === 0)) {
         renderer.shadowMap.needsUpdate = true;
@@ -1581,11 +1717,12 @@ export function FirstPersonShop3D({
 
       const overlayEl = furnaceOverlayRefRef.current?.current;
       const fallbackEl = furnaceFallbackRefRef.current?.current;
+      const isInsideStore = wasInsideShop && playerState.z <= 4.65;
       if ((overlayEl || fallbackEl) && container) {
         const cw = container.clientWidth;
         const ch = container.clientHeight;
         let onScreen = false;
-        if (cw > 0 && ch > 0 && !modalOpenRef.current && forgeTf) {
+        if (isInsideStore && cw > 0 && ch > 0 && !modalOpenRef.current && forgeTf) {
           const [fxOff, fzOff] = rotateXZ(0.0, -0.25, forgeTf.rotY);
           _projVec.set(forgeTf.x + fxOff, 2.55, forgeTf.z + fzOff).project(camera);
           if (
@@ -1616,8 +1753,9 @@ export function FirstPersonShop3D({
             overlayEl.style.pointerEvents = 'none';
           }
           if (fallbackEl) {
-            fallbackEl.style.opacity = modalOpenRef.current ? '0' : '1';
-            fallbackEl.style.pointerEvents = modalOpenRef.current ? 'none' : 'auto';
+            const showFallback = isInsideStore && !modalOpenRef.current;
+            fallbackEl.style.opacity = showFallback ? '1' : '0';
+            fallbackEl.style.pointerEvents = showFallback ? 'auto' : 'none';
           }
         }
       }
@@ -1706,6 +1844,8 @@ export function FirstPersonShop3D({
       setExpansionLevelFnRef.current = null;
       updateCoreTransformsFnRef.current = null;
       rebuildFurnitureFnRef.current = null;
+      rebuildHeldGearFnRef.current = null;
+      rebuildAnvilPickupFnRef.current = null;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       timer.disconnect();
@@ -1724,6 +1864,8 @@ export function FirstPersonShop3D({
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
 
       activeCustomerRig?.cleanup();
+      heldDisposables.forEach((d) => d.dispose());
+      anvilPickupDisposables.forEach((d) => d.dispose());
       furnitureCleanups.forEach((fn) => fn());
       outside.cleanup();
       stationsData.cleanup();

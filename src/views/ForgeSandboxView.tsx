@@ -7,6 +7,7 @@ import {
   Flame,
   Gavel,
   Hammer,
+  Hand,
   Lock,
   Package,
   RotateCcw,
@@ -706,6 +707,203 @@ function MaterialVisualPicker({
   );
 }
 
+function getOwnedPurityCount(
+  materialId: string,
+  purity: MaterialPurityId,
+  materialPurities: Record<string, Partial<Record<MaterialPurityId, number>>>,
+  materialsTotal: Record<string, number>
+): number {
+  const buckets = materialPurities[materialId];
+  const direct = buckets?.[purity] ?? 0;
+  if (direct > 0) return direct;
+  if (purity === 'Standard') {
+    const bucketSum = buckets
+      ? ALL_PURITY_IDS.reduce((s, id) => s + (buckets[id] ?? 0), 0)
+      : 0;
+    const total = materialsTotal[materialId] ?? 0;
+    if (bucketSum === 0 && total > 0) return total;
+  }
+  return 0;
+}
+
+function PurityVisualPicker({
+  selectedPurity,
+  materialId,
+  materialPurities,
+  materialsTotal,
+  freeTestMode,
+  onSelect,
+  disabled = false,
+  disabledLabel = 'None selected',
+  getSubtitle,
+  ariaLabel,
+}: {
+  selectedPurity: MaterialPurityId;
+  materialId: string;
+  materialPurities: Record<string, Partial<Record<MaterialPurityId, number>>>;
+  materialsTotal: Record<string, number>;
+  freeTestMode: boolean;
+  onSelect: (purity: MaterialPurityId) => void;
+  disabled?: boolean;
+  disabledLabel?: string;
+  getSubtitle: (purity: MaterialPurityId) => string;
+  ariaLabel?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const handleClose = useCallback(() => setOpen(false), []);
+  const ref = useDropdownDismiss(handleClose, open);
+
+  const visibleTiers = useMemo(() => {
+    if (freeTestMode) {
+      return PURITY_TIERS.map((tier) => ({
+        tier,
+        owned: getOwnedPurityCount(materialId, tier.id, materialPurities, materialsTotal),
+      }));
+    }
+    return PURITY_TIERS.map((tier) => ({
+      tier,
+      owned: getOwnedPurityCount(materialId, tier.id, materialPurities, materialsTotal),
+    })).filter((entry) => entry.owned > 0);
+  }, [freeTestMode, materialId, materialPurities, materialsTotal]);
+
+  const activeEntry =
+    visibleTiers.find((entry) => entry.tier.id === selectedPurity) ?? visibleTiers[0] ?? null;
+  const displayTier = activeEntry?.tier ?? PURITY_TIERS.find((p) => p.id === selectedPurity) ?? PURITY_TIERS[2];
+  const displaySpec = PURITY_GRADE_SPECS[displayTier.id];
+  const displayOwned = activeEntry?.owned ?? 0;
+  const noOwnedPurities = !freeTestMode && !disabled && visibleTiers.length === 0;
+
+  if (disabled) {
+    return (
+      <div
+        aria-label={ariaLabel}
+        className="w-full px-2.5 py-1.5 min-h-[40px] rounded-md bg-[#0B0D11]/60 border border-slate-400/10 flex items-center gap-2 text-xs text-stone-500 cursor-not-allowed"
+      >
+        <span className="w-6 h-6 rounded bg-[#181C24] border border-slate-400/15 flex items-center justify-center text-[10px] font-mono shrink-0">
+          —
+        </span>
+        <span className="truncate">{disabledLabel}</span>
+      </div>
+    );
+  }
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        aria-label={ariaLabel}
+        onClick={() => setOpen((prev) => !prev)}
+        className={`w-full px-2.5 py-1.5 min-h-[40px] rounded-md bg-[#0B0D11] border focus:outline-none flex items-center justify-between gap-2 text-left cursor-pointer transition-colors ${
+          noOwnedPurities
+            ? 'border-rose-500/35 text-rose-300'
+            : 'border-slate-400/20 hover:border-amber-500/50 focus:border-amber-500/60'
+        }`}
+      >
+        {noOwnedPurities ? (
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-7 h-7 rounded-md border border-rose-500/35 bg-rose-950/30 flex items-center justify-center text-[10px] font-mono font-bold text-rose-300 shrink-0">
+              0
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-rose-300 truncate">No grades in Silo</div>
+              <div className="text-[10px] text-rose-400/80 truncate">Gather or buy this material</div>
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <span
+              className={`w-7 h-7 rounded-md border flex items-center justify-center text-[10px] font-mono font-bold tabular-nums shrink-0 ${displaySpec.badgeClass}`}
+            >
+              Q{displayTier.grade}
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className={`text-xs font-semibold truncate ${displaySpec.textClass}`}>
+                  {displayTier.id}
+                </span>
+                <span className="text-[10px] font-mono tabular-nums text-stone-400 shrink-0">
+                  · {freeTestMode ? 'Sandbox' : `Own ${displayOwned}`}
+                </span>
+              </div>
+              <div className="text-[10px] text-stone-400 truncate">
+                {getSubtitle(displayTier.id)}
+              </div>
+            </div>
+          </div>
+        )}
+        <ChevronDown
+          className={`w-3.5 h-3.5 text-stone-400 shrink-0 transition-transform ${
+            open ? 'rotate-180 text-amber-400' : ''
+          }`}
+        />
+      </button>
+
+      {open && (
+        <div className="absolute left-0 right-0 mt-1.5 bg-[#12151C] border border-amber-500/30 shadow-2xl rounded-xl overflow-hidden z-50 min-w-[250px]">
+          <div className="px-3 py-1.5 border-b border-slate-400/15 bg-[#0E1117] flex items-center justify-between text-[10px] uppercase tracking-wider text-stone-400">
+            <span>{freeTestMode ? 'All Material Grades' : 'Available Owned Grades'}</span>
+            <span className="font-mono tabular-nums">{visibleTiers.length}</span>
+          </div>
+          <div className="p-1.5 space-y-1 max-h-64 overflow-y-auto">
+            {visibleTiers.length === 0 ? (
+              <div className="px-3 py-4 text-center text-xs text-stone-400">
+                No purity grades owned for this material in your Silo.
+              </div>
+            ) : (
+              visibleTiers.map(({ tier, owned }) => {
+                const spec = PURITY_GRADE_SPECS[tier.id];
+                const active = tier.id === displayTier.id;
+                return (
+                  <button
+                    key={tier.id}
+                    type="button"
+                    onClick={() => {
+                      onSelect(tier.id);
+                      handleClose();
+                    }}
+                    className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-amber-500/15 border border-amber-500/45'
+                        : 'hover:bg-[#181C24] border border-transparent'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`w-7 h-7 rounded-md border flex items-center justify-center text-[10px] font-mono font-bold tabular-nums shrink-0 ${spec.badgeClass}`}
+                      >
+                        Q{tier.grade}
+                      </span>
+                      <div className="min-w-0">
+                        <div className={`text-xs font-semibold truncate ${spec.textClass}`}>
+                          {tier.id}
+                        </div>
+                        <div className="text-[10px] text-stone-400 truncate">
+                          {getSubtitle(tier.id)}
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`font-mono tabular-nums text-[11px] font-semibold shrink-0 ${
+                        freeTestMode
+                          ? 'text-stone-400'
+                          : owned > 0
+                            ? 'text-emerald-300'
+                            : 'text-stone-500'
+                      }`}
+                    >
+                      {freeTestMode ? `Q${tier.grade}` : `Own ${owned}`}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export const ForgeSandboxView = memo(function ForgeSandboxView({
   initialBlueprint,
   initialTab,
@@ -893,31 +1091,59 @@ export const ForgeSandboxView = memo(function ForgeSandboxView({
     }
   }, [freeTestMode, selectableBlueprints, unlockedSet, blueprint.id]);
 
-  useEffect(() => {
-    if (freeTestMode) return;
-    let changed = false;
-    const nextSlots = slots.map((slot, idx) => {
-      if (getMaterialOwnedQty(slot.material.id) > 0) return slot;
-      const spec = blueprint.slotSpecs[idx];
-      const firstOwned = CRAFT_MATERIALS.find(
-        (m) => isMaterialAllowedForSlot(m, spec) && getMaterialOwnedQty(m.id) > 0
-      );
-      if (firstOwned && firstOwned.id !== slot.material.id) {
-        changed = true;
-        return { ...slot, material: firstOwned };
-      }
-      return slot;
-    });
-    if (changed) {
-      setSlots(nextSlots);
-    }
-  }, [freeTestMode, slots, blueprint.slotSpecs, getMaterialOwnedQty]);
-
   const pickBestOwnedPurity = useCallback(
     (buckets?: Partial<Record<MaterialPurityId, number>>, fallback: MaterialPurityId = 'Standard'): MaterialPurityId =>
       pickBestOwnedPurityFromBuckets(buckets, fallback),
     []
   );
+
+  useEffect(() => {
+    if (freeTestMode) return;
+    let changed = false;
+    const nextSlots = slots.map((slot, idx) => {
+      let nextMat = slot.material;
+      let nextPur = slot.purity;
+      if (getMaterialOwnedQty(nextMat.id) <= 0) {
+        const spec = blueprint.slotSpecs[idx];
+        const firstOwned = CRAFT_MATERIALS.find(
+          (m) => isMaterialAllowedForSlot(m, spec) && getMaterialOwnedQty(m.id) > 0
+        );
+        if (firstOwned && firstOwned.id !== nextMat.id) {
+          nextMat = firstOwned;
+          changed = true;
+        }
+      }
+      if (getMaterialOwnedQty(nextMat.id) > 0) {
+        const ownedCur = getOwnedPurityCount(
+          nextMat.id,
+          nextPur,
+          state.materialPurities,
+          state.materials
+        );
+        if (ownedCur <= 0) {
+          const best = pickBestOwnedPurity(state.materialPurities[nextMat.id], nextPur);
+          if (best !== nextPur) {
+            nextPur = best;
+            changed = true;
+          }
+        }
+      }
+      return nextMat !== slot.material || nextPur !== slot.purity
+        ? { ...slot, material: nextMat, purity: nextPur }
+        : slot;
+    });
+    if (changed) {
+      setSlots(nextSlots);
+    }
+  }, [
+    freeTestMode,
+    slots,
+    blueprint.slotSpecs,
+    getMaterialOwnedQty,
+    state.materialPurities,
+    state.materials,
+    pickBestOwnedPurity,
+  ]);
 
   useEffect(() => {
     if (freeTestMode) return;
@@ -1060,7 +1286,23 @@ export const ForgeSandboxView = memo(function ForgeSandboxView({
   const updateSlotMaterial = (idx: number, matId: string) => {
     const mat = CRAFT_MATERIALS.find((m) => m.id === matId);
     if (!mat) return;
-    setSlots((prev) => prev.map((s, i) => (i === idx ? { ...s, material: mat } : s)));
+    setSlots((prev) =>
+      prev.map((s, i) => {
+        if (i !== idx) return s;
+        if (freeTestMode) return { ...s, material: mat };
+        const ownedCur = getOwnedPurityCount(
+          mat.id,
+          s.purity,
+          state.materialPurities,
+          state.materials
+        );
+        const nextPurity =
+          ownedCur > 0
+            ? s.purity
+            : pickBestOwnedPurity(state.materialPurities[mat.id], s.purity);
+        return { ...s, material: mat, purity: nextPurity };
+      })
+    );
   };
 
   const updateSlotPurity = (idx: number, purity: MaterialPurityId) => {
@@ -2091,23 +2333,20 @@ export const ForgeSandboxView = memo(function ForgeSandboxView({
                     </div>
 
                     <div className="sm:col-span-4">
-                      <select
-                        value={slot.purity}
-                        onChange={(e) =>
-                          updateSlotPurity(idx, e.target.value as MaterialPurityId)
-                        }
-                        className="w-full px-2.5 py-1.5 min-h-[40px] rounded-md bg-[#0B0D11] border border-slate-400/20 text-xs text-stone-100 focus:outline-none focus:border-amber-500/60"
-                      >
-                        {PURITY_TIERS.map((p) => {
-                          const pCnt = state.materialPurities[slot.material.id]?.[p.id] ?? 0;
-                          const gSpec = PURITY_GRADE_SPECS[p.id];
-                          return (
-                            <option key={p.id} value={p.id}>
-                              Q{p.grade} {p.id} ({p.statMod} · {gSpec.classBreakthroughMult}× Odds){!freeTestMode && pCnt > 0 ? ` · Own ${pCnt}` : ''}
-                            </option>
-                          );
-                        })}
-                      </select>
+                      <PurityVisualPicker
+                        selectedPurity={slot.purity}
+                        materialId={slot.material.id}
+                        materialPurities={state.materialPurities}
+                        materialsTotal={state.materials}
+                        freeTestMode={freeTestMode}
+                        onSelect={(purity) => updateSlotPurity(idx, purity)}
+                        ariaLabel={`${spec?.label ?? `Slot ${idx + 1}`} Quality`}
+                        getSubtitle={(purity) => {
+                          const tierMeta = PURITY_TIERS.find((p) => p.id === purity);
+                          const gSpec = PURITY_GRADE_SPECS[purity];
+                          return `${tierMeta?.statMod ?? '+0% Stats'} · ${gSpec.classBreakthroughMult}× Odds`;
+                        }}
+                      />
                       {!freeTestMode && enough && purityOwned < qty && (
                         <div className="text-[10px] text-amber-300/90 mt-0.5">
                           Uses available silo grades on strike
@@ -2161,21 +2400,16 @@ export const ForgeSandboxView = memo(function ForgeSandboxView({
                       />
                     </div>
                     <div className="sm:col-span-4">
-                      <select
-                        value={fuelPurity}
-                        onChange={(e) => setFuelPurity(e.target.value as MaterialPurityId)}
-                        className="w-full px-2.5 py-1.5 min-h-[40px] rounded-md bg-[#0B0D11] border border-slate-400/20 text-xs text-stone-100 focus:outline-none focus:border-amber-500/60"
-                        aria-label="Hearth Fuel Quality"
-                      >
-                        {PURITY_TIERS.map((p) => {
-                          const pCnt = state.materialPurities[fuel.id]?.[p.id] ?? 0;
-                          return (
-                            <option key={p.id} value={p.id}>
-                              Q{p.grade} {p.id} ({fuelHint[p.id]}){!freeTestMode && pCnt > 0 ? ` · Own ${pCnt}` : ''}
-                            </option>
-                          );
-                        })}
-                      </select>
+                      <PurityVisualPicker
+                        selectedPurity={fuelPurity}
+                        materialId={fuel.id}
+                        materialPurities={state.materialPurities}
+                        materialsTotal={state.materials}
+                        freeTestMode={freeTestMode}
+                        onSelect={setFuelPurity}
+                        ariaLabel="Hearth Fuel Quality"
+                        getSubtitle={(purity) => fuelHint[purity]}
+                      />
                       {!freeTestMode && fuelOwnedTotal >= consumableUnits && fuelPurityOwned < consumableUnits && (
                         <div className="text-[10px] text-amber-300/90 mt-0.5">
                           Uses available silo grades on strike
@@ -2238,38 +2472,22 @@ export const ForgeSandboxView = memo(function ForgeSandboxView({
                       />
                     </div>
                     <div className="sm:col-span-4">
-                      {flux ? (
-                        <>
-                          <select
-                            value={fluxPurity}
-                            onChange={(e) => setFluxPurity(e.target.value as MaterialPurityId)}
-                            className="w-full px-2.5 py-1.5 min-h-[40px] rounded-md bg-[#0B0D11] border border-slate-400/20 text-xs text-stone-100 focus:outline-none focus:border-amber-500/60"
-                            aria-label="Crucible Flux Quality"
-                          >
-                            {PURITY_TIERS.map((p) => {
-                              const pCnt = state.materialPurities[flux.id]?.[p.id] ?? 0;
-                              return (
-                                <option key={p.id} value={p.id}>
-                                  Q{p.grade} {p.id} ({fluxHint[p.id]}){!freeTestMode && pCnt > 0 ? ` · Own ${pCnt}` : ''}
-                                </option>
-                              );
-                            })}
-                          </select>
-                          {!freeTestMode && fluxOwnedTotal >= 1 && fluxPurityOwned < 1 && (
-                            <div className="text-[10px] text-amber-300/90 mt-0.5">
-                              Uses available silo grades on strike
-                            </div>
-                          )}
-                        </>
-                      ) : (
-                        <select
-                          disabled
-                          value="Standard"
-                          className="w-full px-2.5 py-1.5 min-h-[40px] rounded-md bg-[#0B0D11]/60 border border-slate-400/10 text-xs text-stone-500 cursor-not-allowed"
-                          aria-label="Crucible Flux Quality (None)"
-                        >
-                          <option value="Standard">None (Select Flux first)</option>
-                        </select>
+                      <PurityVisualPicker
+                        selectedPurity={fluxPurity}
+                        materialId={flux?.id ?? ''}
+                        materialPurities={state.materialPurities}
+                        materialsTotal={state.materials}
+                        freeTestMode={freeTestMode}
+                        onSelect={setFluxPurity}
+                        disabled={!flux}
+                        disabledLabel="None (Select Flux first)"
+                        ariaLabel="Crucible Flux Quality"
+                        getSubtitle={(purity) => fluxHint[purity]}
+                      />
+                      {flux && !freeTestMode && fluxOwnedTotal >= 1 && fluxPurityOwned < 1 && (
+                        <div className="text-[10px] text-amber-300/90 mt-0.5">
+                          Uses available silo grades on strike
+                        </div>
                       )}
                     </div>
                   </div>
@@ -2331,38 +2549,22 @@ export const ForgeSandboxView = memo(function ForgeSandboxView({
                       />
                     </div>
                     <div className="sm:col-span-4">
-                      {quench ? (
-                        <>
-                          <select
-                            value={quenchPurity}
-                            onChange={(e) => setQuenchPurity(e.target.value as MaterialPurityId)}
-                            className="w-full px-2.5 py-1.5 min-h-[40px] rounded-md bg-[#0B0D11] border border-slate-400/20 text-xs text-stone-100 focus:outline-none focus:border-amber-500/60"
-                            aria-label="Quench Medium Quality"
-                          >
-                            {PURITY_TIERS.map((p) => {
-                              const pCnt = state.materialPurities[quench.id]?.[p.id] ?? 0;
-                              return (
-                                <option key={p.id} value={p.id}>
-                                  Q{p.grade} {p.id} ({quenchHint[p.id]}){!freeTestMode && pCnt > 0 ? ` · Own ${pCnt}` : ''}
-                                </option>
-                              );
-                            })}
-                          </select>
-                          {!freeTestMode && quenchOwnedTotal >= 1 && quenchPurityOwned < 1 && (
-                            <div className="text-[10px] text-amber-300/90 mt-0.5">
-                              Uses available silo grades on strike
-                            </div>
-                          )}
-                        </>
-                      ) : (
-                        <select
-                          disabled
-                          value="Standard"
-                          className="w-full px-2.5 py-1.5 min-h-[40px] rounded-md bg-[#0B0D11]/60 border border-slate-400/10 text-xs text-stone-500 cursor-not-allowed"
-                          aria-label="Quench Medium Quality (Plain Water)"
-                        >
-                          <option value="Standard">Plain Water (Default Standard)</option>
-                        </select>
+                      <PurityVisualPicker
+                        selectedPurity={quenchPurity}
+                        materialId={quench?.id ?? ''}
+                        materialPurities={state.materialPurities}
+                        materialsTotal={state.materials}
+                        freeTestMode={freeTestMode}
+                        onSelect={setQuenchPurity}
+                        disabled={!quench}
+                        disabledLabel="Plain Water (Default Standard)"
+                        ariaLabel="Quench Medium Quality"
+                        getSubtitle={(purity) => quenchHint[purity]}
+                      />
+                      {quench && !freeTestMode && quenchOwnedTotal >= 1 && quenchPurityOwned < 1 && (
+                        <div className="text-[10px] text-amber-300/90 mt-0.5">
+                          Uses available silo grades on strike
+                        </div>
                       )}
                     </div>
                   </div>
@@ -3269,29 +3471,42 @@ export const ForgeSandboxView = memo(function ForgeSandboxView({
                     />
                     <div className="min-w-0 flex-1">
                       <div className="font-semibold text-emerald-300 truncate">
-                        Finished at Furnace: {state.completedForgePickup.vaultItem.name}
+                        Ready at Anvil: {state.completedForgePickup.vaultItem.name}
                       </div>
                       <div className="text-[11px] text-stone-300">
-                        Collect to Storage or place onto a Shelf in the 3D Shop before starting a new forge.
+                        Grab it in your hand to carry into the shop, display on a shelf, or deliver to a customer.
                       </div>
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <button
                       onClick={() => {
+                        const res = collectForgedItem('hand');
+                        setForgeStatusMsg(res.message);
+                        if (res.ok && onRequestClose) {
+                          onRequestClose();
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#0B0D11] font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      <Hand className="w-3.5 h-3.5" />
+                      Grab in Hand
+                    </button>
+                    <button
+                      onClick={() => {
                         const res = collectForgedItem('storage');
                         setForgeStatusMsg(res.message);
                       }}
-                      className="px-3 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#0B0D11] font-semibold cursor-pointer"
+                      className="px-3 py-1.5 rounded-md border border-slate-400/30 text-stone-200 hover:bg-white/5 cursor-pointer whitespace-nowrap"
                     >
-                      Take to Storage (Vault)
+                      Put in Storage
                     </button>
                     {onRequestClose && (
                       <button
                         onClick={onRequestClose}
-                        className="px-3 py-1.5 rounded-md border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/15 cursor-pointer"
+                        className="px-3 py-1.5 rounded-md border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/15 cursor-pointer whitespace-nowrap"
                       >
-                        Place on 3D Shelf
+                        Choose 3D Shelf
                       </button>
                     )}
                   </div>
