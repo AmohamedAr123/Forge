@@ -54,9 +54,11 @@ import {
   TravelDistanceIconSvg,
 } from './EncounterIconSvg';
 import { GemIconSvg } from './GemIconSvg';
+import { MaterialIconSvg } from './MaterialIconSvg';
 import { ALL_PURITY_IDS, PURITY_GRADE_SPECS } from '../utils/materialPurity';
 
 const MATERIAL_BY_ID = Object.fromEntries(MATERIALS.map((m) => [m.id, m]));
+const HUNT_DURATION_PRESETS = [2, 4, 8, 12, 24, 36, 48, 72];
 
 const TIER_FILTERS: Array<{ id: 'all' | BiomeTierRoman; label: string; shortLabel: string }> = [
   { id: 'all', label: 'All 16 Biomes', shortLabel: 'All 16' },
@@ -101,6 +103,7 @@ export function ExpeditionCommandCenter() {
   const [dispatchMode, setDispatchMode] = useState<ExpeditionDispatchMode>('own_guild');
   const [externalGuildId, setExternalGuildId] = useState<ExternalGuildId>('iron_vanguard');
   const [provisionTierId, setProvisionTierId] = useState<ProvisionTierId>('standard_kit');
+  const [customHuntHours, setCustomHuntHours] = useState<number>(12);
   const [withHazardSupplies, setWithHazardSupplies] = useState<boolean>(true);
   const [selectedWorkerIds, setSelectedWorkerIds] = useState<string[]>(() => {
     const first = state.workers.find((w) => w.role === 'hunter' || w.role === 'miner');
@@ -158,6 +161,7 @@ export function ExpeditionCommandCenter() {
       marketRiskDelta: activeMarketEventSpec.minerRiskDelta,
       skillBonuses,
       dispatchMode: 'own_guild',
+      customOnSiteHours: customHuntHours,
     });
   }, [
     activeBiome.id,
@@ -169,6 +173,7 @@ export function ExpeditionCommandCenter() {
     guildProgress.level,
     activeMarketEventSpec.minerRiskDelta,
     skillBonuses,
+    customHuntHours,
   ]);
 
   const externalForecast = useMemo(() => {
@@ -185,6 +190,7 @@ export function ExpeditionCommandCenter() {
       dispatchMode: 'external_charter',
       externalGuildId,
       guildStanding: selectedCharterStanding,
+      customOnSiteHours: customHuntHours,
     });
   }, [
     activeBiome.id,
@@ -198,6 +204,7 @@ export function ExpeditionCommandCenter() {
     skillBonuses,
     externalGuildId,
     selectedCharterStanding,
+    customHuntHours,
   ]);
 
   const forecast =
@@ -713,14 +720,22 @@ export function ExpeditionCommandCenter() {
                       return (
                         <span
                           key={d.itemId}
-                          className="px-2 py-0.5 rounded bg-[#181C24] border border-slate-400/15 text-[10px] font-mono text-emerald-300"
+                          title={dropMat ? `${dropMat.name} (${dropMat.rarityLabel})` : d.itemName}
+                          className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[#181C24] border border-slate-400/20 text-[10px] font-mono text-emerald-300"
                         >
-                          {d.itemName}: {d.dropChancePercent}% ({d.minQty}–{d.maxQty})
-                          {dropMat && (
-                            <span className="text-amber-300 ml-1">
-                              · {dropMat.baseMarketCost.toLocaleString()}g
-                            </span>
+                          {dropMat ? (
+                            <MaterialIconSvg material={dropMat} className="w-5 h-5" />
+                          ) : (
+                            <Package className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
                           )}
+                          <span>
+                            {d.itemName}: {d.dropChancePercent}% ({d.minQty}–{d.maxQty})
+                            {dropMat && (
+                              <span className="text-amber-300 ml-1">
+                                · {dropMat.baseMarketCost.toLocaleString()}g
+                              </span>
+                            )}
+                          </span>
                         </span>
                       );
                     })}
@@ -731,10 +746,13 @@ export function ExpeditionCommandCenter() {
                         return (
                           <span
                             key={lg.gemId}
-                            className="px-2 py-0.5 rounded bg-[#191224] border border-fuchsia-500/35 text-[10px] font-mono text-fuchsia-300"
+                            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[#191224] border border-fuchsia-500/35 text-[10px] font-mono text-fuchsia-300"
                             title={formatGemBonus(lg.gemId, 1)}
                           >
-                            ★ {gSpec.name}: {lg.dropChancePct}%
+                            <GemIconSvg gemId={lg.gemId} level={1} className="w-4 h-4 shrink-0" />
+                            <span>
+                              {gSpec.name}: {lg.dropChancePct}%
+                            </span>
                           </span>
                         );
                       })}
@@ -1016,7 +1034,10 @@ export function ExpeditionCommandCenter() {
                 return (
                   <button
                     key={p.id}
-                    onClick={() => setProvisionTierId(p.id)}
+                    onClick={() => {
+                      setProvisionTierId(p.id);
+                      setCustomHuntHours(p.durationHours);
+                    }}
                     className={`text-left rounded-lg border p-2.5 space-y-1.5 cursor-pointer transition-colors ${
                       active
                         ? 'border-amber-500 bg-[#1B160D]'
@@ -1071,6 +1092,50 @@ export function ExpeditionCommandCenter() {
                   </button>
                 );
               })}
+            </div>
+
+            {/* Custom Hunt Duration Control */}
+            <div className="rounded-lg border border-sky-500/25 bg-[#141821] p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-[#F3EFE6] flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-sky-300" />
+                  Custom Hunt Duration (On-Site Hours)
+                </span>
+                <span className="font-mono text-[11px] text-amber-300">
+                  {forecast.onSiteDurationHours}h on-site ({forecast.totalCycles} cycles) +{' '}
+                  {forecast.travelHoursRoundTrip}h travel = {forecast.expectedDurationHours}h total
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {HUNT_DURATION_PRESETS.map((hrs) => (
+                  <button
+                    key={hrs}
+                    type="button"
+                    onClick={() => setCustomHuntHours(hrs)}
+                    className={`px-2 py-1 rounded border text-[10px] font-mono cursor-pointer transition-colors ${
+                      customHuntHours === hrs
+                        ? 'border-sky-400 bg-sky-500/20 text-sky-200 font-semibold'
+                        : 'border-slate-400/20 bg-[#0B0D11] text-stone-300 hover:border-sky-400/50'
+                    }`}
+                  >
+                    {hrs}h
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-3">
+                <span className="font-mono text-[10px] text-stone-400 shrink-0">2h</span>
+                <input
+                  type="range"
+                  min={2}
+                  max={72}
+                  step={1}
+                  value={customHuntHours}
+                  onChange={(e) => setCustomHuntHours(Number(e.target.value))}
+                  aria-label="Custom hunt duration in hours"
+                  className="w-full accent-sky-400 cursor-pointer"
+                />
+                <span className="font-mono text-[10px] text-stone-400 shrink-0">72h</span>
+              </div>
             </div>
 
             <label className="flex items-center justify-between rounded-lg border border-amber-500/25 bg-[#181C24] p-3 cursor-pointer">
@@ -1392,6 +1457,7 @@ export function ExpeditionCommandCenter() {
                     provisionTierId,
                     withHazardSupplies,
                     totalGoldCost: forecast.totalGoldCost,
+                    onSiteDurationHours: forecast.onSiteDurationHours,
                     durationHours: forecast.expectedDurationHours,
                     resolveImmediately: false,
                   });
@@ -1534,14 +1600,22 @@ export function ExpeditionCommandCenter() {
                     <Package className="w-3.5 h-3.5" /> Recovered Materials Deposited to Silo (100% Kept)
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {activeReport.totalLoot.map((item, idx) => (
-                      <span
-                        key={`${item.materialId}_${idx}`}
-                        className="px-2 py-0.5 rounded bg-[#181C24] border border-slate-400/15 text-[11px] font-mono text-stone-200"
-                      >
-                        {item.qty}× {item.name} ({item.purity})
-                      </span>
-                    ))}
+                    {activeReport.totalLoot.map((item, idx) => {
+                      const lootMat = MATERIAL_BY_ID[item.materialId];
+                      return (
+                        <span
+                          key={`${item.materialId}_${idx}`}
+                          className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[#181C24] border border-slate-400/20 text-[11px] font-mono text-stone-200"
+                        >
+                          {lootMat && (
+                            <MaterialIconSvg material={lootMat} className="w-5 h-5" />
+                          )}
+                          <span>
+                            {item.qty}× {item.name} ({item.purity})
+                          </span>
+                        </span>
+                      );
+                    })}
                   </div>
                 </div>
               )}

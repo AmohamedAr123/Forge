@@ -810,10 +810,22 @@ export function generateCustomerCommission(
     'Ranger',
     'Miner Captain',
   ];
-  const expectedClass = classes[Math.abs(seed + day) % classes.length];
+  const unlockedSet = new Set(unlockedIds);
+  const allUnlockedPool = ALL_BLUEPRINTS.filter((b) => unlockedSet.has(b.id));
+  const safeUnlockedPool = allUnlockedPool.length > 0 ? allUnlockedPool : [ALL_BLUEPRINTS[0]];
+
+  const baseClassIdx = Math.abs(seed + day) % classes.length;
+  let expectedClass = classes[baseClassIdx];
+  for (let offset = 0; offset < classes.length; offset++) {
+    const candidateClass = classes[(baseClassIdx + offset) % classes.length];
+    const candidateCfg = CLASS_COMMISSION_CONFIG[candidateClass];
+    if (safeUnlockedPool.some((b) => candidateCfg.typeIds.includes(b.typeId))) {
+      expectedClass = candidateClass;
+      break;
+    }
+  }
   const cfg = CLASS_COMMISSION_CONFIG[expectedClass];
 
-  const unlockedSet = new Set(unlockedIds);
   const desiredTiers: BlueprintTier[] =
     fame >= 320
       ? ['Veteran', 'Master', 'Journeyman']
@@ -823,14 +835,13 @@ export function generateCustomerCommission(
       ? ['Apprentice', 'Journeyman']
       : ['Starter', 'Apprentice'];
 
-  const fameTierPool = ALL_BLUEPRINTS.filter(
-    (b) => cfg.typeIds.includes(b.typeId) && desiredTiers.includes(b.tier)
-  );
-  const unlockedHighPool = ALL_BLUEPRINTS.filter(
-    (b) => cfg.typeIds.includes(b.typeId) && unlockedSet.has(b.id) && (!b.isStarter || fame < 80)
-  );
+  const classUnlockedPool = safeUnlockedPool.filter((b) => cfg.typeIds.includes(b.typeId));
+  const eligiblePool = classUnlockedPool.length > 0 ? classUnlockedPool : safeUnlockedPool;
+
+  const fameTierPool = eligiblePool.filter((b) => desiredTiers.includes(b.tier));
+  const unlockedHighPool = eligiblePool.filter((b) => !b.isStarter || fame < 80);
   const iconicKeywords = ['flamberge', 'bodkin', 'arcane orb', 'astrolabe', 'runic', 'warhammer', 'halberd', 'rapier'];
-  const iconicPool = fameTierPool.filter((b) =>
+  const iconicPool = (fameTierPool.length > 0 ? fameTierPool : eligiblePool).filter((b) =>
     iconicKeywords.some((kw) => b.name.toLowerCase().includes(kw) || b.silhouette.toLowerCase().includes(kw))
   );
 
@@ -841,9 +852,9 @@ export function generateCustomerCommission(
       ? unlockedHighPool
       : fameTierPool.length > 0
       ? fameTierPool
-      : ALL_BLUEPRINTS.filter((b) => cfg.typeIds.includes(b.typeId));
+      : eligiblePool;
 
-  const bp = candidates[Math.abs(seed * 7 + day * 3) % candidates.length] ?? ALL_BLUEPRINTS[0];
+  const bp = candidates[Math.abs(seed * 7 + day * 3) % candidates.length] ?? safeUnlockedPool[0];
 
   const multiEligible =
     bp.typeId === 'daggers' ||
@@ -1680,6 +1691,7 @@ export function advanceSingleDay(state: GameState, extraSalesGold = 0): GameStat
       dispatchMode: mode,
       externalGuildId: exp.externalGuildId,
       guildStanding: charterStanding,
+      customOnSiteHours: exp.onSiteDurationHours,
     });
     report.totalGoldSpent = exp.totalGoldPaid;
     report.netProfitGold = report.estimatedLootValueGold - exp.totalGoldPaid;

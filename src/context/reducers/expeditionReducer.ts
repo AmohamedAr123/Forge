@@ -140,7 +140,7 @@ export function handleExpeditionAction(state: GameState, action: GameAction): Ga
         workerIds: mode === 'external_charter' ? [] : squad.map((w) => w.id),
         launchedDay: state.day,
         travelHoursRoundTrip: biome.travelHoursRoundTrip,
-        onSiteDurationHours: provision.durationHours,
+        onSiteDurationHours: action.onSiteDurationHours ?? provision.durationHours,
         durationHours: action.durationHours,
         hoursRemaining: action.durationHours,
         totalGoldPaid: action.totalGoldCost,

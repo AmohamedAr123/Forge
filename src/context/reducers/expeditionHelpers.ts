@@ -312,6 +312,7 @@ export function executeSquadResolution(
     externalGuildId: exp.externalGuildId,
     guildStanding: charterStanding,
     recallProgressRatio,
+    customOnSiteHours: exp.onSiteDurationHours,
   });
   report.totalGoldSpent = exp.totalGoldPaid;
   report.netProfitGold = report.estimatedLootValueGold - exp.totalGoldPaid;

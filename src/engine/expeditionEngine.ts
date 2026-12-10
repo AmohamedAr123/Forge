@@ -509,6 +509,7 @@ export function evaluateSquadExpeditionForecast(params: {
   dispatchMode?: ExpeditionDispatchMode;
   externalGuildId?: ExternalGuildId;
   guildStanding?: number;
+  customOnSiteHours?: number;
 }): ExpeditionSquadForecast {
   const biome = getWorldBiomeById(params.biomeId);
   const provision = getProvisionTierById(params.provisionTierId);
@@ -520,7 +521,14 @@ export function evaluateSquadExpeditionForecast(params: {
   const sb = params.skillBonuses;
 
   const travelHoursRoundTrip = biome.travelHoursRoundTrip;
-  const onSiteDurationHours = provision.durationHours;
+  const onSiteDurationHours = Math.max(
+    2,
+    Math.min(72, Math.round(params.customOnSiteHours ?? provision.durationHours))
+  );
+  const cyclesCount = onSiteDurationHours;
+  const scaledProvisionBaseCost = Math.round(
+    provision.baseCostGold * (onSiteDurationHours / Math.max(1, provision.durationHours))
+  );
   const expectedDurationHours = travelHoursRoundTrip + onSiteDurationHours;
   const effectiveBillingHours = travelHoursRoundTrip * 0.22 + onSiteDurationHours;
 
@@ -528,7 +536,7 @@ export function evaluateSquadExpeditionForecast(params: {
     const baseline = getRecommendedSquadBaseline(biome.tier);
     const baseCostBreakdown = computeRaidCostBreakdown({
       biome,
-      provisionBaseCost: provision.baseCostGold,
+      provisionBaseCost: scaledProvisionBaseCost,
       onSiteDurationHours,
       crewCount: baseline.crewCount,
       avgRankWageMult: baseline.rank.wageMultiplier,
@@ -600,7 +608,7 @@ export function evaluateSquadExpeditionForecast(params: {
     );
 
     const perCycleVal = estimateBiomeAverageLootValue(biome, params.focus) * avgPurityValueMult;
-    const expectedSuccessfulCycles = provision.cyclesCount * (1 - failureRiskPercent / 140);
+    const expectedSuccessfulCycles = cyclesCount * (1 - failureRiskPercent / 140);
     const estimatedExpectedValueGold = Math.round(
       perCycleVal *
         expectedSuccessfulCycles *
@@ -609,7 +617,7 @@ export function evaluateSquadExpeditionForecast(params: {
         (0.7 + Math.min(1.1, baseline.crewCount * 0.14))
     );
 
-    const expectedDropsFactor = Math.max(1, provision.cyclesCount * provision.lootCarryCapacityMult);
+    const expectedDropsFactor = Math.max(1, cyclesCount * provision.lootCarryCapacityMult);
     const costPerExpectedDropGold = Number(
       (baseCostBreakdown.provisionGold / expectedDropsFactor).toFixed(2)
     );
@@ -628,7 +636,7 @@ export function evaluateSquadExpeditionForecast(params: {
       travelHoursRoundTrip,
       onSiteDurationHours,
       expectedDurationHours,
-      totalCycles: provision.cyclesCount,
+      totalCycles: cyclesCount,
       squadWageGold: 0,
       travelLogisticsGold: baseCostBreakdown.travelLogisticsGold,
       provisionGold: baseCostBreakdown.provisionGold,
@@ -708,7 +716,7 @@ export function evaluateSquadExpeditionForecast(params: {
 
   const costs = computeRaidCostBreakdown({
     biome,
-    provisionBaseCost: provision.baseCostGold,
+    provisionBaseCost: scaledProvisionBaseCost,
     onSiteDurationHours,
     crewCount: count,
     avgRankWageMult,
@@ -718,7 +726,7 @@ export function evaluateSquadExpeditionForecast(params: {
     supplyBurnReductionPct: sb?.supplyBurnReductionPct ?? 0,
   });
 
-  const expectedDropsFactor = Math.max(1, provision.cyclesCount * provision.lootCarryCapacityMult);
+  const expectedDropsFactor = Math.max(1, cyclesCount * provision.lootCarryCapacityMult);
   const costPerExpectedDropGold = Number(
     (costs.provisionGold / expectedDropsFactor).toFixed(2)
   );
@@ -871,7 +879,7 @@ export function evaluateSquadExpeditionForecast(params: {
   );
 
   const perCycleVal = estimateBiomeAverageLootValue(biome, params.focus) * avgPurityValueMult;
-  const expectedSuccessfulCycles = provision.cyclesCount * (1 - failureRiskPercent / 140);
+  const expectedSuccessfulCycles = cyclesCount * (1 - failureRiskPercent / 140);
   const estimatedExpectedValueGold = Math.round(
     perCycleVal *
       expectedSuccessfulCycles *
@@ -906,7 +914,7 @@ export function evaluateSquadExpeditionForecast(params: {
     travelHoursRoundTrip,
     onSiteDurationHours,
     expectedDurationHours,
-    totalCycles: provision.cyclesCount,
+    totalCycles: cyclesCount,
     squadWageGold: costs.squadWageGold,
     travelLogisticsGold: costs.travelLogisticsGold,
     provisionGold: costs.provisionGold,
@@ -993,6 +1001,7 @@ export function simulateSquadExpedition(params: {
   externalGuildId?: ExternalGuildId;
   guildStanding?: number;
   recallProgressRatio?: number;
+  customOnSiteHours?: number;
 }): DetailedExpeditionReport {
   const biome = getWorldBiomeById(params.biomeId);
   const provision = getProvisionTierById(params.provisionTierId);
@@ -1002,6 +1011,12 @@ export function simulateSquadExpedition(params: {
       ? getExternalGuildCharterSpec(params.externalGuildId)
       : null;
   const forecast = evaluateSquadExpeditionForecast(params);
+  const onSiteDurationHours = forecast.onSiteDurationHours;
+  const totalCycles = forecast.totalCycles;
+  const effectiveMaxDepthCycle = Math.max(
+    provision.maxDepthCycle,
+    Math.round(totalCycles * 0.7)
+  );
   const sb = params.skillBonuses;
   const isEarlyRecall = params.recallProgressRatio !== undefined;
   const cappedRecallRatio = isEarlyRecall
@@ -1010,8 +1025,8 @@ export function simulateSquadExpedition(params: {
   const plannedCyclesToRun = isEarlyRecall
     ? cappedRecallRatio <= 0
       ? 0
-      : Math.max(1, Math.min(provision.cyclesCount, Math.floor(provision.cyclesCount * cappedRecallRatio)))
-    : provision.cyclesCount;
+      : Math.max(1, Math.min(totalCycles, Math.floor(totalCycles * cappedRecallRatio)))
+    : totalCycles;
 
   const squadToolScore =
     dispatchMode === 'external_charter'
@@ -1065,12 +1080,12 @@ export function simulateSquadExpedition(params: {
   let remainingSupplies = 100;
   const supplyBurnSkillMult = Math.max(0.45, 1 - (sb?.supplyBurnReductionPct ?? 0) / 100);
   const supplyDrainPerCycle =
-    (100 / Math.max(1, provision.cyclesCount)) *
+    (100 / Math.max(1, totalCycles)) *
     (biome.hazard.supplyBurnMult && !params.withHazardSupplies ? biome.hazard.supplyBurnMult : 0.92) *
     (dispatchMode === 'external_charter' ? 0.85 : supplyBurnSkillMult);
 
-  // Normalize per-cycle HP attrition so 48h (48-cycle) sieges reward longevity without auto-wiping
-  const cycleHpScale = Math.min(1.15, 10 / Math.max(4, provision.cyclesCount));
+  // Normalize per-cycle HP attrition so 48h–72h sieges reward longevity without auto-wiping
+  const cycleHpScale = Math.min(1.15, 10 / Math.max(4, totalCycles));
 
   const cycleLogs: ExpeditionCycleEvent[] = [];
   const lootAccumulator = new Map<
@@ -1090,9 +1105,9 @@ export function simulateSquadExpedition(params: {
   const outboundHours = biome.travelHoursRoundTrip * 0.5;
 
   for (let cycle = 1; cycle <= plannedCyclesToRun; cycle++) {
-    const depthCycle = Math.min(provision.maxDepthCycle, cycle);
+    const depthCycle = Math.min(effectiveMaxDepthCycle, cycle);
     const hourMark = Number(
-      (outboundHours + (cycle / provision.cyclesCount) * provision.durationHours).toFixed(1)
+      (outboundHours + (cycle / Math.max(1, totalCycles)) * onSiteDurationHours).toFixed(1)
     );
     const enc = rollWeightedEncounter(
       biome,
@@ -1273,7 +1288,7 @@ export function simulateSquadExpedition(params: {
       break;
     }
 
-    if ((squadHp <= 18 || remainingSupplies <= 0) && cycle < provision.cyclesCount) {
+    if ((squadHp <= 18 || remainingSupplies <= 0) && cycle < totalCycles) {
       earlyRetreatTriggered = true;
       cycleLogs.push({
         cycle,
@@ -1298,7 +1313,7 @@ export function simulateSquadExpedition(params: {
       hourMark: Number(
         (
           outboundHours +
-          (cyclesCompleted / Math.max(1, provision.cyclesCount)) * provision.durationHours
+          (cyclesCompleted / Math.max(1, totalCycles)) * onSiteDurationHours
         ).toFixed(1)
       ),
       encounterName: 'Emergency Recall Order',
@@ -1308,7 +1323,7 @@ export function simulateSquadExpedition(params: {
       detail:
         plannedCyclesToRun === 0
           ? `Recalled during outbound transit before reaching ${biome.name} (0% loot recovered, 0 casualties).`
-          : `Recalled early after ${cyclesCompleted}/${provision.cyclesCount} cycles (capped <=20% haul; no bosses or rare gems).`,
+          : `Recalled early after ${cyclesCompleted}/${totalCycles} cycles (capped <=20% haul; no bosses or rare gems).`,
       lootEarned: [],
     });
   }
@@ -1408,7 +1423,7 @@ export function simulateSquadExpedition(params: {
     dispatchMode === 'external_charter' ? Math.round(rawGuildXp * 0.65) : rawGuildXp;
 
   const onSiteHoursSpent = Number(
-    ((cyclesCompleted / Math.max(1, provision.cyclesCount)) * provision.durationHours).toFixed(1)
+    ((cyclesCompleted / Math.max(1, totalCycles)) * onSiteDurationHours).toFixed(1)
   );
   const durationHoursSpent = Number(
     ((isEarlyRecall && plannedCyclesToRun === 0 ? outboundHours : biome.travelHoursRoundTrip) + onSiteHoursSpent).toFixed(1)
@@ -1420,7 +1435,7 @@ export function simulateSquadExpedition(params: {
 
   const summary =
     outcomeTier === 'critical_failure'
-      ? `${forceLabel} wiped in ${biome.name} at Cycle ${cyclesCompleted}/${provision.cyclesCount}. Paid ${forecast.totalGoldCost.toLocaleString()}g; ${
+      ? `${forceLabel} wiped in ${biome.name} at Cycle ${cyclesCompleted}/${totalCycles}. Paid ${forecast.totalGoldCost.toLocaleString()}g; ${
           dispatchMode === 'external_charter'
             ? '0 workshop crew injured, 0 gear wear.'
             : `${injuredWorkers.length} member(s) injured.`
@@ -1428,12 +1443,12 @@ export function simulateSquadExpedition(params: {
       : isEarlyRecall
       ? plannedCyclesToRun === 0
         ? `${forceLabel} recalled mid-transit before reaching ${biome.name} (0% loot, 0 casualties).`
-        : `${forceLabel} recalled early from ${biome.name} after ${cyclesCompleted}/${provision.cyclesCount} cycles, salvaging ${totalLoot.reduce(
+        : `${forceLabel} recalled early from ${biome.name} after ${cyclesCompleted}/${totalCycles} cycles, salvaging ${totalLoot.reduce(
             (s, i) => s + i.qty,
             0
           )} material units (~${estimatedLootValueGold.toLocaleString()}g).`
       : outcomeTier === 'early_retreat'
-      ? `${forceLabel} retreated early from ${biome.name} after ${cyclesCompleted}/${provision.cyclesCount} cycles, saving ${totalLoot.reduce(
+      ? `${forceLabel} retreated early from ${biome.name} after ${cyclesCompleted}/${totalCycles} cycles, saving ${totalLoot.reduce(
           (s, i) => s + i.qty,
           0
         )} material units (~${estimatedLootValueGold.toLocaleString()}g value).`
@@ -1443,7 +1458,7 @@ export function simulateSquadExpedition(params: {
         }Recovered ~${estimatedLootValueGold.toLocaleString()}g in materials (100% kept · Net ${
           netProfitGold >= 0 ? `+${netProfitGold.toLocaleString()}` : netProfitGold.toLocaleString()
         }g).`
-      : `Completed ${biome.name} expedition (${forceLabel} · ${cyclesCompleted}/${provision.cyclesCount} cycles). Hauled ~${estimatedLootValueGold.toLocaleString()}g in materials (Net ${
+      : `Completed ${biome.name} expedition (${forceLabel} · ${cyclesCompleted}/${totalCycles} cycles). Hauled ~${estimatedLootValueGold.toLocaleString()}g in materials (Net ${
           netProfitGold >= 0 ? `+${netProfitGold.toLocaleString()}` : netProfitGold.toLocaleString()
         }g).`;
 
@@ -1465,7 +1480,7 @@ export function simulateSquadExpedition(params: {
     estimatedLootValueGold,
     netProfitGold,
     cyclesCompleted,
-    totalPlannedCycles: provision.cyclesCount,
+    totalPlannedCycles: totalCycles,
     travelHoursRoundTrip: biome.travelHoursRoundTrip,
     onSiteDurationHours: onSiteHoursSpent,
     durationHoursSpent,

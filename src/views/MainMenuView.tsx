@@ -337,6 +337,32 @@ export function MainMenuView() {
                   </span>
                 </button>
 
+                {/* Export Progress */}
+                <button
+                  onClick={() => {
+                    const target = continueWorld ?? worlds[0];
+                    if (target) {
+                      void handleExportWorld(target);
+                      setNotice({
+                        kind: 'info',
+                        text: `Exported save progress for "${target.name}" (Day ${target.day}) as JSON.`,
+                      });
+                    } else {
+                      setNotice({ kind: 'info', text: 'No saved worlds to export yet.' });
+                    }
+                  }}
+                  disabled={worlds.length === 0}
+                  className="w-full rounded-xl border border-slate-400/20 bg-[#12151C] hover:border-amber-500/45 hover:bg-[#161A23] px-4 min-h-[48px] flex items-center justify-between gap-3 text-sm font-semibold text-stone-100 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                    <Download className="w-4 h-4 text-amber-400" />
+                    <span>Export Progress</span>
+                  </span>
+                  <span className="font-mono text-xs text-stone-400 tabular-nums truncate max-w-[140px]">
+                    {continueWorld ? continueWorld.name : worlds[0] ? worlds[0].name : 'No Saves'}
+                  </span>
+                </button>
+
                 {/* Options */}
                 <button
                   onClick={() => setOptionsOpen(true)}

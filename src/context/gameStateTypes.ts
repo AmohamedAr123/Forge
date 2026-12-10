@@ -504,6 +504,7 @@ export type GameAction =
       provisionTierId: ProvisionTierId;
       withHazardSupplies: boolean;
       totalGoldCost: number;
+      onSiteDurationHours?: number;
       durationHours: number;
       resolveImmediately?: boolean;
     }

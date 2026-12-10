@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { Flame, FolderOpen, HardDrive, Layers, SlidersHorizontal, Sparkles, Sun, Users, X } from 'lucide-react';
+import { Download, Flame, FolderOpen, HardDrive, Layers, SlidersHorizontal, Sparkles, Sun, Users, X } from 'lucide-react';
 import { useGameState } from '../context/GameStateContext';
 import { useGlobalSettings } from '../context/SettingsContext';
-import { saveStorage } from '../utils/saveStorage';
+import { buildWorldMeta, downloadWorldExport, saveStorage } from '../utils/saveStorage';
 
 interface GlobalSettingsModalProps {
   open: boolean;
@@ -11,14 +11,49 @@ interface GlobalSettingsModalProps {
 
 export function GlobalSettingsModal({ open, onClose }: GlobalSettingsModalProps) {
   const { settings, storageInfo, updateSettings } = useGlobalSettings();
-  const { setTextureQuality } = useGameState();
+  const { setTextureQuality, activeWorldId, activeWorldMeta, state, saveCurrentWorld } =
+    useGameState();
   const [folderStatus, setFolderStatus] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportStatus, setExportStatus] = useState<string | null>(null);
 
   if (!open) return null;
 
   const handleOpenFolder = async () => {
     const res = await saveStorage.openSaveFolder();
     setFolderStatus(res.message);
+  };
+
+  const handleExportProgress = async () => {
+    setExporting(true);
+    setExportStatus(null);
+    try {
+      if (activeWorldId && activeWorldMeta) {
+        await saveCurrentWorld();
+        const meta = buildWorldMeta(
+          activeWorldId,
+          activeWorldMeta.name,
+          activeWorldMeta.createdAt,
+          state
+        );
+        downloadWorldExport(meta, state);
+        setExportStatus(`Exported "${activeWorldMeta.name}" (Day ${state.day}) as JSON.`);
+      } else {
+        const list = await saveStorage.listWorlds();
+        const targetId = settings.lastWorldId ?? list[0]?.id;
+        if (!targetId) {
+          setExportStatus('No saved forge world available to export.');
+          return;
+        }
+        const record = await saveStorage.loadWorld(targetId);
+        downloadWorldExport(record.meta, record.save);
+        setExportStatus(`Exported "${record.meta.name}" (Day ${record.meta.day}) as JSON.`);
+      }
+    } catch (err) {
+      setExportStatus(err instanceof Error ? err.message : 'Failed to export save file.');
+    } finally {
+      setExporting(false);
+    }
   };
 
   return (
@@ -207,6 +242,37 @@ export function GlobalSettingsModal({ open, onClose }: GlobalSettingsModalProps)
                 );
               })}
             </div>
+          </div>
+
+          {/* Export Progress */}
+          <div className="rounded-xl border border-amber-500/35 bg-[#0D1017] p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Download className="w-4 h-4 text-amber-400 shrink-0" />
+                <div>
+                  <div className="text-xs font-medium text-stone-200">Export Progress</div>
+                  <div className="text-[11px] text-stone-400">
+                    {activeWorldMeta
+                      ? `Export current world "${activeWorldMeta.name}" (Day ${state.day}) as a JSON backup file`
+                      : 'Download your latest forge progress as an exportable JSON save file'}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleExportProgress()}
+                disabled={exporting}
+                className="inline-flex items-center gap-1.5 px-3.5 min-h-[36px] rounded-lg border border-amber-500/50 bg-amber-500/15 hover:bg-amber-500/25 text-xs font-semibold text-amber-300 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{exporting ? 'Exporting...' : 'Export Progress (.json)'}</span>
+              </button>
+            </div>
+            {exportStatus && (
+              <p className="text-[11px] font-mono text-emerald-300 pt-1 border-t border-slate-400/10">
+                ✓ {exportStatus}
+              </p>
+            )}
           </div>
 
           {/* Save Folder Backend Info */}

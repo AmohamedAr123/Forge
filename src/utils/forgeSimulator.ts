@@ -239,15 +239,15 @@ export const QUALITY_CEILING_BREAKTHROUGH: Record<QualityClassId, number> = {
 };
 
 export const QUALITY_VALUE_MULT: Record<QualityClassId, number> = {
-  Ruined: 0.15,
-  Common: 0.40,
-  Uncommon: 0.65,
-  Rare: 1.00,
-  'Very Rare': 1.85,
-  Epic: 3.00,
-  Unique: 4.00,
-  Legendary: 5.20,
-  Mysterious: 7.20,
+  Ruined: 0.32,
+  Common: 0.78,
+  Uncommon: 1.00,
+  Rare: 1.18,
+  'Very Rare': 1.38,
+  Epic: 1.75,
+  Unique: 2.25,
+  Legendary: 3.00,
+  Mysterious: 4.10,
 };
 
 const MATERIAL_TIER_STAT_MULT: Record<number, number> = {
@@ -895,21 +895,25 @@ function deriveElementAndStatusFromSlots(
   };
 }
 
-export function computeRpgBaseValue(
-  stats: RpgItemStats,
-  qualityClass: QualityClassId,
-  durability: number,
-  maxDurability: number,
-  typeId: EquipmentTypeId,
-  marketEvent?: MarketEventSpec | null
-): {
-  baseValue: number;
-  warriorOffer: number;
-  rogueOffer: number;
-  mageOffer: number;
-  warriorBonusPct: number;
-  rogueBonusPct: number;
-  mageBonusPct: number;
+export interface RpgValuationContext {
+  materialCost?: number;
+  blueprintTier?: BlueprintTier;
+  avgMaterialTier?: number;
+  baselineCombatScore?: number;
+}
+
+const BP_TIER_NATURAL_MAT_MAX: Record<BlueprintTier, number> = {
+  Starter: 2.5,
+  Apprentice: 3.5,
+  Journeyman: 4.5,
+  Veteran: 5.5,
+  Master: 6.5,
+  Mythic: 7.5,
+};
+
+function extractCoreCombatScores(stats: RpgItemStats): {
+  coreCombatScore: number;
+  affixVal: number;
 } {
   let coreCombatScore = 18;
   const elemVal = stats.elementalDamage ? stats.elementalDamage.amount * 1.45 : 0;
@@ -948,22 +952,72 @@ export function computeRpgBaseValue(
       (stats.qualityBonusPct ?? 5) * 3.2;
   }
 
+  return { coreCombatScore, affixVal };
+}
+
+export function computeRpgBaseValue(
+  stats: RpgItemStats,
+  qualityClass: QualityClassId,
+  durability: number,
+  maxDurability: number,
+  typeId: EquipmentTypeId,
+  marketEvent?: MarketEventSpec | null,
+  valuationContext?: RpgValuationContext
+): {
+  baseValue: number;
+  warriorOffer: number;
+  rogueOffer: number;
+  mageOffer: number;
+  warriorBonusPct: number;
+  rogueBonusPct: number;
+  mageBonusPct: number;
+} {
+  const { coreCombatScore, affixVal } = extractCoreCombatScores(stats);
+
   const qcBreak = QUALITY_CEILING_BREAKTHROUGH[qualityClass] ?? 1.0;
   const effectiveCombatScore = Math.max(1, coreCombatScore / Math.max(0.5, qcBreak));
-  const statBaseValue = 0.65 * Math.pow(effectiveCombatScore, 1.65);
   const effectiveAffixScore = affixVal / Math.max(0.5, qcBreak);
-  const activeAffixValue =
-    effectiveAffixScore > 0
-      ? effectiveAffixScore * Math.max(6, Math.pow(effectiveCombatScore, 0.58))
-      : 0;
 
   const qualMult = QUALITY_VALUE_MULT[qualityClass] ?? 1.0;
   const durRatio = maxDurability > 0 ? Math.max(0.25, Math.min(1, durability / maxDurability)) : 1;
   const marketMult = marketEvent?.sellTypeMultipliers[typeId] ?? 1.0;
 
+  let unscaledValue: number;
+  const matCost = valuationContext?.materialCost;
+  if (matCost !== undefined && matCost > 0) {
+    // Cushion sub-600g early crafts (Basic Shop has 3.4x markup over market price)
+    const earlyShopCushion =
+      matCost < 600 ? 1 + 1.15 * Math.pow(1 - matCost / 600, 1.5) : 1.0;
+    const overTier =
+      valuationContext?.blueprintTier && valuationContext?.avgMaterialTier
+        ? Math.max(
+            0,
+            valuationContext.avgMaterialTier -
+              BP_TIER_NATURAL_MAT_MAX[valuationContext.blueprintTier]
+          )
+        : 0;
+    const tierMatchEfficiency = Math.max(0.4, 1 - overTier * 0.16);
+    const baselineScore = valuationContext?.baselineCombatScore ?? 0;
+    const statRatio =
+      baselineScore > 0
+        ? Math.max(0.86, Math.min(1.14, Math.pow(effectiveCombatScore / baselineScore, 0.35)))
+        : 1.0;
+    const affixFactor =
+      1 + Math.min(0.14, effectiveAffixScore / Math.max(55, effectiveCombatScore * 2.2));
+    unscaledValue =
+      matCost * earlyShopCushion * tierMatchEfficiency * statRatio * affixFactor;
+  } else {
+    const statBaseValue = 0.65 * Math.pow(effectiveCombatScore, 1.65);
+    const activeAffixValue =
+      effectiveAffixScore > 0
+        ? effectiveAffixScore * Math.max(6, Math.pow(effectiveCombatScore, 0.58))
+        : 0;
+    unscaledValue = statBaseValue + activeAffixValue;
+  }
+
   const baseValue = Math.max(
     8,
-    Math.round((statBaseValue + activeAffixValue) * qualMult * (0.45 + 0.55 * durRatio) * marketMult)
+    Math.round(unscaledValue * qualMult * (0.45 + 0.55 * durRatio) * marketMult)
   );
 
   const warriorSignals = [
@@ -1602,6 +1656,23 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
   const mysteriousOddsPercent = Number(mysteriousShare.toFixed(2));
 
   const midPower = (projectedPowerMin + projectedPowerMax) / 2;
+  const midWeight = Number(((projectedWeightMin + projectedWeightMax) / 2).toFixed(2));
+  const baselineSnap = buildRpgStatsSnapshot({
+    blueprint,
+    slots,
+    qualityClass: 'Rare',
+    execScale: 1.0,
+    rolledPower: Math.max(2, Math.round(midPower)),
+    rolledWeight: midWeight,
+    matTierStatMult,
+  });
+  const baselineCombatScore = extractCoreCombatScores(baselineSnap.rpgStats).coreCombatScore;
+  const valuationCtx: RpgValuationContext = {
+    materialCost,
+    blueprintTier: blueprint.tier,
+    avgMaterialTier,
+    baselineCombatScore,
+  };
   const err = appraisalMarginPct / 100;
 
   const classForecasts: QualityClassForecast[] = QUALITY_CLASSES.map((qSpec) => {
@@ -1653,7 +1724,8 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
       lowSnap.maxDurability,
       lowSnap.maxDurability,
       blueprint.typeId,
-      input.marketEvent
+      input.marketEvent,
+      valuationCtx
     );
     const highVal = computeRpgBaseValue(
       highSnap.rpgStats,
@@ -1661,7 +1733,8 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
       highSnap.maxDurability,
       highSnap.maxDurability,
       blueprint.typeId,
-      input.marketEvent
+      input.marketEvent,
+      valuationCtx
     );
     const baseEstMin = Math.max(6, Math.round(lowVal.baseValue * (1 - err * 0.25)));
     const baseEstMax = Math.max(
@@ -2242,13 +2315,37 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
       ? 0
       : Math.round(Math.pow(classSpec.tierOrder, 1.7) * (auctionEligible ? 4.5 : 1.5) * fameMult);
 
+  const totalExecUnits = Math.max(
+    1,
+    slots.reduce((acc, _s, idx) => acc + (blueprint.slotQuantities[idx] ?? 1), 0)
+  );
+  const execAvgMatTier =
+    slots.reduce(
+      (acc, s, idx) => acc + s.material.tier * (blueprint.slotQuantities[idx] ?? 1),
+      0
+    ) / totalExecUnits;
+  const execBaselineSnap = buildRpgStatsSnapshot({
+    blueprint,
+    slots,
+    qualityClass: 'Rare',
+    execScale: 1.0,
+    rolledPower: Math.max(2, Math.round((proj.projectedPowerMin + proj.projectedPowerMax) / 2)),
+    rolledWeight: Number(((proj.projectedWeightMin + proj.projectedWeightMax) / 2).toFixed(2)),
+    matTierStatMult,
+  });
   const val = computeRpgBaseValue(
     rpgStats,
     qualityClass,
     rolledDurability,
     maxDurability,
     blueprint.typeId,
-    marketEvent
+    marketEvent,
+    {
+      materialCost: proj.materialCost,
+      blueprintTier: blueprint.tier,
+      avgMaterialTier: execAvgMatTier,
+      baselineCombatScore: extractCoreCombatScores(execBaselineSnap.rpgStats).coreCombatScore,
+    }
   );
   const offerMult = 1 + (sb?.offerGoldPct ?? 0) / 100;
   const auctionMult = 1 + (sb?.auctionValuePct ?? 0) / 100;
