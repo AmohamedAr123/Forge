@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   AlertTriangle,
   ArrowUp,
   Backpack,
   Building2,
   CalendarClock,
+  Check,
   CheckCircle2,
   Coins,
   Compass,
@@ -19,6 +21,7 @@ import {
   Hand,
   Handshake,
   Layers,
+  Loader2,
   MessageSquare,
   MousePointerClick,
   Move,
@@ -29,6 +32,7 @@ import {
   RefreshCw,
   RotateCcw,
   RotateCw,
+  Save,
   Shield,
   SlidersHorizontal,
   Sparkles,
@@ -186,6 +190,9 @@ export function FirstPersonShopView({
     collectForgedItem,
     setHeldGear,
     dismissSmeltNotice,
+    saveStatus,
+    saveError,
+    saveCurrentWorld,
   } = useGameState();
   const { settings, updateSettings } = useGlobalSettings();
   const vaultGear = state.gearVault;
@@ -198,6 +205,8 @@ export function FirstPersonShopView({
   const invertY = settings.invertY;
   const castShadows = settings.castShadows;
   const showWanderingNpcs = settings.showWanderingNpcs;
+  const showParticles = settings.showParticles;
+  const enableBloom = settings.enableBloom;
 
   const isTouchScreen = useMemo(() => {
     if (typeof window === 'undefined') return false;
@@ -946,6 +955,8 @@ export function FirstPersonShopView({
         textureQuality={textureQuality}
         castShadows={castShadows}
         showWanderingNpcs={showWanderingNpcs}
+        showParticles={showParticles}
+        enableBloom={enableBloom}
         shopExpansionLevel={state.shopExpansionLevel}
         coreStationTransforms={state.coreStationTransforms}
         shopFurniture={state.shopFurniture}
@@ -1210,8 +1221,44 @@ export function FirstPersonShopView({
           </button>
         </div>
 
-        {/* Right Group: Tex Quality, Live FPS, Dictionary [G], Sensitivity [O], Touch Pad [U], FPS Lock [X] */}
+        {/* Right Group: Save Now, Tex Quality, Live FPS, Dictionary [G], Sensitivity [O], Touch Pad [U], FPS Lock [X] */}
         <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => void saveCurrentWorld()}
+            disabled={saveStatus === 'saving'}
+            title={
+              saveError
+                ? `Save error: ${saveError} — click to retry`
+                : 'Save world progress now'
+            }
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 min-h-[34px] text-[11px] font-medium transition-colors cursor-pointer shadow-lg whitespace-nowrap shrink-0 ${
+              saveStatus === 'error'
+                ? 'border-rose-500/50 bg-rose-950/80 text-rose-200'
+                : saveStatus === 'saving'
+                  ? 'border-amber-500/50 bg-[#1B160C] text-amber-200'
+                  : 'border-emerald-500/35 bg-[#12151C] hover:border-amber-400 text-stone-200'
+            }`}
+          >
+            {saveStatus === 'saving' ? (
+              <Loader2 className="w-3.5 h-3.5 text-amber-400 animate-spin" />
+            ) : saveStatus === 'error' ? (
+              <AlertCircle className="w-3.5 h-3.5 text-rose-400" />
+            ) : saveStatus === 'saved' ? (
+              <Check className="w-3.5 h-3.5 text-emerald-400" />
+            ) : (
+              <Save className="w-3.5 h-3.5 text-amber-400" />
+            )}
+            <span className="hidden sm:inline">
+              {saveStatus === 'saving'
+                ? 'Saving...'
+                : saveStatus === 'error'
+                  ? 'Save Err'
+                  : 'Save Now'}
+            </span>
+          </button>
+
           <div
             className="inline-flex items-center gap-0.5 rounded-lg border border-slate-400/20 bg-[#12151C] p-0.5 shadow-lg whitespace-nowrap shrink-0"
             title="All 3D Texture Resolutions (256 / 512 Default / 1024)"
@@ -1544,6 +1591,34 @@ export function FirstPersonShopView({
               }`}
             >
               {showWanderingNpcs ? 'Visible' : 'Hidden'}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="text-stone-300">Particles (Sparks &amp; Smoke)</span>
+            <button
+              onClick={() => void updateSettings({ showParticles: !showParticles })}
+              className={`px-3 min-h-[34px] rounded-md border font-medium cursor-pointer ${
+                showParticles
+                  ? 'border-amber-500 bg-amber-500 text-[#0B0D11]'
+                  : 'border-slate-400/20 bg-[#181C24] text-stone-300'
+              }`}
+            >
+              {showParticles ? 'On' : 'Off'}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="text-stone-300">Bloom Glow Effects</span>
+            <button
+              onClick={() => void updateSettings({ enableBloom: !enableBloom })}
+              className={`px-3 min-h-[34px] rounded-md border font-medium cursor-pointer ${
+                enableBloom
+                  ? 'border-amber-500 bg-amber-500 text-[#0B0D11]'
+                  : 'border-slate-400/20 bg-[#181C24] text-stone-300'
+              }`}
+            >
+              {enableBloom ? 'On' : 'Off'}
             </button>
           </div>
 

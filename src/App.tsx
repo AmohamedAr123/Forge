@@ -79,6 +79,7 @@ function AppShell() {
     state,
     activeWorldMeta,
     saveStatus,
+    saveError,
     saveCurrentWorld,
     unloadWorld,
     adjustStats,
@@ -210,7 +211,11 @@ function AppShell() {
             <button
               onClick={() => void saveCurrentWorld()}
               disabled={saveStatus === 'saving'}
-              title={`World: ${worldLabel} — Click to save now`}
+              title={
+                saveError
+                  ? `Save Error: ${saveError} — Click to retry`
+                  : `World: ${worldLabel} — Click to save now`
+              }
               className={`inline-flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-lg border text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
                 saveStatus === 'error'
                   ? 'border-rose-500/45 bg-rose-500/10 text-rose-200'
@@ -229,12 +234,12 @@ function AppShell() {
                 <Save className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               )}
               <span className="hidden xl:inline max-w-[140px] truncate">{worldLabel}</span>
-              <span className="font-mono text-[11px] text-stone-400">
+              <span className="font-mono text-[11px] text-stone-300">
                 {saveStatus === 'saving'
                   ? 'Saving...'
                   : saveStatus === 'error'
-                    ? 'Save Error'
-                    : 'Saved'}
+                    ? 'Retry Save'
+                    : 'Save Now'}
               </span>
             </button>
 

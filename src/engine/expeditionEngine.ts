@@ -992,6 +992,7 @@ export function simulateSquadExpedition(params: {
   dispatchMode?: ExpeditionDispatchMode;
   externalGuildId?: ExternalGuildId;
   guildStanding?: number;
+  recallProgressRatio?: number;
 }): DetailedExpeditionReport {
   const biome = getWorldBiomeById(params.biomeId);
   const provision = getProvisionTierById(params.provisionTierId);
@@ -1002,6 +1003,15 @@ export function simulateSquadExpedition(params: {
       : null;
   const forecast = evaluateSquadExpeditionForecast(params);
   const sb = params.skillBonuses;
+  const isEarlyRecall = params.recallProgressRatio !== undefined;
+  const cappedRecallRatio = isEarlyRecall
+    ? Math.max(0, Math.min(0.2, params.recallProgressRatio ?? 0))
+    : 1;
+  const plannedCyclesToRun = isEarlyRecall
+    ? cappedRecallRatio <= 0
+      ? 0
+      : Math.max(1, Math.min(provision.cyclesCount, Math.floor(provision.cyclesCount * cappedRecallRatio)))
+    : provision.cyclesCount;
 
   const squadToolScore =
     dispatchMode === 'external_charter'
@@ -1079,7 +1089,7 @@ export function simulateSquadExpedition(params: {
 
   const outboundHours = biome.travelHoursRoundTrip * 0.5;
 
-  for (let cycle = 1; cycle <= provision.cyclesCount; cycle++) {
+  for (let cycle = 1; cycle <= plannedCyclesToRun; cycle++) {
     const depthCycle = Math.min(provision.maxDepthCycle, cycle);
     const hourMark = Number(
       (outboundHours + (cycle / provision.cyclesCount) * provision.durationHours).toFixed(1)
@@ -1088,8 +1098,8 @@ export function simulateSquadExpedition(params: {
       biome,
       params.focus,
       depthCycle,
-      provision.canReachBosses,
-      provision.bossAndRareWeightMult
+      isEarlyRecall ? false : provision.canReachBosses,
+      isEarlyRecall ? Math.min(1, provision.bossAndRareWeightMult) : provision.bossAndRareWeightMult
     );
 
     const encDifficultyOffset = (enc.level - forecast.combinedStats.avgMemberLevel) * 3.5;
@@ -1172,7 +1182,7 @@ export function simulateSquadExpedition(params: {
       }
 
       const cycleGems: EnchantmentGemDropSummary[] = [];
-      if (cycleWon && (enc.kind === 'mob' || enc.kind === 'boss')) {
+      if (!isEarlyRecall && cycleWon && (enc.kind === 'mob' || enc.kind === 'boss')) {
         const rolledGems = rollMobGemDrops(
           enc.id,
           forecast.combinedStats.rareDropChancePct,
@@ -1282,6 +1292,27 @@ export function simulateSquadExpedition(params: {
     }
   }
 
+  if (isEarlyRecall) {
+    cycleLogs.push({
+      cycle: cyclesCompleted + 1,
+      hourMark: Number(
+        (
+          outboundHours +
+          (cyclesCompleted / Math.max(1, provision.cyclesCount)) * provision.durationHours
+        ).toFixed(1)
+      ),
+      encounterName: 'Emergency Recall Order',
+      encounterKind: 'retreat',
+      encounterLevel: biome.recommendedMemberLevel,
+      outcome: 'retreat',
+      detail:
+        plannedCyclesToRun === 0
+          ? `Recalled during outbound transit before reaching ${biome.name} (0% loot recovered, 0 casualties).`
+          : `Recalled early after ${cyclesCompleted}/${provision.cyclesCount} cycles (capped <=20% haul; no bosses or rare gems).`,
+      lootEarned: [],
+    });
+  }
+
   let outcomeTier: ExpeditionOutcomeTier = 'completed';
   let outcomeLabel = 'Completed Expedition';
 
@@ -1290,6 +1321,10 @@ export function simulateSquadExpedition(params: {
     outcomeLabel = 'Critical Failure / Wipe';
     lootAccumulator.clear();
     gemAccumulator.clear();
+  } else if (isEarlyRecall) {
+    outcomeTier = 'early_retreat';
+    outcomeLabel =
+      plannedCyclesToRun === 0 ? 'Early Recall (In Transit · 0% Loot)' : 'Early Recall (Partial Haul)';
   } else if (earlyRetreatTriggered) {
     outcomeTier = 'early_retreat';
     outcomeLabel = 'Early Retreat (Partial Haul)';
@@ -1311,7 +1346,7 @@ export function simulateSquadExpedition(params: {
   let durabilityLost = 0;
   const injuredWorkers: { workerId: string; workerName: string; daysLeft: number }[] = [];
 
-  if (dispatchMode === 'own_guild') {
+  if (dispatchMode === 'own_guild' && !(isEarlyRecall && plannedCyclesToRun === 0)) {
     const gearKeepMult = Math.max(0.4, 1 - (sb?.gearDurabilityPreservationPct ?? 0) / 100);
     const rawDurability =
       (6 + Math.min(28, cyclesCompleted * 0.58)) *
@@ -1321,13 +1356,15 @@ export function simulateSquadExpedition(params: {
         : 1.0) *
       (outcomeTier === 'critical_failure' ? 1.45 : 1.0) *
       gearKeepMult;
-    durabilityLost = Math.max(3, Math.round(rawDurability));
+    durabilityLost = Math.max(isEarlyRecall ? 1 : 3, Math.round(rawDurability * (isEarlyRecall ? 0.5 : 1)));
 
     const effectiveInjuryChance =
       outcomeTier === 'critical_failure'
         ? Math.min(95, forecast.injuryRiskPercent + 40)
         : outcomeTier === 'early_retreat'
-        ? Math.min(80, forecast.injuryRiskPercent + 15)
+        ? isEarlyRecall
+          ? Math.max(1, Math.round(forecast.injuryRiskPercent * 0.35))
+          : Math.min(80, forecast.injuryRiskPercent + 15)
         : outcomeTier === 'triumphant'
         ? Math.max(2, Math.round(forecast.injuryRiskPercent * 0.45))
         : forecast.injuryRiskPercent;
@@ -1343,21 +1380,27 @@ export function simulateSquadExpedition(params: {
   const tierNumber = biome.tier === 'IV' ? 4 : biome.tier === 'III' ? 3 : biome.tier === 'II' ? 2 : 1;
   const durationScaleXp = 0.65 + (cyclesCompleted / 12) * 0.35;
   const workerXpGained =
-    dispatchMode === 'external_charter'
+    dispatchMode === 'external_charter' || (isEarlyRecall && plannedCyclesToRun === 0)
       ? 0
       : outcomeTier === 'critical_failure'
       ? 14 + tierNumber * 4
       : outcomeTier === 'early_retreat'
-      ? 24 + Math.round(cyclesCompleted * 1.8)
+      ? isEarlyRecall
+        ? Math.max(4, Math.round(cyclesCompleted * 2.5))
+        : 24 + Math.round(cyclesCompleted * 1.8)
       : outcomeTier === 'triumphant'
       ? Math.round((48 + tierNumber * 16 + Math.min(48, cyclesCompleted * 1.8)) * durationScaleXp)
       : Math.round((34 + tierNumber * 12 + Math.min(36, cyclesCompleted * 1.4)) * durationScaleXp);
 
   const rawGuildXp =
-    outcomeTier === 'critical_failure'
+    isEarlyRecall && plannedCyclesToRun === 0
+      ? 0
+      : outcomeTier === 'critical_failure'
       ? 18
       : outcomeTier === 'early_retreat'
-      ? Math.round(35 + tierNumber * 18)
+      ? isEarlyRecall
+        ? Math.max(6, Math.round(cyclesCompleted * 4 + tierNumber * 4))
+        : Math.round(35 + tierNumber * 18)
       : outcomeTier === 'triumphant'
       ? Math.round((95 + tierNumber * 65 + (bossSlain ? 45 : 0)) * (0.8 + cyclesCompleted / 48))
       : Math.round((60 + tierNumber * 42) * (0.8 + cyclesCompleted / 48));
@@ -1367,7 +1410,9 @@ export function simulateSquadExpedition(params: {
   const onSiteHoursSpent = Number(
     ((cyclesCompleted / Math.max(1, provision.cyclesCount)) * provision.durationHours).toFixed(1)
   );
-  const durationHoursSpent = Number((biome.travelHoursRoundTrip + onSiteHoursSpent).toFixed(1));
+  const durationHoursSpent = Number(
+    ((isEarlyRecall && plannedCyclesToRun === 0 ? outboundHours : biome.travelHoursRoundTrip) + onSiteHoursSpent).toFixed(1)
+  );
   const netProfitGold = estimatedLootValueGold - forecast.totalGoldCost;
 
   const forceLabel =
@@ -1380,6 +1425,13 @@ export function simulateSquadExpedition(params: {
             ? '0 workshop crew injured, 0 gear wear.'
             : `${injuredWorkers.length} member(s) injured.`
         }`
+      : isEarlyRecall
+      ? plannedCyclesToRun === 0
+        ? `${forceLabel} recalled mid-transit before reaching ${biome.name} (0% loot, 0 casualties).`
+        : `${forceLabel} recalled early from ${biome.name} after ${cyclesCompleted}/${provision.cyclesCount} cycles, salvaging ${totalLoot.reduce(
+            (s, i) => s + i.qty,
+            0
+          )} material units (~${estimatedLootValueGold.toLocaleString()}g).`
       : outcomeTier === 'early_retreat'
       ? `${forceLabel} retreated early from ${biome.name} after ${cyclesCompleted}/${provision.cyclesCount} cycles, saving ${totalLoot.reduce(
           (s, i) => s + i.qty,

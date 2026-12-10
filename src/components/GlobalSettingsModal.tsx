@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FolderOpen, HardDrive, Layers, SlidersHorizontal, Sun, Users, X } from 'lucide-react';
+import { Flame, FolderOpen, HardDrive, Layers, SlidersHorizontal, Sparkles, Sun, Users, X } from 'lucide-react';
 import { useGameState } from '../context/GameStateContext';
 import { useGlobalSettings } from '../context/SettingsContext';
 import { saveStorage } from '../utils/saveStorage';
@@ -131,6 +131,46 @@ export function GlobalSettingsModal({ open, onClose }: GlobalSettingsModalProps)
                 }`}
               >
                 {settings.showWanderingNpcs ? 'Visible' : 'Hidden'}
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-slate-400/15 bg-[#0D1017] p-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Flame className="w-4 h-4 text-amber-400 shrink-0" />
+                <div>
+                  <div className="text-xs font-medium text-stone-200">Particles</div>
+                  <div className="text-[11px] text-stone-500">Sparks, smoke &amp; fireflies</div>
+                </div>
+              </div>
+              <button
+                onClick={() => void updateSettings({ showParticles: !settings.showParticles })}
+                className={`px-3 min-h-[36px] rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                  settings.showParticles
+                    ? 'border-amber-500 bg-amber-500 text-[#0B0D11]'
+                    : 'border-slate-400/20 bg-[#181C24] text-stone-300 hover:text-stone-100'
+                }`}
+              >
+                {settings.showParticles ? 'On' : 'Off'}
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-slate-400/15 bg-[#0D1017] p-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+                <div>
+                  <div className="text-xs font-medium text-stone-200">Bloom Glow</div>
+                  <div className="text-[11px] text-stone-500">Forge &amp; portal glow</div>
+                </div>
+              </div>
+              <button
+                onClick={() => void updateSettings({ enableBloom: !settings.enableBloom })}
+                className={`px-3 min-h-[36px] rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                  settings.enableBloom
+                    ? 'border-amber-500 bg-amber-500 text-[#0B0D11]'
+                    : 'border-slate-400/20 bg-[#181C24] text-stone-300 hover:text-stone-100'
+                }`}
+              >
+                {settings.enableBloom ? 'On' : 'Off'}
               </button>
             </div>
           </div>

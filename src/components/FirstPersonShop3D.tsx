@@ -1,6 +1,10 @@
 import { memo, useEffect, useRef, type MutableRefObject } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import type { PlacedShopFurniture, VaultGearItem } from '../context/GameStateContext';
 import type { GeneratedNpc, NpcTraits } from '../data/npcParts';
 import {
@@ -156,6 +160,8 @@ interface FirstPersonShop3DProps {
   textureQuality?: TextureQuality;
   castShadows?: boolean;
   showWanderingNpcs?: boolean;
+  showParticles?: boolean;
+  enableBloom?: boolean;
   shopExpansionLevel?: 0 | 1 | 2;
   coreStationTransforms?: Record<CoreStationId, StationTransform>;
   shopFurniture?: PlacedShopFurniture[];
@@ -255,6 +261,8 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
   textureQuality = 512,
   castShadows = true,
   showWanderingNpcs = true,
+  showParticles = true,
+  enableBloom = true,
   shopExpansionLevel = 0,
   coreStationTransforms = DEFAULT_CORE_STATION_TRANSFORMS,
   shopFurniture = [],
@@ -342,6 +350,10 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
   castShadowsRef.current = castShadows;
   const showWanderingNpcsRef = useRef<boolean>(showWanderingNpcs);
   showWanderingNpcsRef.current = showWanderingNpcs;
+  const showParticlesRef = useRef<boolean>(showParticles);
+  showParticlesRef.current = showParticles;
+  const enableBloomRef = useRef<boolean>(enableBloom);
+  enableBloomRef.current = enableBloom;
 
   const resetFnRef = useRef<(() => void) | null>(null);
   const lockFnRef = useRef<((want: boolean) => void) | null>(null);
@@ -350,6 +362,8 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
   const setTextureQualityFnRef = useRef<((quality: TextureQuality) => void) | null>(null);
   const setCastShadowsFnRef = useRef<((enabled: boolean) => void) | null>(null);
   const setWanderingNpcsVisibleFnRef = useRef<((enabled: boolean) => void) | null>(null);
+  const setParticlesVisibleFnRef = useRef<((enabled: boolean) => void) | null>(null);
+  const setBloomEnabledFnRef = useRef<((enabled: boolean) => void) | null>(null);
   const setExpansionLevelFnRef = useRef<((level: 0 | 1 | 2) => void) | null>(null);
   const updateCoreTransformsFnRef = useRef<((transforms: Record<CoreStationId, StationTransform>) => void) | null>(null);
   const rebuildFurnitureFnRef = useRef<((furniture: PlacedShopFurniture[], gear: VaultGearItem[]) => void) | null>(null);
@@ -411,6 +425,14 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
   useEffect(() => {
     setWanderingNpcsVisibleFnRef.current?.(showWanderingNpcs);
   }, [showWanderingNpcs]);
+
+  useEffect(() => {
+    setParticlesVisibleFnRef.current?.(showParticles);
+  }, [showParticles]);
+
+  useEffect(() => {
+    setBloomEnabledFnRef.current?.(enableBloom);
+  }, [enableBloom]);
 
   useEffect(() => {
     setExpansionLevelFnRef.current?.(shopExpansionLevel);
@@ -594,6 +616,31 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
       shadowDirty = true;
       wakeRenderRef.current?.();
     };
+
+    outside.setParticlesVisible(showParticlesRef.current);
+
+    const composer = !isSoftwareGl ? new EffectComposer(renderer) : null;
+    const renderPass = composer ? new RenderPass(scene, camera) : null;
+    const bloomPass = composer
+      ? new UnrealBloomPass(new THREE.Vector2(width, height), 0.28, 0.35, 0.92)
+      : null;
+    const outputPass = composer ? new OutputPass() : null;
+    if (composer && renderPass && bloomPass && outputPass) {
+      composer.addPass(renderPass);
+      composer.addPass(bloomPass);
+      composer.addPass(outputPass);
+    }
+
+    const applyBloomVisualState = (enabled: boolean) => {
+      env.mats.emberMat.emissiveIntensity = enabled ? 2.3 : 0.45;
+      env.mats.crystalMat.emissiveIntensity = enabled ? 1.25 : 0.35;
+      if (bloomPass) {
+        bloomPass.enabled = enabled;
+      }
+      wakeRenderRef.current?.();
+    };
+    applyBloomVisualState(enableBloomRef.current);
+    setBloomEnabledFnRef.current = applyBloomVisualState;
 
     setExpansionLevelFnRef.current = (level) => {
       env.setExpansionLevel(level);
@@ -970,7 +1017,14 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
     const sparkMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
     const sparkMesh = new THREE.InstancedMesh(sparkGeo, sparkMat, sparkCount);
     sparkMesh.frustumCulled = false;
+    sparkMesh.visible = showParticlesRef.current;
     scene.add(sparkMesh);
+
+    setParticlesVisibleFnRef.current = (enabled) => {
+      outside.setParticlesVisible(enabled);
+      sparkMesh.visible = enabled && lastIndoorLightsVisible;
+      wakeRenderRef.current?.();
+    };
 
     const initForgeTf = coreTransformsRef.current.forge_anvil;
     hearthLight.position.set(initForgeTf.x, 1.5, initForgeTf.z - 0.6);
@@ -1531,6 +1585,10 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      if (composer) {
+        composer.setSize(w, h);
+        bloomPass?.resolution.set(w, h);
+      }
     };
     window.addEventListener('resize', onResize);
     const resizeObs = new ResizeObserver(onResize);
@@ -1906,7 +1964,7 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
         for (let i = 0; i < env.torches.length; i++) {
           env.torches[i].visible = showIndoorLights;
         }
-        sparkMesh.visible = showIndoorLights;
+        sparkMesh.visible = showIndoorLights && showParticlesRef.current;
       }
 
       const forgeTf = coreTransformsRef.current.forge_anvil;
@@ -1965,7 +2023,7 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
         obj.updateMatrixWorld(true);
       }
 
-      if (showIndoorLights) {
+      if (showIndoorLights && showParticlesRef.current) {
         const sparkRate = furnaceActiveRef.current ? 1.45 : 1.0;
         for (let i = 0; i < sparkCount; i++) {
           const s = sparkSeeds[i];
@@ -1995,7 +2053,11 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
         shadowDirty = false;
       }
 
-      renderer.render(scene, camera);
+      if (composer && enableBloomRef.current) {
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
 
       const overlayEl = furnaceOverlayRefRef.current?.current;
       const fallbackEl = furnaceFallbackRefRef.current?.current;
@@ -2129,6 +2191,8 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
       setTextureQualityFnRef.current = null;
       setCastShadowsFnRef.current = null;
       setWanderingNpcsVisibleFnRef.current = null;
+      setParticlesVisibleFnRef.current = null;
+      setBloomEnabledFnRef.current = null;
       setExpansionLevelFnRef.current = null;
       updateCoreTransformsFnRef.current = null;
       rebuildFurnitureFnRef.current = null;
@@ -2167,6 +2231,10 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
       ghostEdgeMat.dispose();
       sparkGeo.dispose();
       sparkMat.dispose();
+      bloomPass?.dispose();
+      outputPass?.dispose();
+      renderPass?.dispose();
+      composer?.dispose();
       renderer.dispose();
     };
   }, [

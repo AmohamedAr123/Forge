@@ -171,7 +171,7 @@ export const WORLD_BIOMES: WorldBiomeSpec[] = [
     requiredGuildLevel: 2,
     recommendedMemberLevel: 4,
     travelHoursRoundTrip: 4,
-    biomeCostMultiplier: 1.1,
+    biomeCostMultiplier: 1.15,
     hazard: {
       id: 'rich_seams',
       name: 'Rich Seams',
@@ -282,7 +282,7 @@ export const WORLD_BIOMES: WorldBiomeSpec[] = [
     requiredGuildLevel: 4,
     recommendedMemberLevel: 6,
     travelHoursRoundTrip: 6,
-    biomeCostMultiplier: 1.2,
+    biomeCostMultiplier: 1.32,
     hazard: {
       id: 'corrosive_mud',
       name: 'Corrosive Mud',
@@ -379,7 +379,7 @@ export const WORLD_BIOMES: WorldBiomeSpec[] = [
     requiredGuildLevel: 6,
     recommendedMemberLevel: 9,
     travelHoursRoundTrip: 8,
-    biomeCostMultiplier: 1.28,
+    biomeCostMultiplier: 1.5,
     hazard: {
       id: 'heat_exhaustion',
       name: 'Heat Exhaustion',
@@ -492,7 +492,7 @@ export const WORLD_BIOMES: WorldBiomeSpec[] = [
     requiredGuildLevel: 9,
     recommendedMemberLevel: 12,
     travelHoursRoundTrip: 12,
-    biomeCostMultiplier: 31,
+    biomeCostMultiplier: 4.0,
     hazard: {
       id: 'pitch_darkness',
       name: 'Pitch Darkness',
@@ -601,7 +601,7 @@ export const WORLD_BIOMES: WorldBiomeSpec[] = [
     requiredGuildLevel: 11,
     recommendedMemberLevel: 15,
     travelHoursRoundTrip: 16,
-    biomeCostMultiplier: 35,
+    biomeCostMultiplier: 5.6,
     hazard: {
       id: 'blizzard_chill',
       name: 'Blizzard Chill',
@@ -699,7 +699,7 @@ export const WORLD_BIOMES: WorldBiomeSpec[] = [
     requiredGuildLevel: 13,
     recommendedMemberLevel: 17,
     travelHoursRoundTrip: 20,
-    biomeCostMultiplier: 39,
+    biomeCostMultiplier: 7.6,
     hazard: {
       id: 'toxic_spores',
       name: 'Toxic Spores',
@@ -795,7 +795,7 @@ export const WORLD_BIOMES: WorldBiomeSpec[] = [
     requiredGuildLevel: 15,
     recommendedMemberLevel: 20,
     travelHoursRoundTrip: 24,
-    biomeCostMultiplier: 45,
+    biomeCostMultiplier: 10.0,
     hazard: {
       id: 'unstable_cliffs',
       name: 'Unstable Cliffs',
@@ -908,7 +908,7 @@ export const WORLD_BIOMES: WorldBiomeSpec[] = [
     requiredGuildLevel: 19,
     recommendedMemberLevel: 24,
     travelHoursRoundTrip: 32,
-    biomeCostMultiplier: 222,
+    biomeCostMultiplier: 25,
     hazard: {
       id: 'extreme_heat',
       name: 'Extreme Heat',
@@ -1015,7 +1015,7 @@ export const WORLD_BIOMES: WorldBiomeSpec[] = [
     requiredGuildLevel: 22,
     recommendedMemberLevel: 26,
     travelHoursRoundTrip: 40,
-    biomeCostMultiplier: 245,
+    biomeCostMultiplier: 36,
     hazard: {
       id: 'lightning_strikes',
       name: 'Lightning Strikes',
@@ -1111,7 +1111,7 @@ export const WORLD_BIOMES: WorldBiomeSpec[] = [
     requiredGuildLevel: 25,
     recommendedMemberLevel: 28,
     travelHoursRoundTrip: 48,
-    biomeCostMultiplier: 275,
+    biomeCostMultiplier: 49,
     hazard: {
       id: 'necrotic_curse',
       name: 'Necrotic Curse',
@@ -1206,7 +1206,7 @@ export const WORLD_BIOMES: WorldBiomeSpec[] = [
     requiredGuildLevel: 28,
     recommendedMemberLevel: 31,
     travelHoursRoundTrip: 56,
-    biomeCostMultiplier: 315,
+    biomeCostMultiplier: 65,
     hazard: {
       id: 'arcane_resonance',
       name: 'Arcane Resonance',
@@ -1318,7 +1318,7 @@ export const WORLD_BIOMES: WorldBiomeSpec[] = [
     requiredGuildLevel: 31,
     recommendedMemberLevel: 35,
     travelHoursRoundTrip: 72,
-    biomeCostMultiplier: 810,
+    biomeCostMultiplier: 160,
     hazard: {
       id: 'draconic_dread',
       name: 'Draconic Dread',
@@ -1414,7 +1414,7 @@ export const WORLD_BIOMES: WorldBiomeSpec[] = [
     requiredGuildLevel: 35,
     recommendedMemberLevel: 39,
     travelHoursRoundTrip: 96,
-    biomeCostMultiplier: 870,
+    biomeCostMultiplier: 225,
     hazard: {
       id: 'crushing_pressure',
       name: 'Crushing Pressure',
@@ -1521,7 +1521,7 @@ export const WORLD_BIOMES: WorldBiomeSpec[] = [
     requiredGuildLevel: 39,
     recommendedMemberLevel: 43,
     travelHoursRoundTrip: 120,
-    biomeCostMultiplier: 930,
+    biomeCostMultiplier: 305,
     hazard: {
       id: 'soul_burn',
       name: 'Soul Burn',
@@ -1616,7 +1616,7 @@ export const WORLD_BIOMES: WorldBiomeSpec[] = [
     requiredGuildLevel: 44,
     recommendedMemberLevel: 48,
     travelHoursRoundTrip: 144,
-    biomeCostMultiplier: 1020,
+    biomeCostMultiplier: 400,
     hazard: {
       id: 'reality_distortion',
       name: 'Reality Distortion',

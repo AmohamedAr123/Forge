@@ -252,6 +252,7 @@ export function buildOutsideWorld(
   setTextureQuality: (quality: TextureQuality) => void;
   setOutsideDetailVisible: (visible: boolean) => void;
   setWanderingNpcsVisible: (visible: boolean) => void;
+  setParticlesVisible: (visible: boolean) => void;
   updateTownNpcs: (npcs: GeneratedNpc[]) => void;
   getVisibleNpcCount: () => number;
   update: (elapsed: number, delta: number, playerX: number, playerZ: number) => void;
@@ -319,23 +320,15 @@ export function buildOutsideWorld(
   const roofSlopeR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.6, 0.25, 10.6)), roofMat);
   roofSlopeR.position.set(2.45, 5.45, 0);
   roofSlopeR.rotation.z = -0.44;
-  const gableFront = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(4.8, 2.2, 4)), plasterMat);
-  gableFront.rotation.y = Math.PI / 4;
-  gableFront.scale.set(1.4, 1, 0.08);
-  gableFront.position.set(0, 5.45, 4.92);
   const extChimney = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.05, 3.2, 1.05)), mats.stoneTrimMat);
   extChimney.position.set(-3.95, 5.8, -1.1);
-  staticTownGroup.add(roofSlopeL, roofSlopeR, gableFront, extChimney);
+  staticTownGroup.add(roofSlopeL, roofSlopeR, extChimney);
 
   const eastWingRoof = new THREE.Group();
   const eastRoofDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.4, 0.26, 10.6)), roofAccentMat);
   eastRoofDeck.position.set(7.65, 5.15, 0);
   eastRoofDeck.rotation.z = -0.32;
-  const eastGable = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(3.5, 1.6, 4)), plasterMat);
-  eastGable.rotation.y = Math.PI / 4;
-  eastGable.scale.set(1.4, 1, 0.08);
-  eastGable.position.set(7.6, 5.0, 4.92);
-  eastWingRoof.add(eastRoofDeck, eastGable);
+  eastWingRoof.add(eastRoofDeck);
   scene.add(eastWingRoof);
 
   const westNorthWingRoof = new THREE.Group();
@@ -1134,6 +1127,7 @@ export function buildOutsideWorld(
   let worldFrame = 0;
   let outsideDetailVisible = true;
   let wanderingNpcsEnabled = true;
+  let particlesEnabled = true;
 
   const setWanderingNpcsVisible = (visible: boolean) => {
     wanderingNpcsEnabled = visible;
@@ -1142,12 +1136,21 @@ export function buildOutsideWorld(
     }
   };
 
+  const setParticlesVisible = (visible: boolean) => {
+    particlesEnabled = visible;
+    const show = visible && outsideDetailVisible;
+    dropInst.visible = show;
+    smokeInst.visible = show;
+    ffInst.visible = show;
+  };
+
   const setOutsideDetailVisible = (visible: boolean) => {
     if (outsideDetailVisible === visible) return;
     outsideDetailVisible = visible;
-    dropInst.visible = visible;
-    smokeInst.visible = visible;
-    ffInst.visible = visible;
+    const showParticles = visible && particlesEnabled;
+    dropInst.visible = showParticles;
+    smokeInst.visible = showParticles;
+    ffInst.visible = showParticles;
     lampLight1.visible = visible;
     lampLight2.visible = visible;
     lampLight3.visible = visible;
@@ -1164,44 +1167,46 @@ export function buildOutsideWorld(
     if (!outsideDetailVisible) return;
     worldFrame += 1;
 
-    for (let i = 0; i < dropCount; i++) {
-      const t = (elapsed * 0.95 + i / dropCount) % 1;
-      const angle = (i / dropCount) * Math.PI * 2 + elapsed * 0.35;
-      const rad = 0.25 + t * 1.45;
-      const py = 2.35 + Math.sin(t * Math.PI) * 0.85 - t * 1.85;
-      dummy.position.set(Math.cos(angle) * rad, Math.max(0.45, py), 15.0 + Math.sin(angle) * rad);
-      const sc = 1 - t * 0.45;
-      dummy.scale.set(sc, sc, sc);
-      dummy.updateMatrix();
-      dropInst.setMatrixAt(i, dummy.matrix);
-    }
-    dropInst.instanceMatrix.needsUpdate = true;
+    if (particlesEnabled) {
+      for (let i = 0; i < dropCount; i++) {
+        const t = (elapsed * 0.95 + i / dropCount) % 1;
+        const angle = (i / dropCount) * Math.PI * 2 + elapsed * 0.35;
+        const rad = 0.25 + t * 1.45;
+        const py = 2.35 + Math.sin(t * Math.PI) * 0.85 - t * 1.85;
+        dummy.position.set(Math.cos(angle) * rad, Math.max(0.45, py), 15.0 + Math.sin(angle) * rad);
+        const sc = 1 - t * 0.45;
+        dummy.scale.set(sc, sc, sc);
+        dummy.updateMatrix();
+        dropInst.setMatrixAt(i, dummy.matrix);
+      }
+      dropInst.instanceMatrix.needsUpdate = true;
 
-    for (let i = 0; i < smokeCount; i++) {
-      const p = (elapsed * 0.24 + i / smokeCount) % 1;
-      dummy.position.set(
-        -3.95 + Math.sin(elapsed * 0.8 + i) * 0.25 + p * 0.7,
-        7.4 + p * 4.5,
-        -1.1 + Math.cos(elapsed * 0.6 + i) * 0.2
-      );
-      const sc = 0.65 + p * 1.85;
-      dummy.scale.set(sc, sc * 0.85, sc);
-      dummy.updateMatrix();
-      smokeInst.setMatrixAt(i, dummy.matrix);
-    }
-    smokeInst.instanceMatrix.needsUpdate = true;
+      for (let i = 0; i < smokeCount; i++) {
+        const p = (elapsed * 0.24 + i / smokeCount) % 1;
+        dummy.position.set(
+          -3.95 + Math.sin(elapsed * 0.8 + i) * 0.25 + p * 0.7,
+          7.4 + p * 4.5,
+          -1.1 + Math.cos(elapsed * 0.6 + i) * 0.2
+        );
+        const sc = 0.65 + p * 1.85;
+        dummy.scale.set(sc, sc * 0.85, sc);
+        dummy.updateMatrix();
+        smokeInst.setMatrixAt(i, dummy.matrix);
+      }
+      smokeInst.instanceMatrix.needsUpdate = true;
 
-    for (let i = 0; i < fireflyCount; i++) {
-      const a = elapsed * 0.45 + i * 1.7;
-      const bx = ((i * 73) % 44) - 22;
-      const bz = 6 + ((i * 53) % 30);
-      dummy.position.set(bx + Math.sin(a) * 0.9, 0.9 + Math.sin(a * 1.7) * 0.5 + (i % 3) * 0.45, bz + Math.cos(a) * 0.9);
-      const sc = 0.55 + Math.sin(elapsed * 3.5 + i) * 0.45;
-      dummy.scale.set(sc, sc, sc);
-      dummy.updateMatrix();
-      ffInst.setMatrixAt(i, dummy.matrix);
+      for (let i = 0; i < fireflyCount; i++) {
+        const a = elapsed * 0.45 + i * 1.7;
+        const bx = ((i * 73) % 44) - 22;
+        const bz = 6 + ((i * 53) % 30);
+        dummy.position.set(bx + Math.sin(a) * 0.9, 0.9 + Math.sin(a * 1.7) * 0.5 + (i % 3) * 0.45, bz + Math.cos(a) * 0.9);
+        const sc = 0.55 + Math.sin(elapsed * 3.5 + i) * 0.45;
+        dummy.scale.set(sc, sc, sc);
+        dummy.updateMatrix();
+        ffInst.setMatrixAt(i, dummy.matrix);
+      }
+      ffInst.instanceMatrix.needsUpdate = true;
     }
-    ffInst.instanceMatrix.needsUpdate = true;
 
     for (let i = 0; i < treeCanopies.length; i++) {
       const tc = treeCanopies[i];
@@ -1392,6 +1397,7 @@ export function buildOutsideWorld(
     setTextureQuality,
     setOutsideDetailVisible,
     setWanderingNpcsVisible,
+    setParticlesVisible,
     updateTownNpcs,
     getVisibleNpcCount,
     update,

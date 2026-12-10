@@ -86,6 +86,14 @@ export function sanitizeGlobalSettings(input: unknown): GlobalSettings {
       typeof src.showWanderingNpcs === 'boolean'
         ? src.showWanderingNpcs
         : DEFAULT_GLOBAL_SETTINGS.showWanderingNpcs,
+    showParticles:
+      typeof src.showParticles === 'boolean'
+        ? src.showParticles
+        : DEFAULT_GLOBAL_SETTINGS.showParticles,
+    enableBloom:
+      typeof src.enableBloom === 'boolean'
+        ? src.enableBloom
+        : DEFAULT_GLOBAL_SETTINGS.enableBloom,
     lastWorldId,
   };
 }
@@ -133,9 +141,81 @@ interface IdbWorldEntry {
   backup?: unknown;
 }
 
+const EMERGENCY_SAVE_PREFIX = 'ember_emergency_save_';
+
+interface EmergencySaveSnapshot {
+  meta: WorldMeta;
+  save: unknown;
+  savedAt: number;
+}
+
+function readEmergencySnapshot(worldId: string): EmergencySaveSnapshot | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(`${EMERGENCY_SAVE_PREFIX}${worldId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<EmergencySaveSnapshot>;
+    if (!parsed || !parsed.meta || !parsed.save || typeof parsed.save !== 'object') {
+      return null;
+    }
+    return {
+      meta: { ...parsed.meta, id: worldId },
+      save: parsed.save,
+      savedAt: Number(parsed.savedAt) || Date.parse(parsed.meta.lastPlayedAt) || 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeEmergencySnapshot(worldId: string, meta: WorldMeta, save: unknown): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const payload: EmergencySaveSnapshot = {
+      meta: { ...meta, id: worldId },
+      save,
+      savedAt: Date.now(),
+    };
+    window.localStorage.setItem(`${EMERGENCY_SAVE_PREFIX}${worldId}`, JSON.stringify(payload));
+  } catch {
+    // Ignore localStorage quota or private mode errors
+  }
+}
+
+function clearEmergencySnapshot(worldId: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.removeItem(`${EMERGENCY_SAVE_PREFIX}${worldId}`);
+  } catch {
+    // Ignore storage access error
+  }
+}
+
+function listEmergencySnapshots(): Map<string, EmergencySaveSnapshot> {
+  const result = new Map<string, EmergencySaveSnapshot>();
+  if (typeof window === 'undefined' || !window.localStorage) return result;
+  try {
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const key = window.localStorage.key(i);
+      if (!key || !key.startsWith(EMERGENCY_SAVE_PREFIX)) continue;
+      const worldId = key.slice(EMERGENCY_SAVE_PREFIX.length);
+      if (!WORLD_ID_REGEX.test(worldId)) continue;
+      const snap = readEmergencySnapshot(worldId);
+      if (snap) result.set(worldId, snap);
+    }
+  } catch {
+    // Ignore storage access error
+  }
+  return result;
+}
+
+let cachedDbPromise: Promise<IDBDatabase> | null = null;
+
 function openEmberDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (cachedDbPromise) return cachedDbPromise;
+  cachedDbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
+      cachedDbPromise = null;
       reject(new Error('IndexedDB unavailable'));
       return;
     }
@@ -149,9 +229,29 @@ function openEmberDb(): Promise<IDBDatabase> {
         db.createObjectStore(IDB_WORLDS_STORE, { keyPath: 'id' });
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('Failed to open IndexedDB'));
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onclose = () => {
+        cachedDbPromise = null;
+      };
+      db.onerror = () => {
+        cachedDbPromise = null;
+      };
+      db.onversionchange = () => {
+        db.close();
+        cachedDbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      cachedDbPromise = null;
+      reject(req.error ?? new Error('Failed to open IndexedDB'));
+    };
+    req.onblocked = () => {
+      cachedDbPromise = null;
+    };
   });
+  return cachedDbPromise;
 }
 
 async function idbGet<T>(storeName: string, key: IDBValidKey): Promise<T | undefined> {
@@ -471,10 +571,26 @@ class SaveStorageService {
     }
 
     const entries = await idbGetAll<IdbWorldEntry>(IDB_WORLDS_STORE);
-    return entries
-      .map((e) => e.meta)
-      .filter((m): m is WorldMeta => Boolean(m && m.id))
-      .sort((a, b) => new Date(b.lastPlayedAt).getTime() - new Date(a.lastPlayedAt).getTime());
+    const byId = new Map<string, WorldMeta>();
+    for (const entry of entries) {
+      if (entry.meta?.id) {
+        byId.set(entry.meta.id, entry.meta);
+      }
+    }
+
+    const emergencySnaps = listEmergencySnapshots();
+    for (const [id, snap] of emergencySnaps.entries()) {
+      const idbMeta = byId.get(id);
+      const snapTime = Date.parse(snap.meta.lastPlayedAt) || snap.savedAt || 0;
+      const idbTime = idbMeta ? Date.parse(idbMeta.lastPlayedAt) || 0 : -1;
+      if (!idbMeta || snapTime > idbTime) {
+        byId.set(id, snap.meta);
+      }
+    }
+
+    return Array.from(byId.values()).sort(
+      (a, b) => new Date(b.lastPlayedAt).getTime() - new Date(a.lastPlayedAt).getTime()
+    );
   }
 
   async loadWorld<TSave = unknown>(worldId: string): Promise<WorldRecord<TSave>> {
@@ -531,6 +647,31 @@ class SaveStorageService {
     }
 
     const entry = await idbGet<IdbWorldEntry>(IDB_WORLDS_STORE, safeId);
+    const emergency = readEmergencySnapshot(safeId);
+    if (emergency) {
+      const emergTime = Date.parse(emergency.meta.lastPlayedAt) || emergency.savedAt || 0;
+      const idbTime = entry?.meta ? Date.parse(entry.meta.lastPlayedAt) || 0 : -1;
+      if (!entry || emergTime > idbTime) {
+        try {
+          await idbPut(IDB_WORLDS_STORE, {
+            id: safeId,
+            meta: emergency.meta,
+            save: emergency.save,
+            backup: entry?.save ?? entry?.backup ?? null,
+          });
+          clearEmergencySnapshot(safeId);
+        } catch {
+          // Keep emergency snapshot if IDB promotion fails
+        }
+        return {
+          meta: emergency.meta,
+          save: emergency.save as TSave,
+          restoredFromBackup: true,
+        };
+      }
+      clearEmergencySnapshot(safeId);
+    }
+
     if (!entry) {
       throw new Error(`World "${safeId}" not found`);
     }
@@ -594,6 +735,7 @@ class SaveStorageService {
       save,
       backup: existing?.save ?? existing?.backup ?? null,
     });
+    clearEmergencySnapshot(safeId);
     return nextMeta;
   }
 
@@ -623,19 +765,29 @@ class SaveStorageService {
     if (resolvedBackend?.mode === 'express') {
       try {
         const body = JSON.stringify({ meta: nextMeta, save });
-        // fetch keepalive has a ~64 KiB payload cap in browsers; use keepalive when within budget
-        void fetch(`/api/worlds/${encodeURIComponent(safeId)}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body,
-          keepalive: body.length < 60_000,
-        }).catch(() => {});
+        let sentBeacon = false;
+        if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+          sentBeacon = navigator.sendBeacon(
+            `/api/worlds/${encodeURIComponent(safeId)}/beacon`,
+            new Blob([body], { type: 'application/json' })
+          );
+        }
+        if (!sentBeacon) {
+          void fetch(`/api/worlds/${encodeURIComponent(safeId)}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body,
+            keepalive: body.length < 60_000,
+          }).catch(() => {});
+        }
       } catch {
         // ignore unload error
       }
       return;
     }
 
+    // Synchronous emergency backup guarantees progress survives tab close / reload in IndexedDB mode
+    writeEmergencySnapshot(safeId, nextMeta, save);
     void this.saveWorld(safeId, nextMeta, save).catch(() => {});
   }
 
@@ -692,6 +844,7 @@ class SaveStorageService {
     }
 
     await idbDelete(IDB_WORLDS_STORE, safeId);
+    clearEmergencySnapshot(safeId);
   }
 
   async openSaveFolder(): Promise<{ opened: boolean; message: string }> {

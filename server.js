@@ -34,6 +34,8 @@ const DEFAULT_SETTINGS = {
   npcTextureQuality: 512,
   castShadows: true,
   showWanderingNpcs: true,
+  showParticles: true,
+  enableBloom: true,
   lastWorldId: null,
 };
 
@@ -92,6 +94,14 @@ function sanitizeSettings(input) {
       typeof src.showWanderingNpcs === 'boolean'
         ? src.showWanderingNpcs
         : DEFAULT_SETTINGS.showWanderingNpcs,
+    showParticles:
+      typeof src.showParticles === 'boolean'
+        ? src.showParticles
+        : DEFAULT_SETTINGS.showParticles,
+    enableBloom:
+      typeof src.enableBloom === 'boolean'
+        ? src.enableBloom
+        : DEFAULT_SETTINGS.enableBloom,
     lastWorldId,
   };
 }
@@ -303,6 +313,43 @@ app.get('/api/worlds/:id', async (req, res) => {
   res.json({ id: worldId, meta, save: saveData, restoredFromBackup });
 });
 
+async function persistWorldSave(worldId, worldDir, body) {
+  await ensureSaveDirs();
+  await fs.mkdir(worldDir, { recursive: true });
+
+  const savePath = path.join(worldDir, 'save.json');
+  const backupPath = path.join(worldDir, 'save.backup.json');
+  const metaPath = path.join(worldDir, 'meta.json');
+
+  let existingMeta = null;
+  try {
+    existingMeta = await readJsonFile(metaPath);
+  } catch {
+    existingMeta = null;
+  }
+
+  try {
+    await fs.access(savePath);
+    await fs.copyFile(savePath, backupPath);
+  } catch {
+    // No prior save.json to back up yet
+  }
+
+  const nextMeta = sanitizeWorldMeta(
+    worldId,
+    {
+      ...(existingMeta && typeof existingMeta === 'object' ? existingMeta : {}),
+      ...(body.meta && typeof body.meta === 'object' ? body.meta : {}),
+      lastPlayedAt: new Date().toISOString(),
+    },
+    body.save
+  );
+
+  await atomicWriteJson(savePath, body.save);
+  await atomicWriteJson(metaPath, nextMeta);
+  return nextMeta;
+}
+
 app.put('/api/worlds/:id', async (req, res) => {
   const worldId = req.params.id;
   const worldDir = resolveSafeWorldDir(worldId);
@@ -318,45 +365,47 @@ app.put('/api/worlds/:id', async (req, res) => {
   }
 
   try {
-    await ensureSaveDirs();
-    await fs.mkdir(worldDir, { recursive: true });
-
-    const savePath = path.join(worldDir, 'save.json');
-    const backupPath = path.join(worldDir, 'save.backup.json');
-    const metaPath = path.join(worldDir, 'meta.json');
-
-    let existingMeta = null;
-    try {
-      existingMeta = await readJsonFile(metaPath);
-    } catch {
-      existingMeta = null;
-    }
-
-    try {
-      await fs.access(savePath);
-      await fs.copyFile(savePath, backupPath);
-    } catch {
-      // No prior save.json to back up yet
-    }
-
-    const nextMeta = sanitizeWorldMeta(
-      worldId,
-      {
-        ...(existingMeta && typeof existingMeta === 'object' ? existingMeta : {}),
-        ...(body.meta && typeof body.meta === 'object' ? body.meta : {}),
-        lastPlayedAt: new Date().toISOString(),
-      },
-      body.save
-    );
-
-    await atomicWriteJson(savePath, body.save);
-    await atomicWriteJson(metaPath, nextMeta);
-
+    const nextMeta = await persistWorldSave(worldId, worldDir, body);
     res.json({ ok: true, meta: nextMeta });
   } catch {
     res.status(500).json({ error: 'Failed to save world' });
   }
 });
+
+app.post(
+  '/api/worlds/:id/beacon',
+  express.text({ type: '*/*', limit: '25mb' }),
+  async (req, res) => {
+    const worldId = req.params.id;
+    const worldDir = resolveSafeWorldDir(worldId);
+    if (!worldDir) {
+      res.status(400).json({ error: 'Invalid world ID' });
+      return;
+    }
+
+    let body = req.body;
+    if (typeof body === 'string') {
+      try {
+        body = JSON.parse(body);
+      } catch {
+        res.status(400).json({ error: 'Invalid beacon JSON payload' });
+        return;
+      }
+    }
+
+    if (!body || typeof body !== 'object' || !body.save || typeof body.save !== 'object') {
+      res.status(400).json({ error: 'Missing world save payload' });
+      return;
+    }
+
+    try {
+      const nextMeta = await persistWorldSave(worldId, worldDir, body);
+      res.json({ ok: true, meta: nextMeta });
+    } catch {
+      res.status(500).json({ error: 'Failed to save world via beacon' });
+    }
+  }
+);
 
 app.patch('/api/worlds/:id', async (req, res) => {
   const worldId = req.params.id;

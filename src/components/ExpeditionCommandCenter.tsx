@@ -322,14 +322,14 @@ export function ExpeditionCommandCenter() {
       {/* 2. Active Concurrent Raids & Charters */}
       {state.activeExpeditions.length > 0 && (
         <div className="rounded-xl border border-sky-500/30 bg-[#0F1722] p-4 space-y-3">
-          <div className="flex items-center justify-between text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-mono uppercase tracking-wider text-sky-300 font-semibold flex items-center gap-2">
               <Clock className="w-4 h-4" />
               Active Concurrent Raids ({state.activeExpeditions.length}/
               {guildProgress.maxConcurrentExpeditions})
             </span>
             <span className="text-stone-400">
-              Advances in real-time &amp; +14h on Day End, or settle anytime
+              Advances in real-time &amp; +14h on Day End · Early recall yields 0–20% non-boss haul
             </span>
           </div>
           <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -342,10 +342,32 @@ export function ExpeditionCommandCenter() {
               const biomeSpec = getWorldBiomeById(exp.biomeId);
               const travelHrs = exp.travelHoursRoundTrip ?? biomeSpec.travelHoursRoundTrip;
               const huntHrs = exp.onSiteDurationHours ?? Math.max(4, exp.durationHours - travelHrs);
+              const outboundHrs = travelHrs * 0.5;
+              const elapsedHrs = Math.max(0, Math.min(exp.durationHours, exp.durationHours - exp.hoursRemaining));
+              const isReady = exp.hoursRemaining <= 0;
+
+              const outboundPct = Math.round((outboundHrs / Math.max(1, exp.durationHours)) * 100);
+              const onSitePctSpan = Math.round((huntHrs / Math.max(1, exp.durationHours)) * 100);
+              const returnPctSpan = Math.max(0, 100 - outboundPct - onSitePctSpan);
+
+              const outboundFill = Math.min(100, (elapsedHrs / Math.max(0.1, outboundHrs)) * 100);
+              const onSiteElapsed = Math.max(0, elapsedHrs - outboundHrs);
+              const onSiteFill = Math.min(100, (onSiteElapsed / Math.max(0.1, huntHrs)) * 100);
+              const returnElapsed = Math.max(0, elapsedHrs - outboundHrs - huntHrs);
+              const returnFill = Math.min(100, (returnElapsed / Math.max(0.1, outboundHrs)) * 100);
+
+              const phaseLabel = isReady
+                ? 'Ready for Collection'
+                : elapsedHrs < outboundHrs
+                ? 'Outbound Travel (0% Loot)'
+                : elapsedHrs < outboundHrs + huntHrs
+                ? 'Hunting / Mining On-Site'
+                : 'Return Journey';
+
               return (
                 <div
                   key={exp.id}
-                  className={`rounded-lg border p-3 space-y-2 text-xs ${
+                  className={`rounded-lg border p-3 space-y-2.5 text-xs ${
                     isExternal
                       ? 'border-purple-500/35 bg-[#151221]'
                       : 'border-slate-400/20 bg-[#12151C]'
@@ -364,29 +386,93 @@ export function ExpeditionCommandCenter() {
                         </div>
                       </div>
                     </div>
-                    <span className="px-2 py-0.5 rounded bg-[#0B0D11] border border-sky-500/30 font-mono text-[11px] text-sky-300 shrink-0">
-                      {exp.hoursRemaining <= 0 ? 'Ready!' : `${exp.hoursRemaining.toFixed(1)}h left`}
+                    <span
+                      className={`px-2 py-0.5 rounded bg-[#0B0D11] border font-mono text-[11px] shrink-0 ${
+                        isReady
+                          ? 'border-emerald-500/50 text-emerald-300 font-semibold'
+                          : 'border-sky-500/30 text-sky-300'
+                      }`}
+                    >
+                      {isReady ? 'Ready!' : `${exp.hoursRemaining.toFixed(1)}h left`}
                     </span>
                   </div>
+
+                  {/* 2-Phase Travel vs On-Site Progress Bar */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[10px] font-mono">
+                      <span className={isReady ? 'text-emerald-300 font-semibold' : 'text-sky-200'}>
+                        {phaseLabel}
+                      </span>
+                      <span className="text-stone-400">
+                        {elapsedHrs.toFixed(1)}h / {exp.durationHours}h
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-[#0B0D11] border border-slate-400/15 overflow-hidden flex gap-px">
+                      <div
+                        className="h-full bg-[#181C24] relative overflow-hidden"
+                        style={{ width: `${outboundPct}%` }}
+                        title="Outbound Travel Phase"
+                      >
+                        <div
+                          className="h-full bg-sky-500 transition-all"
+                          style={{ width: `${outboundFill}%` }}
+                        />
+                      </div>
+                      <div
+                        className="h-full bg-[#181C24] relative overflow-hidden"
+                        style={{ width: `${onSitePctSpan}%` }}
+                        title="On-Site Hunt & Mining Phase"
+                      >
+                        <div
+                          className="h-full bg-gradient-to-r from-amber-500 to-emerald-400 transition-all"
+                          style={{ width: `${onSiteFill}%` }}
+                        />
+                      </div>
+                      <div
+                        className="h-full bg-[#181C24] relative overflow-hidden"
+                        style={{ width: `${returnPctSpan}%` }}
+                        title="Return Journey"
+                      >
+                        <div
+                          className="h-full bg-sky-400 transition-all"
+                          style={{ width: `${returnFill}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
                   <div className="flex items-center justify-between text-[10px] font-mono text-stone-400">
-                    <span>
+                    <span className="truncate">
                       {isExternal && charter
                         ? `Charter: ${charter.name}`
                         : `Own Squad (${members.length}): ${members.map((m) => m.name).join(', ')}`}
                     </span>
-                    <span className="text-sky-300">
+                    <span className="text-sky-300 shrink-0 ml-2">
                       {travelHrs}h trv + {huntHrs}h site
                     </span>
                   </div>
-                  <button
-                    onClick={() => {
-                      dispatch({ type: 'RESOLVE_ACTIVE_EXPEDITION', expeditionId: exp.id });
-                      setSelectedReportId(null);
-                    }}
-                    className="w-full py-1.5 rounded bg-sky-500 hover:bg-sky-400 text-[#0B0D11] font-semibold cursor-pointer transition-colors"
-                  >
-                    {exp.hoursRemaining <= 0 ? 'Collect Raid Haul' : 'Settle & Resolve Now'}
-                  </button>
+
+                  {isReady ? (
+                    <button
+                      onClick={() => {
+                        dispatch({ type: 'RESOLVE_ACTIVE_EXPEDITION', expeditionId: exp.id });
+                        setSelectedReportId(null);
+                      }}
+                      className="w-full py-1.5 rounded bg-emerald-500 hover:bg-emerald-400 text-[#0B0D11] font-semibold cursor-pointer transition-colors"
+                    >
+                      Collect Full Raid Haul
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => {
+                        dispatch({ type: 'RECALL_ACTIVE_EXPEDITION', expeditionId: exp.id });
+                        setSelectedReportId(null);
+                      }}
+                      className="w-full py-1.5 rounded bg-[#181C24] border border-amber-500/40 hover:bg-amber-500/15 text-amber-200 font-semibold cursor-pointer transition-colors"
+                    >
+                      Recall Squad Early (0–20% Haul)
+                    </button>
+                  )}
                 </div>
               );
             })}
@@ -1279,37 +1365,7 @@ export function ExpeditionCommandCenter() {
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-              <button
-                disabled={!canDispatch}
-                onClick={() => {
-                  dispatch({
-                    type: 'DISPATCH_SQUAD_EXPEDITION',
-                    biomeId: activeBiome.id,
-                    workerIds:
-                      dispatchMode === 'external_charter' ? [] : activeSquad.map((w) => w.id),
-                    focus: effectiveFocus,
-                    dispatchMode,
-                    externalGuildId:
-                      dispatchMode === 'external_charter' ? externalGuildId : undefined,
-                    provisionTierId,
-                    withHazardSupplies,
-                    totalGoldCost: forecast.totalGoldCost,
-                    durationHours: forecast.expectedDurationHours,
-                    resolveImmediately: true,
-                  });
-                  setSelectedReportId(null);
-                }}
-                className={`py-2.5 px-3 rounded-lg disabled:opacity-40 font-semibold cursor-pointer transition-colors ${
-                  dispatchMode === 'external_charter'
-                    ? 'bg-purple-500 hover:bg-purple-400 text-[#0B0D11]'
-                    : 'bg-amber-500 hover:bg-amber-400 text-[#0B0D11]'
-                }`}
-              >
-                {dispatchMode === 'external_charter' ? 'Charter & Settle' : 'Run & Settle Now'} (
-                {forecast.totalGoldCost.toLocaleString()}g)
-              </button>
-
+            <div className="pt-1 space-y-1.5">
               <button
                 disabled={!canDispatch || !hasConcurrentSlot}
                 onClick={() => {
@@ -1329,11 +1385,22 @@ export function ExpeditionCommandCenter() {
                     resolveImmediately: false,
                   });
                 }}
-                className="py-2.5 px-3 rounded-lg bg-[#0B0D11] border border-sky-500/40 hover:bg-sky-500/15 disabled:opacity-40 text-sky-300 font-semibold cursor-pointer transition-colors"
+                className={`w-full py-2.5 px-3 rounded-lg disabled:opacity-40 font-semibold cursor-pointer transition-colors ${
+                  dispatchMode === 'external_charter'
+                    ? 'bg-purple-500 hover:bg-purple-400 text-[#0B0D11]'
+                    : 'bg-amber-500 hover:bg-amber-400 text-[#0B0D11]'
+                }`}
               >
-                Dispatch Concurrent ({state.activeExpeditions.length}/
-                {guildProgress.maxConcurrentExpeditions})
+                {!hasConcurrentSlot
+                  ? `All Raid Slots Full (${state.activeExpeditions.length}/${guildProgress.maxConcurrentExpeditions})`
+                  : dispatchMode === 'external_charter'
+                  ? `Launch External Charter (${forecast.totalGoldCost.toLocaleString()}g · ${forecast.expectedDurationHours}h)`
+                  : `Launch Guild Raid (${forecast.totalGoldCost.toLocaleString()}g · ${forecast.expectedDurationHours}h)`}
               </button>
+              <div className="text-[10px] font-mono text-stone-400 text-center">
+                Concurrent Slots: {state.activeExpeditions.length}/
+                {guildProgress.maxConcurrentExpeditions} · Advances in real-time &amp; +14h per Day End
+              </div>
             </div>
           </div>
         </div>

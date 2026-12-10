@@ -4,6 +4,8 @@ export interface GlobalSettings {
   npcTextureQuality: 256 | 512 | 1024;
   castShadows: boolean;
   showWanderingNpcs: boolean;
+  showParticles: boolean;
+  enableBloom: boolean;
   lastWorldId: string | null;
 }
 
@@ -13,6 +15,8 @@ export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
   npcTextureQuality: 512,
   castShadows: true,
   showWanderingNpcs: true,
+  showParticles: true,
+  enableBloom: true,
   lastWorldId: null,
 };
 

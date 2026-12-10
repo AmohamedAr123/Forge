@@ -1946,6 +1946,7 @@ export type GameAction =
       resolveImmediately?: boolean;
     }
   | { type: 'RESOLVE_ACTIVE_EXPEDITION'; expeditionId: string }
+  | { type: 'RECALL_ACTIVE_EXPEDITION'; expeditionId: string }
   | { type: 'HEAL_WORKER'; workerId: string; costGold: number }
   | { type: 'FULFILL_GUILD_CONTRACT'; contractId: string; gearId: string }
   | { type: 'EQUIP_PLAYER_LOADOUT'; slot: keyof PlayerLoadout; gearId: string | null }
@@ -3338,127 +3339,6 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       const sb = aggregateSkillBonuses(state.playerSkillRanks);
       const biome = getWorldBiomeById(action.biomeId);
       const provision = getProvisionTierById(action.provisionTierId);
-      const charterStanding =
-        mode === 'external_charter' && action.externalGuildId
-          ? state.guildStandings[action.externalGuildId] ?? 0
-          : 0;
-
-      if (action.resolveImmediately) {
-        const marketSpec =
-          DYNAMIC_MARKET_EVENTS.find((e) => e.id === state.activeMarketEvent.eventId) ?? null;
-        const report = simulateSquadExpedition({
-          day: state.day,
-          biomeId: biome.id,
-          squad,
-          gearVault: state.gearVault,
-          focus: action.focus,
-          provisionTierId: action.provisionTierId,
-          withHazardSupplies: action.withHazardSupplies,
-          guildLevel: state.guildLevel,
-          marketRiskDelta: marketSpec?.minerRiskDelta ?? 0,
-          skillBonuses: sb,
-          dispatchMode: mode,
-          externalGuildId: action.externalGuildId,
-          guildStanding: charterStanding,
-        });
-        report.totalGoldSpent = action.totalGoldCost;
-        report.netProfitGold = report.estimatedLootValueGold - action.totalGoldCost;
-
-        const nextMaterials = { ...state.materials };
-        const nextPurities = { ...state.materialPurities };
-        for (const drop of report.totalLoot) {
-          addMaterialUnits(nextMaterials, nextPurities, drop.materialId, drop.qty, drop.purity);
-        }
-        const nextGemInventory = { ...state.gemInventory };
-        if (report.totalGems) {
-          for (const gDrop of report.totalGems) {
-            addGemUnits(nextGemInventory, gDrop.gemId, gDrop.level, gDrop.qty);
-          }
-        }
-
-        let nextVault = state.gearVault;
-        let nextWorkers = state.workers;
-
-        if (mode === 'own_guild' && report.durabilityLost > 0) {
-          const squadGearIds = new Set<string>();
-          squad.forEach((w) => {
-            if (w.equippedPrimaryId) squadGearIds.add(w.equippedPrimaryId);
-            if (w.equippedArmorId) squadGearIds.add(w.equippedArmorId);
-          });
-          nextVault = state.gearVault.map((g) =>
-            squadGearIds.has(g.id)
-              ? { ...g, durability: Math.max(0, g.durability - report.durabilityLost) }
-              : g
-          );
-
-          const injuryMap = new Map(report.injuredWorkers.map((i) => [i.workerId, i.daysLeft]));
-          const leveledNames: string[] = [];
-          nextWorkers = state.workers.map((w) => {
-            if (!action.workerIds.includes(w.id)) return w;
-            const totalXp = w.xp + report.workerXpGained;
-            const levelsGained = Math.floor(totalXp / 100);
-            if (levelsGained > 0) leveledNames.push(w.name);
-            return {
-              ...w,
-              level: w.level + levelsGained,
-              xp: totalXp % 100,
-              dailyWage: w.dailyWage + levelsGained * 4,
-              morale:
-                report.outcomeTier === 'critical_failure'
-                  ? Math.max(15, w.morale - 10)
-                  : Math.min(100, w.morale + 3),
-              injuredDaysLeft: Math.max(w.injuredDaysLeft ?? 0, injuryMap.get(w.id) ?? 0),
-            };
-          });
-          report.leveledUpWorkerNames = leveledNames;
-        }
-
-        const guildSp = applyGuildXpWithSp(
-          state.guildXp,
-          report.guildXpGained,
-          state.xp.researchPoints
-        );
-        const garrisonMult =
-          mode === 'external_charter' && action.externalGuildId === 'crown_garrison' ? 1.25 : 1.0;
-        const fameGain = Math.round(
-          (report.outcomeTier === 'triumphant' ? 14 : report.outcomeTier === 'completed' ? 6 : 0) *
-            garrisonMult *
-            (1 + sb.fameGainPct / 100)
-        );
-        const nextStandings =
-          mode === 'external_charter' &&
-          action.externalGuildId &&
-          report.outcomeTier !== 'critical_failure'
-            ? {
-                ...state.guildStandings,
-                [action.externalGuildId]: Math.min(
-                  150,
-                  (state.guildStandings[action.externalGuildId] ?? 0) + 2
-                ),
-              }
-            : state.guildStandings;
-
-        return {
-          ...state,
-          gold: Math.max(0, state.gold - action.totalGoldCost),
-          fame: state.fame + fameGain,
-          guildXp: guildSp.nextGuildXp,
-          guildLevel: guildSp.nextGuildLevel,
-          guildStandings: nextStandings,
-          xp:
-            guildSp.guildSpGained > 0
-              ? { ...state.xp, researchPoints: guildSp.nextResearchPoints }
-              : state.xp,
-          materials: nextMaterials,
-          materialPurities: nextPurities,
-          gemInventory: nextGemInventory,
-          gearVault: nextVault,
-          workers: nextWorkers,
-          lastDetailedExpeditionReport: report,
-          detailedExpeditionHistory: [report, ...state.detailedExpeditionHistory].slice(0, 10),
-        };
-      }
-
       if (state.activeExpeditions.length >= maxSlots) return state;
 
       const slot: ActiveExpeditionSlot = {
@@ -3480,6 +3360,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         totalGoldPaid: action.totalGoldCost,
       };
 
+      void sb;
       return {
         ...state,
         gold: Math.max(0, state.gold - action.totalGoldCost),
@@ -3487,9 +3368,13 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       };
     }
 
-    case 'RESOLVE_ACTIVE_EXPEDITION': {
+    case 'RESOLVE_ACTIVE_EXPEDITION':
+    case 'RECALL_ACTIVE_EXPEDITION': {
       const exp = state.activeExpeditions.find((e) => e.id === action.expeditionId);
       if (!exp) return state;
+      const isRecall = action.type === 'RECALL_ACTIVE_EXPEDITION';
+      if (!isRecall && exp.hoursRemaining > 0) return state;
+
       const mode: ExpeditionDispatchMode = exp.dispatchMode ?? 'own_guild';
       const sb = aggregateSkillBonuses(state.playerSkillRanks);
       const squad =
@@ -3502,6 +3387,21 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         mode === 'external_charter' && exp.externalGuildId
           ? state.guildStandings[exp.externalGuildId] ?? 0
           : 0;
+
+      let recallProgressRatio: number | undefined;
+      if (isRecall) {
+        const biomeSpec = getWorldBiomeById(exp.biomeId);
+        const travelHrs = exp.travelHoursRoundTrip ?? biomeSpec.travelHoursRoundTrip;
+        const huntHrs = exp.onSiteDurationHours ?? Math.max(4, exp.durationHours - travelHrs);
+        const outboundHrs = travelHrs * 0.5;
+        const elapsedHrs = Math.max(0, exp.durationHours - exp.hoursRemaining);
+        if (elapsedHrs <= outboundHrs) {
+          recallProgressRatio = 0;
+        } else {
+          const onSiteProgress = Math.max(0, Math.min(1, (elapsedHrs - outboundHrs) / Math.max(1, huntHrs)));
+          recallProgressRatio = Math.min(0.2, onSiteProgress * 0.2);
+        }
+      }
 
       const report = simulateSquadExpedition({
         day: state.day,
@@ -3517,6 +3417,7 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         dispatchMode: mode,
         externalGuildId: exp.externalGuildId,
         guildStanding: charterStanding,
+        recallProgressRatio,
       });
       report.totalGoldSpent = exp.totalGoldPaid;
       report.netProfitGold = report.estimatedLootValueGold - exp.totalGoldPaid;
@@ -3536,17 +3437,19 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       let nextVault = state.gearVault;
       let nextWorkers = state.workers;
 
-      if (mode === 'own_guild' && report.durabilityLost > 0) {
-        const squadGearIds = new Set<string>();
-        squad.forEach((w) => {
-          if (w.equippedPrimaryId) squadGearIds.add(w.equippedPrimaryId);
-          if (w.equippedArmorId) squadGearIds.add(w.equippedArmorId);
-        });
-        nextVault = state.gearVault.map((g) =>
-          squadGearIds.has(g.id)
-            ? { ...g, durability: Math.max(0, g.durability - report.durabilityLost) }
-            : g
-        );
+      if (mode === 'own_guild' && (report.durabilityLost > 0 || report.workerXpGained > 0)) {
+        if (report.durabilityLost > 0) {
+          const squadGearIds = new Set<string>();
+          squad.forEach((w) => {
+            if (w.equippedPrimaryId) squadGearIds.add(w.equippedPrimaryId);
+            if (w.equippedArmorId) squadGearIds.add(w.equippedArmorId);
+          });
+          nextVault = state.gearVault.map((g) =>
+            squadGearIds.has(g.id)
+              ? { ...g, durability: Math.max(0, g.durability - report.durabilityLost) }
+              : g
+          );
+        }
 
         const injuryMap = new Map(report.injuredWorkers.map((i) => [i.workerId, i.daysLeft]));
         const leveledNames: string[] = [];
@@ -3563,6 +3466,8 @@ function gameReducer(state: GameState, action: GameAction): GameState {
             morale:
               report.outcomeTier === 'critical_failure'
                 ? Math.max(15, w.morale - 10)
+                : isRecall
+                ? w.morale
                 : Math.min(100, w.morale + 3),
             injuredDaysLeft: Math.max(w.injuredDaysLeft ?? 0, injuryMap.get(w.id) ?? 0),
           };
@@ -3577,12 +3482,15 @@ function gameReducer(state: GameState, action: GameAction): GameState {
       );
       const garrisonMult =
         mode === 'external_charter' && exp.externalGuildId === 'crown_garrison' ? 1.25 : 1.0;
-      const fameGain = Math.round(
-        (report.outcomeTier === 'triumphant' ? 14 : report.outcomeTier === 'completed' ? 6 : 0) *
-          garrisonMult *
-          (1 + sb.fameGainPct / 100)
-      );
+      const fameGain = isRecall
+        ? 0
+        : Math.round(
+            (report.outcomeTier === 'triumphant' ? 14 : report.outcomeTier === 'completed' ? 6 : 0) *
+              garrisonMult *
+              (1 + sb.fameGainPct / 100)
+          );
       const nextStandings =
+        !isRecall &&
         mode === 'external_charter' &&
         exp.externalGuildId &&
         report.outcomeTier !== 'critical_failure'
@@ -4525,6 +4433,7 @@ interface GameStateContextValue {
   activeWorldId: string | null;
   activeWorldMeta: WorldMeta | null;
   saveStatus: SaveStatus;
+  saveError: string | null;
   lastSavedAt: string | null;
   loadWorld: (worldId: string) => Promise<{ ok: boolean; restoredFromBackup?: boolean; error?: string }>;
   createWorld: (name: string) => Promise<WorldMeta>;
@@ -4551,6 +4460,7 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
   const [activeWorldId, setActiveWorldId] = useState<string | null>(null);
   const [activeWorldMeta, setActiveWorldMeta] = useState<WorldMeta | null>(null);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
 
   const latestStateRef = useRef(state);
@@ -4565,6 +4475,7 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
   const dirtyRef = useRef(false);
   const skipNextAutoSaveRef = useRef(false);
   const isSavingRef = useRef(false);
+  const pendingSaveWhileBusyRef = useRef(false);
 
   const dispatch = useCallback((action: GameAction) => {
     if (!NON_CRITICAL_SAVE_ACTIONS.has(action.type)) {
@@ -4583,11 +4494,18 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
     const prevMeta = activeWorldMetaRef.current;
     if (!worldId || !prevMeta) return false;
 
+    if (isSavingRef.current) {
+      pendingSaveWhileBusyRef.current = true;
+      return true;
+    }
+
     const currentState = latestStateRef.current;
     const nextMeta = buildWorldMeta(worldId, prevMeta.name, prevMeta.createdAt, currentState);
     dirtyRef.current = false;
+    pendingSaveWhileBusyRef.current = false;
 
     setSaveStatus('saving');
+    setSaveError(null);
     isSavingRef.current = true;
     try {
       const savedMeta = await saveStorage.saveWorld(worldId, nextMeta, currentState);
@@ -4595,17 +4513,30 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
         activeWorldMetaRef.current = savedMeta;
         setActiveWorldMeta(savedMeta);
         setSaveStatus('saved');
+        setSaveError(null);
         setLastSavedAt(savedMeta.lastPlayedAt);
       }
       return true;
-    } catch {
+    } catch (err) {
       dirtyRef.current = true;
       if (activeWorldIdRef.current === worldId) {
         setSaveStatus('error');
+        setSaveError(err instanceof Error ? err.message : 'Save failed');
       }
       return false;
     } finally {
       isSavingRef.current = false;
+      if ((pendingSaveWhileBusyRef.current || dirtyRef.current) && activeWorldIdRef.current === worldId) {
+        pendingSaveWhileBusyRef.current = false;
+        if (autoSaveTimerRef.current === null) {
+          autoSaveTimerRef.current = window.setTimeout(() => {
+            autoSaveTimerRef.current = null;
+            if (dirtyRef.current) {
+              void saveCurrentWorld();
+            }
+          }, 120);
+        }
+      }
     }
   }, []);
 
@@ -4619,6 +4550,7 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
       }
       immediateSaveRef.current = false;
       dirtyRef.current = false;
+      pendingSaveWhileBusyRef.current = false;
       try {
         const record = await saveStorage.loadWorld<Partial<GameState>>(worldId);
         const hydrated = hydrateGameState(record.save);
@@ -4628,6 +4560,7 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
         setActiveWorldId(record.meta.id);
         setActiveWorldMeta(record.meta);
         setSaveStatus('saved');
+        setSaveError(null);
         setLastSavedAt(record.meta.lastPlayedAt);
         rawDispatch({ type: 'HYDRATE_WORLD', state: hydrated });
         return { ok: true, restoredFromBackup: record.restoredFromBackup };
@@ -4732,7 +4665,7 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
         if (dirtyRef.current) {
           void saveCurrentWorld();
         }
-      }, 4500);
+      }, 3000);
     }
   }, [state, activeWorldId, saveCurrentWorld]);
 
@@ -5262,6 +5195,7 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
       activeWorldId,
       activeWorldMeta,
       saveStatus,
+      saveError,
       lastSavedAt,
       loadWorld,
       createWorld,
@@ -5287,6 +5221,7 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
     activeWorldId,
     activeWorldMeta,
     saveStatus,
+    saveError,
     lastSavedAt,
     loadWorld,
     createWorld,
