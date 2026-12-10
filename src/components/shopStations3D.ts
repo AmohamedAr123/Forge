@@ -377,7 +377,7 @@ export function buildPurchasedFurnitureGroup(
         disposables.push(...extDisposables);
         const s = mountOpts.scale ?? 0.9;
         mesh.scale.setScalar(s);
-        mesh.castShadow = true;
+        mesh.castShadow = false;
         mesh.receiveShadow = true;
         const mat = mesh.material;
         if (mat instanceof THREE.MeshStandardMaterial && mat.map) {
@@ -736,10 +736,10 @@ export function buildAllShopStations(
   let activeBlueprintTex = createBlueprintSheetTexture(maxAniso, initialQuality);
   let activeFloorPlanTex = createFloorPlanBoardTexture(maxAniso, initialQuality);
 
-  const codexMat = trackMat(new THREE.MeshStandardMaterial({ map: activeCodexTex, roughness: 0.85 }));
-  const bpSheetMat = trackMat(new THREE.MeshStandardMaterial({ map: activeBlueprintTex, roughness: 0.78 }));
-  const planMat = trackMat(new THREE.MeshStandardMaterial({ map: activeFloorPlanTex, roughness: 0.84 }));
-  const coalDarkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x111317, roughness: 0.94 }));
+  const codexMat = trackMat(new THREE.MeshLambertMaterial({ map: activeCodexTex }));
+  const bpSheetMat = trackMat(new THREE.MeshLambertMaterial({ map: activeBlueprintTex }));
+  const planMat = trackMat(new THREE.MeshLambertMaterial({ map: activeFloorPlanTex }));
+  const coalDarkMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x111317 }));
 
   const tf = (id: CoreStationId, fallbackX: number, fallbackY: number, fallbackZ: number, fallbackRot = 0) => {
     const t = coreTransforms?.[id];
@@ -1104,7 +1104,7 @@ export function buildAllShopStations(
         _tmpStationBox.setFromObject(child);
         _tmpStationBox.getSize(_tmpStationSize);
         const maxDim = Math.max(_tmpStationSize.x, _tmpStationSize.y, _tmpStationSize.z);
-        child.castShadow = maxDim >= 0.35;
+        child.castShadow = !child.userData.isSpinning && maxDim >= 0.65;
         child.receiveShadow = true;
       }
     });

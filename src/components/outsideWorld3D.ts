@@ -241,6 +241,7 @@ export function buildOutsideWorld(
   initialQuality: TextureQuality = 256,
   initialTownNpcs?: GeneratedNpc[]
 ): {
+  outsideGroup: THREE.Group;
   walkingNpcs: WalkingNpcActor[];
   storeHitbox: THREE.Mesh;
   furnitureShopHitbox: THREE.Mesh;
@@ -273,8 +274,11 @@ export function buildOutsideWorld(
   const aabbObstacles: AabbObstacle[] = [];
   const circleObstacles: CircleObstacle[] = [];
 
+  const outsideGroup = new THREE.Group();
+  scene.add(outsideGroup);
+
   const staticTownGroup = new THREE.Group();
-  scene.add(staticTownGroup);
+  outsideGroup.add(staticTownGroup);
 
   // 1. Twilight Sky Dome & Larger Guild District Ground
   let activeSkyTex = createSkyDomeTexture(initialQuality);
@@ -283,36 +287,34 @@ export function buildOutsideWorld(
   skyDome.updateMatrixWorld(true);
   skyDome.matrixAutoUpdate = false;
   skyDome.matrixWorldAutoUpdate = false;
-  scene.add(skyDome);
+  outsideGroup.add(skyDome);
 
-  const meadowMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x18241a, roughness: 0.96, metalness: 0.0 }));
+  const meadowMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x18241a }));
   const meadow = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(170, 170)), meadowMat);
   meadow.rotation.x = -Math.PI / 2;
   meadow.position.set(0, -0.06, 18);
   meadow.receiveShadow = true;
-  scene.add(meadow);
+  outsideGroup.add(meadow);
 
   let activeCobbleMaps = createCobblePlazaTextures(maxAniso, initialQuality);
   const plazaMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       map: activeCobbleMaps.map,
       bumpMap: activeCobbleMaps.bumpMap,
       bumpScale: initialQuality >= 512 ? 0.04 : 0,
-      roughness: 0.88,
-      metalness: 0.06,
     })
   );
   const plaza = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(60, 52)), plazaMat);
   plaza.rotation.x = -Math.PI / 2;
   plaza.position.set(0, -0.02, 22);
   plaza.receiveShadow = true;
-  scene.add(plaza);
+  outsideGroup.add(plaza);
 
   // 2. Smithy Exterior Roofs (Base + Lv 1 East Wing + Lv 2 West/North Wings)
-  const roofMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x2a2d3a, roughness: 0.84, metalness: 0.1 }));
-  const roofAccentMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.82, metalness: 0.12 }));
-  const plasterMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x8f826c, roughness: 0.9, metalness: 0.02 }));
-  const slateMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.86, metalness: 0.14 }));
+  const roofMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x2a2d3a }));
+  const roofAccentMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x1e293b }));
+  const plasterMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x8f826c }));
+  const slateMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x334155 }));
 
   const roofSlopeL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.6, 0.25, 10.6)), roofMat);
   roofSlopeL.position.set(-2.45, 5.45, 0);
@@ -329,7 +331,7 @@ export function buildOutsideWorld(
   eastRoofDeck.position.set(7.65, 5.15, 0);
   eastRoofDeck.rotation.z = -0.32;
   eastWingRoof.add(eastRoofDeck);
-  scene.add(eastWingRoof);
+  outsideGroup.add(eastWingRoof);
 
   const westNorthWingRoof = new THREE.Group();
   const westRoofDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.4, 0.26, 15.2)), roofAccentMat);
@@ -339,11 +341,11 @@ export function buildOutsideWorld(
   northRoofDeck.position.set(0, 5.2, -7.2);
   northRoofDeck.rotation.x = 0.3;
   westNorthWingRoof.add(westRoofDeck, northRoofDeck);
-  scene.add(westNorthWingRoof);
+  outsideGroup.add(westNorthWingRoof);
 
   // Hanging Smithy Sign
   let activeSignTex = createSignTexture('EMBER & ANVIL', 'Master Smithy', maxAniso, '#2B1B10', initialQuality);
-  const signBoardMat = trackMat(new THREE.MeshStandardMaterial({ map: activeSignTex, roughness: 0.72 }));
+  const signBoardMat = trackMat(new THREE.MeshLambertMaterial({ map: activeSignTex }));
   const signPost = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 3.1, 0.14)), mats.timberMat);
   signPost.position.set(-2.55, 1.55, 5.4);
   const signArm = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.1, 0.08, 0.08)), mats.ironMat);
@@ -351,7 +353,7 @@ export function buildOutsideWorld(
   const signBoard = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.1, 0.44, 0.06)), signBoardMat);
   signBoard.position.set(-2.05, 2.62, 5.4);
   staticTownGroup.add(signPost, signArm);
-  scene.add(signBoard);
+  outsideGroup.add(signBoard);
 
   // 3. Central Octagonal Stone Fountain + Water Spout (x=0, z=15.0)
   const fountainGroup = new THREE.Group();
@@ -377,7 +379,7 @@ export function buildOutsideWorld(
   fFinial.position.y = 2.65;
   fFinial.userData.isSpinning = true;
   fountainGroup.add(fountainStone, fWater, fFinial);
-  scene.add(fountainGroup);
+  outsideGroup.add(fountainGroup);
   circleObstacles.push({ x: 0, z: 15.0, r: 2.35 });
 
   const dropCount = 24;
@@ -385,7 +387,7 @@ export function buildOutsideWorld(
   const dropMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xbae6fd }));
   const dropInst = new THREE.InstancedMesh(dropGeo, dropMat, dropCount);
   dropInst.frustumCulled = false;
-  scene.add(dropInst);
+  outsideGroup.add(dropInst);
 
   // 4. OUTSIDE STORE: "Alder's Guild Emporium" (x = -10.8, z = 14.2)
   const storeGroup = new THREE.Group();
@@ -393,9 +395,9 @@ export function buildOutsideWorld(
   storeGroup.rotation.y = Math.PI / 2;
 
   let activeAwningTex = createAwningTexture('#881337', maxAniso, initialQuality);
-  const awningMat = trackMat(new THREE.MeshStandardMaterial({ map: activeAwningTex, roughness: 0.85, side: THREE.DoubleSide }));
+  const awningMat = trackMat(new THREE.MeshLambertMaterial({ map: activeAwningTex, side: THREE.DoubleSide }));
   let activeStoreSignTex = createSignTexture("ALDER'S EMPORIUM", 'Ores & Forged Gear', maxAniso, '#2B1B10', initialQuality);
-  const storeSignMat = trackMat(new THREE.MeshStandardMaterial({ map: activeStoreSignTex, roughness: 0.72 }));
+  const storeSignMat = trackMat(new THREE.MeshLambertMaterial({ map: activeStoreSignTex }));
 
   const stallDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.4, 0.14, 2.8)), mats.timberMat);
   stallDeck.position.y = 0.07;
@@ -486,7 +488,7 @@ export function buildOutsideWorld(
   storeHitbox.position.set(0, 1.4, 0.2);
   storeHitbox.userData = { interactId: 'outside_store' };
   storeGroup.add(storeHitbox);
-  scene.add(storeGroup);
+  outsideGroup.add(storeGroup);
   townAabbObstacles.push({ minX: -12.7, maxX: -8.9, minZ: 11.8, maxZ: 16.6 });
 
   // 5. NEW TOWN SHOP: "BORIN'S JOINERY & WORKSHOP OUTFITTER" (Workstations & Furniture, x=11.4, z=13.8)
@@ -495,9 +497,9 @@ export function buildOutsideWorld(
   furnShopGroup.rotation.y = -Math.PI / 2;
 
   let activeFurnAwningTex = createAwningTexture('#14532D', maxAniso, initialQuality);
-  const furnAwningMat = trackMat(new THREE.MeshStandardMaterial({ map: activeFurnAwningTex, roughness: 0.84, side: THREE.DoubleSide }));
+  const furnAwningMat = trackMat(new THREE.MeshLambertMaterial({ map: activeFurnAwningTex, side: THREE.DoubleSide }));
   let activeFurnSignTex = createSignTexture("BORIN'S JOINERY", 'Shelves & Workstations', maxAniso, '#17251A', initialQuality);
-  const furnSignMat = trackMat(new THREE.MeshStandardMaterial({ map: activeFurnSignTex, roughness: 0.72 }));
+  const furnSignMat = trackMat(new THREE.MeshLambertMaterial({ map: activeFurnSignTex }));
 
   const fWorkshopBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.6, 3.1, 4.0)), plasterMat);
   fWorkshopBody.position.set(0, 1.55, -0.8);
@@ -563,7 +565,7 @@ export function buildOutsideWorld(
     carpenterRig.group,
     furnitureShopHitbox
   );
-  scene.add(furnShopGroup);
+  outsideGroup.add(furnShopGroup);
   townAabbObstacles.push({ minX: 8.6, maxX: 14.3, minZ: 10.6, maxZ: 17.0 });
 
   // 6. NEW TOWN BUILDING: "CRIMSON BANNER RECRUITMENT HALL" (Hire Workers, x = -12.6, z = 26.8)
@@ -572,7 +574,7 @@ export function buildOutsideWorld(
   recruitGroup.rotation.y = Math.PI / 2;
 
   let activeRecSignTex = createSignTexture('GUILD RECRUITMENT', 'Hire Smiths & Hunters', maxAniso, '#3B0D14', initialQuality);
-  const recSignMat = trackMat(new THREE.MeshStandardMaterial({ map: activeRecSignTex, roughness: 0.72 }));
+  const recSignMat = trackMat(new THREE.MeshLambertMaterial({ map: activeRecSignTex }));
 
   const rStoneBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.2, 2.0, 5.2)), mats.stoneTrimMat);
   rStoneBase.position.set(0, 1.0, -0.4);
@@ -621,7 +623,7 @@ export function buildOutsideWorld(
   recruitShopHitbox.userData = { interactId: 'recruit_shop' };
 
   recruitGroup.add(rStoneBase, rUpper, rRoof, rDesk, rSign, quartermasterRig.group, recruitShopHitbox);
-  scene.add(recruitGroup);
+  outsideGroup.add(recruitGroup);
   townAabbObstacles.push({ minX: -16.2, maxX: -8.9, minZ: 22.8, maxZ: 30.8 });
 
   // 6B. WAYFARER'S BIOME TRAVEL GATE & OUTPOST (x = 7.6, z = 33.5)
@@ -630,7 +632,7 @@ export function buildOutsideWorld(
   biomeGateGroup.rotation.y = -Math.PI * 0.72;
 
   let activePortalSignTex = createSignTexture('BIOME TRAVEL GATE', '16 Realms & Raids', maxAniso, '#0F1B2E', initialQuality);
-  const portalSignMat = trackMat(new THREE.MeshStandardMaterial({ map: activePortalSignTex, roughness: 0.68 }));
+  const portalSignMat = trackMat(new THREE.MeshLambertMaterial({ map: activePortalSignTex }));
   const portalGlowMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x0ea5e9,
@@ -727,13 +729,17 @@ export function buildOutsideWorld(
       (c as THREE.Mesh).isMesh &&
       c !== biomeTravelHitbox &&
       c !== portalVeil &&
+      c !== portalCrystal &&
+      c !== mapScroll &&
+      c !== beaconOrb &&
+      !c.userData.isSpinning &&
       c.parent !== wayfarerRig.group
     ) {
       c.castShadow = true;
       c.receiveShadow = true;
     }
   });
-  scene.add(biomeGateGroup);
+  outsideGroup.add(biomeGateGroup);
   townAabbObstacles.push({ minX: 5.7, maxX: 9.5, minZ: 31.8, maxZ: 35.2 });
 
   // 7. ADDITIONAL TOWN BUILDINGS (Tavern, Arcanum Observatory, Assay Office, Stables, Foundry Yard)
@@ -756,7 +762,7 @@ export function buildOutsideWorld(
     tavern.add(win);
   });
   tavern.add(tavStone, tavUpper, tavRoof, tavDoor);
-  scene.add(tavern);
+  outsideGroup.add(tavern);
   townAabbObstacles.push({ minX: 11.8, maxX: 17.8, minZ: 22.7, maxZ: 30.3 });
 
   // Arcanum Crystal Observatory (x = -20.5, z = 6.5)
@@ -770,7 +776,7 @@ export function buildOutsideWorld(
   obsCrystal.position.y = 9.0;
   obsCrystal.userData.isSpinning = true;
   observatory.add(obsBase, obsDome, obsCrystal);
-  scene.add(observatory);
+  outsideGroup.add(observatory);
   circleObstacles.push({ x: -20.5, z: 6.5, r: 3.7 });
 
   // Miner's Assay Office (x = 20.5, z = 5.5)
@@ -784,7 +790,7 @@ export function buildOutsideWorld(
   const oreHeap = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.95, 1)), mats.stoneTrimMat);
   oreHeap.position.set(-3.1, 0.5, 1.2);
   assayHouse.add(assayBody, assayRoof, oreHeap);
-  scene.add(assayHouse);
+  outsideGroup.add(assayHouse);
   townAabbObstacles.push({ minX: 17.2, maxX: 23.5, minZ: 2.8, maxZ: 8.2 });
 
   // Caravan Stables (x = -20.5, z = 19.5)
@@ -796,7 +802,7 @@ export function buildOutsideWorld(
   stRoof.rotation.y = Math.PI / 4;
   stRoof.position.y = 3.9;
   stables.add(stBarn, stRoof);
-  scene.add(stables);
+  outsideGroup.add(stables);
   townAabbObstacles.push({ minX: -23.6, maxX: -17.4, minZ: 16.0, maxZ: 23.0 });
 
   // Outdoor Guild Foundry Yard (x = 20.5, z = 19.5)
@@ -810,7 +816,7 @@ export function buildOutsideWorld(
   const fStack = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.55, 0.72, 6.2, 8)), mats.ironMat);
   fStack.position.set(1.6, 3.1, -1.5);
   foundryYard.add(fShed, fShedRoof, fStack);
-  scene.add(foundryYard);
+  outsideGroup.add(foundryYard);
   townAabbObstacles.push({ minX: 17.6, maxX: 23.4, minZ: 16.4, maxZ: 22.6 });
 
   // 8. CITADEL SOUTH GATEHOUSE & WAVING BANNERS (z = 38.5)
@@ -835,7 +841,7 @@ export function buildOutsideWorld(
     gateGroup.add(banner);
     banners.push(banner);
   });
-  scene.add(gateGroup);
+  outsideGroup.add(gateGroup);
 
   // 9. WROUGHT-IRON STREETLAMPS & CARGO WAGON
   const addStreetLamp = (x: number, z: number) => {
@@ -867,7 +873,7 @@ export function buildOutsideWorld(
   lampLight3.position.set(-4.4, 2.9, 31.5);
   const fountainGlow = new THREE.PointLight(0x38bdf8, 2.8, 12, 1.6);
   fountainGlow.position.set(0, 1.8, 15.0);
-  scene.add(lampLight1, lampLight2, lampLight3, fountainGlow);
+  outsideGroup.add(lampLight1, lampLight2, lampLight3, fountainGlow);
 
   // Cargo Wagon (x = 7.4, z = 7.8)
   const wagon = new THREE.Group();
@@ -889,13 +895,13 @@ export function buildOutsideWorld(
   const wCrate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.85, 0.7, 0.85)), mats.timberMat);
   wCrate.position.set(0, 1.32, -0.35);
   wagon.add(wBed, wCrate);
-  scene.add(wagon);
+  outsideGroup.add(wagon);
   circleObstacles.push({ x: 7.4, z: 7.8, r: 1.5 });
 
   // 10. PERIMETER TREES (Placed cleanly outside expansion zones!)
-  const barkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x3e2718, roughness: 0.94 }));
-  const leafMat1 = trackMat(new THREE.MeshStandardMaterial({ color: 0x1e4620, roughness: 0.86 }));
-  const leafMat2 = trackMat(new THREE.MeshStandardMaterial({ color: 0x265928, roughness: 0.84 }));
+  const barkMat = trackMat(new THREE.MeshLambertMaterial({ color: 0x3e2718 }));
+  const leafMat1 = trackMat(new THREE.MeshLambertMaterial({ color: 0x1e4620 }));
+  const leafMat2 = trackMat(new THREE.MeshLambertMaterial({ color: 0x265928 }));
 
   const treeCoords: Array<[number, number, number]> = [
     [-14.5, 5.8, 1.15],
@@ -928,7 +934,7 @@ export function buildOutsideWorld(
     c3.position.set(-0.6 * sc, 0.42 * sc, -0.35 * sc);
     canopy.add(c1, c2, c3);
     tree.add(trunk, canopy);
-    scene.add(tree);
+    outsideGroup.add(tree);
     tree.updateMatrixWorld(true);
     mergeAndFreezeStaticGroup(canopy, disposables, { keepRootDynamic: true });
     canopy.children.forEach((leafChild) => {
@@ -994,14 +1000,14 @@ export function buildOutsideWorld(
   const smokeMat = trackMat(new THREE.MeshBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.24 }));
   const smokeInst = new THREE.InstancedMesh(smokeGeo, smokeMat, smokeCount);
   smokeInst.frustumCulled = false;
-  scene.add(smokeInst);
+  outsideGroup.add(smokeInst);
 
   const fireflyCount = 42;
   const ffGeo = trackGeo(new THREE.SphereGeometry(0.04, 6, 6));
   const ffMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xfde047 }));
   const ffInst = new THREE.InstancedMesh(ffGeo, ffMat, fireflyCount);
   ffInst.frustumCulled = false;
-  scene.add(ffInst);
+  outsideGroup.add(ffInst);
 
   // 12. 8 WALKING TOWN NPCs across the Expanded Town Square
   const npcConfigs: Array<{ role: NpcRole; waypoints: Array<[number, number]>; speed: number }> = [
@@ -1064,7 +1070,7 @@ export function buildOutsideWorld(
     hitbox.userData = { interactId: `town_npc_${i}` };
     rig.group.add(hitbox);
 
-    scene.add(rig.group);
+    outsideGroup.add(rig.group);
 
     return {
       npcIndex: i,
@@ -1090,7 +1096,7 @@ export function buildOutsideWorld(
       const identityChanged = actor.data.id !== next.id || actor.data.name !== next.name;
       actor.data = next;
       if (identityChanged) {
-        scene.remove(actor.rig.group);
+        outsideGroup.remove(actor.rig.group);
         actor.rig.cleanup();
         const nextRig = buildShopCustomer3D(next.traits, next.role ?? npcConfigs[i].role, {
           deferFrames: 2,
@@ -1099,7 +1105,7 @@ export function buildOutsideWorld(
         nextRig.group.position.set(actor.x, 0, actor.z);
         nextRig.group.rotation.y = actor.yaw;
         nextRig.group.add(actor.hitbox);
-        scene.add(nextRig.group);
+        outsideGroup.add(nextRig.group);
         actor.rig = nextRig;
       }
     }
@@ -1147,6 +1153,7 @@ export function buildOutsideWorld(
   const setOutsideDetailVisible = (visible: boolean) => {
     if (outsideDetailVisible === visible) return;
     outsideDetailVisible = visible;
+    outsideGroup.visible = visible;
     const showParticles = visible && particlesEnabled;
     dropInst.visible = showParticles;
     smokeInst.visible = showParticles;
@@ -1167,7 +1174,7 @@ export function buildOutsideWorld(
     if (!outsideDetailVisible) return;
     worldFrame += 1;
 
-    if (particlesEnabled) {
+    if (particlesEnabled && worldFrame % 2 === 1) {
       for (let i = 0; i < dropCount; i++) {
         const t = (elapsed * 0.95 + i / dropCount) % 1;
         const angle = (i / dropCount) * Math.PI * 2 + elapsed * 0.35;
@@ -1208,23 +1215,21 @@ export function buildOutsideWorld(
       ffInst.instanceMatrix.needsUpdate = true;
     }
 
-    for (let i = 0; i < treeCanopies.length; i++) {
-      const tc = treeCanopies[i];
-      if (Math.hypot(playerX - tc.x, playerZ - tc.z) <= 28) {
-        tc.canopy.rotation.z = Math.sin(elapsed * 1.1 + i) * 0.03;
-        tc.canopy.updateMatrixWorld(true);
+    if (worldFrame % 2 === 1) {
+      for (let i = 0; i < treeCanopies.length; i++) {
+        const tc = treeCanopies[i];
+        if (Math.hypot(playerX - tc.x, playerZ - tc.z) <= 28) {
+          tc.canopy.rotation.z = Math.sin(elapsed * 1.1 + i) * 0.03;
+          tc.canopy.updateMatrixWorld(true);
+        }
       }
+      for (let i = 0; i < banners.length; i++) {
+        banners[i].rotation.x = Math.sin(elapsed * 2.2 + i) * 0.1;
+        banners[i].updateMatrixWorld(true);
+      }
+      signBoard.rotation.x = Math.sin(elapsed * 1.6) * 0.04;
+      signBoard.updateMatrixWorld(true);
     }
-    for (let i = 0; i < banners.length; i++) {
-      banners[i].rotation.x = Math.sin(elapsed * 2.2 + i) * 0.1;
-      banners[i].updateMatrixWorld(true);
-    }
-    signBoard.rotation.x = Math.sin(elapsed * 1.6) * 0.04;
-    signBoard.updateMatrixWorld(true);
-    fFinial.updateMatrixWorld(true);
-    sampleOrb.updateMatrixWorld(true);
-    portalCrystal.updateMatrixWorld(true);
-    obsCrystal.updateMatrixWorld(true);
 
     for (let i = 0; i < stationaryNpcs.length; i++) {
       const st = stationaryNpcs[i];
@@ -1254,6 +1259,7 @@ export function buildOutsideWorld(
         const actor = walkingNpcs[i];
         const distToPlayer = Math.hypot(playerX - actor.x, playerZ - actor.z);
         let animMode: 'idle' | 'walk' = 'idle';
+        let didMoveOrRotate = false;
 
         if (distToPlayer < 2.4) {
           const targetYaw = Math.atan2(playerX - actor.x, playerZ - actor.z);
@@ -1263,6 +1269,7 @@ export function buildOutsideWorld(
           actor.rig.group.rotation.y = actor.yaw;
           actor.rig.headPivot.rotation.y = THREE.MathUtils.clamp(diff * 0.4, -0.45, 0.45);
           animMode = 'idle';
+          didMoveOrRotate = true;
         } else {
           const [tx, tz] = actor.waypoints[actor.wpIndex];
           const dx = tx - actor.x;
@@ -1271,7 +1278,10 @@ export function buildOutsideWorld(
 
           if (dist < 0.32) {
             actor.waitTimer += delta;
-            actor.rig.headPivot.rotation.y = 0;
+            if (actor.rig.headPivot.rotation.y !== 0) {
+              actor.rig.headPivot.rotation.y = 0;
+              didMoveOrRotate = true;
+            }
             animMode = 'idle';
             if (actor.waitTimer > 1.4) {
               actor.waitTimer = 0;
@@ -1292,6 +1302,7 @@ export function buildOutsideWorld(
             actor.walkPhase += delta * actor.speed * 4.8;
             actor.rig.headPivot.rotation.y = THREE.MathUtils.clamp(diff * 0.3, -0.3, 0.3);
             animMode = 'walk';
+            didMoveOrRotate = true;
           }
         }
 
@@ -1308,11 +1319,15 @@ export function buildOutsideWorld(
         }
 
         walkerPoseDeltas[i] += delta;
+        let didUpdateRig = false;
         if (distToPlayer <= 16 || (worldFrame + i) % 3 === 0) {
           actor.rig.update(animMode, elapsed, walkerPoseDeltas[i], actor.walkPhase);
           walkerPoseDeltas[i] = 0;
+          didUpdateRig = true;
         }
-        actor.rig.group.updateMatrixWorld(true);
+        if (didMoveOrRotate || didUpdateRig) {
+          actor.rig.group.updateMatrixWorld(true);
+        }
       }
     }
   };
@@ -1386,6 +1401,7 @@ export function buildOutsideWorld(
   };
 
   return {
+    outsideGroup,
     walkingNpcs,
     storeHitbox,
     furnitureShopHitbox,

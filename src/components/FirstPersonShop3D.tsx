@@ -262,7 +262,7 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
   castShadows = true,
   showWanderingNpcs = true,
   showParticles = true,
-  enableBloom = true,
+  enableBloom = false,
   shopExpansionLevel = 0,
   coreStationTransforms = DEFAULT_CORE_STATION_TRANSFORMS,
   shopFurniture = [],
@@ -502,8 +502,9 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
     };
     camera.position.set(playerState.x, playerState.y, playerState.z);
 
+    const initialBloom = !isSoftwareGl && enableBloomRef.current;
     const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
+      antialias: !isSoftwareGl && !initialBloom,
       powerPreference: 'high-performance',
     });
     renderer.setSize(width, height);
@@ -528,32 +529,57 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
     roomEnv.dispose();
     pmrem.dispose();
 
-    const hemi = new THREE.HemisphereLight(0x94a3b8, 0x291d16, 0.8);
+    const hemi = new THREE.HemisphereLight(0x94a3b8, 0x291d16, 0.86);
     scene.add(hemi);
 
     const keyLight = new THREE.DirectionalLight(0xffddb4, 1.5);
     keyLight.position.set(8, 14, 12);
     keyLight.castShadow = !isSoftwareGl && castShadowsRef.current;
     keyLight.shadow.mapSize.set(1024, 1024);
-    keyLight.shadow.camera.left = -16;
-    keyLight.shadow.camera.right = 16;
-    keyLight.shadow.camera.top = 22;
-    keyLight.shadow.camera.bottom = -12;
     keyLight.shadow.camera.near = 1;
     keyLight.shadow.camera.far = 45;
-    keyLight.shadow.camera.updateProjectionMatrix();
     keyLight.shadow.bias = -0.0005;
     keyLight.shadow.normalBias = 0.02;
+    let lastShadowZone: 'inside' | 'outside' | null = null;
+    const syncKeyLightShadowFrustum = (zone: 'inside' | 'outside', expLevel: 0 | 1 | 2) => {
+      if (zone === 'inside') {
+        if (expLevel === 0) {
+          keyLight.shadow.camera.left = -7;
+          keyLight.shadow.camera.right = 7;
+          keyLight.shadow.camera.top = 7;
+          keyLight.shadow.camera.bottom = -7;
+        } else if (expLevel === 1) {
+          keyLight.shadow.camera.left = -8;
+          keyLight.shadow.camera.right = 12;
+          keyLight.shadow.camera.top = 8;
+          keyLight.shadow.camera.bottom = -8;
+        } else {
+          keyLight.shadow.camera.left = -12;
+          keyLight.shadow.camera.right = 12;
+          keyLight.shadow.camera.top = 12;
+          keyLight.shadow.camera.bottom = -10;
+        }
+      } else {
+        keyLight.shadow.camera.left = -16;
+        keyLight.shadow.camera.right = 16;
+        keyLight.shadow.camera.top = 22;
+        keyLight.shadow.camera.bottom = -12;
+      }
+      keyLight.shadow.camera.updateProjectionMatrix();
+      lastShadowZone = zone;
+      shadowDirty = true;
+    };
+    syncKeyLightShadowFrustum('inside', shopExpansionLevelRef.current);
     keyLight.updateMatrixWorld(true);
     keyLight.matrixAutoUpdate = false;
     keyLight.matrixWorldAutoUpdate = false;
     scene.add(keyLight);
 
-    const hearthLight = new THREE.PointLight(0xff6b1a, 4.5, 11, 1.5);
+    const hearthLight = new THREE.PointLight(0xff6b1a, 4.5, 12, 1.5);
     hearthLight.position.set(-3.1, 1.5, -1.2);
     scene.add(hearthLight);
 
-    const chandelierLight = new THREE.PointLight(0xfbbf24, 2.5, 12, 1.55);
+    const chandelierLight = new THREE.PointLight(0xfbbf24, 2.85, 16, 1.45);
     chandelierLight.position.set(0, 3.6, 0.5);
     chandelierLight.updateMatrixWorld(true);
     chandelierLight.matrixAutoUpdate = false;
@@ -619,21 +645,36 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
 
     outside.setParticlesVisible(showParticlesRef.current);
 
-    const composer = !isSoftwareGl ? new EffectComposer(renderer) : null;
-    const renderPass = composer ? new RenderPass(scene, camera) : null;
-    const bloomPass = composer
-      ? new UnrealBloomPass(new THREE.Vector2(width, height), 0.28, 0.35, 0.92)
-      : null;
-    const outputPass = composer ? new OutputPass() : null;
-    if (composer && renderPass && bloomPass && outputPass) {
+    let composer: EffectComposer | null = null;
+    let renderPass: RenderPass | null = null;
+    let bloomPass: UnrealBloomPass | null = null;
+    let outputPass: OutputPass | null = null;
+
+    const ensureBloomComposer = () => {
+      if (isSoftwareGl || composer || !container) return;
+      const cw = Math.max(300, container.clientWidth);
+      const ch = Math.max(260, container.clientHeight);
+      composer = new EffectComposer(renderer);
+      composer.setSize(cw, ch);
+      renderPass = new RenderPass(scene, camera);
+      bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(Math.max(1, Math.floor(cw / 2)), Math.max(1, Math.floor(ch / 2))),
+        0.28,
+        0.35,
+        0.92
+      );
+      outputPass = new OutputPass();
       composer.addPass(renderPass);
       composer.addPass(bloomPass);
       composer.addPass(outputPass);
-    }
+    };
 
     const applyBloomVisualState = (enabled: boolean) => {
       env.mats.emberMat.emissiveIntensity = enabled ? 2.3 : 0.45;
       env.mats.crystalMat.emissiveIntensity = enabled ? 1.25 : 0.35;
+      if (enabled && !isSoftwareGl) {
+        ensureBloomComposer();
+      }
       if (bloomPass) {
         bloomPass.enabled = enabled;
       }
@@ -645,6 +686,7 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
     setExpansionLevelFnRef.current = (level) => {
       env.setExpansionLevel(level);
       outside.setExpansionLevel(level);
+      syncKeyLightShadowFrustum(lastShadowZone ?? 'inside', level);
       shadowDirty = true;
     };
 
@@ -701,10 +743,24 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
       baseHitboxes.push(actor.hitbox);
     });
 
-    const baseSpinningObjects: THREE.Object3D[] = [];
+    const isDescendantOf = (obj: THREE.Object3D, ancestor: THREE.Object3D): boolean => {
+      let cur: THREE.Object3D | null = obj;
+      while (cur) {
+        if (cur === ancestor) return true;
+        cur = cur.parent;
+      }
+      return false;
+    };
+
+    const indoorSpinningObjects: THREE.Object3D[] = [];
+    const outdoorSpinningObjects: THREE.Object3D[] = [];
     scene.traverse((obj) => {
       if (obj.userData.isSpinning) {
-        baseSpinningObjects.push(obj);
+        if (isDescendantOf(obj, outside.outsideGroup)) {
+          outdoorSpinningObjects.push(obj);
+        } else {
+          indoorSpinningObjects.push(obj);
+        }
       }
     });
 
@@ -740,7 +796,7 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
             _tmpPropBox.setFromObject(child);
             _tmpPropBox.getSize(_tmpPropSize);
             const maxDim = Math.max(_tmpPropSize.x, _tmpPropSize.y, _tmpPropSize.z);
-            child.castShadow = maxDim >= 0.35;
+            child.castShadow = !child.userData.isSpinning && maxDim >= 0.65;
             child.receiveShadow = true;
           }
           if (child.userData.isSpinning) {
@@ -807,6 +863,7 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
 
     // Articulated Visiting Customer
     let activeCustomerRig: ShopCustomerRig | null = null;
+    let lastInteriorPropsVisible = true;
     const mountCustomer = (traits: NpcTraits) => {
       if (!counterGroupRef) return;
       if (activeCustomerRig) {
@@ -820,6 +877,7 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
       });
       rig.group.position.set(0.05, 0, 1.12);
       rig.group.rotation.y = Math.PI;
+      rig.group.visible = lastInteriorPropsVisible;
       rig.triggerGesture?.('greet');
       counterGroupRef.add(rig.group);
       rig.group.updateMatrixWorld(true);
@@ -947,6 +1005,7 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
     coreStationMap.get('forge_anvil')?.add(anvilPickupPivot);
     let anvilPickupDisposables: Array<{ dispose: () => void }> = [];
     let anvilPickupBuildRev = 0;
+    let hasAnvilPickupGear = false;
 
     const rebuildAnvilPickup = (gear: VaultGearItem | null) => {
       const rev = ++anvilPickupBuildRev;
@@ -956,6 +1015,7 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
         anvilPickupPivot.remove(anvilPickupPivot.children[0]);
       }
       if (!gear) {
+        hasAnvilPickupGear = false;
         anvilPickupPivot.visible = false;
         anvilPickupPivot.updateMatrixWorld(true);
         return;
@@ -983,8 +1043,14 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
         } else {
           mesh.scale.setScalar(1.08);
         }
+        mesh.traverse((child) => {
+          if ((child as THREE.Mesh).isMesh) {
+            child.castShadow = false;
+          }
+        });
         anvilPickupPivot.add(mesh);
-        anvilPickupPivot.visible = true;
+        hasAnvilPickupGear = true;
+        anvilPickupPivot.visible = lastInteriorPropsVisible;
         anvilPickupPivot.updateMatrixWorld(true);
         shadowDirty = true;
       };
@@ -1022,7 +1088,7 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
 
     setParticlesVisibleFnRef.current = (enabled) => {
       outside.setParticlesVisible(enabled);
-      sparkMesh.visible = enabled && lastIndoorLightsVisible;
+      sparkMesh.visible = enabled && lastIndoorLightsVisible && lastInteriorPropsVisible;
       wakeRenderRef.current?.();
     };
 
@@ -1587,7 +1653,7 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
       renderer.setSize(w, h);
       if (composer) {
         composer.setSize(w, h);
-        bloomPass?.resolution.set(w, h);
+        bloomPass?.resolution.set(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
       }
     };
     window.addEventListener('resize', onResize);
@@ -1623,6 +1689,7 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
     let lastCenterScan = 0;
     let outsideFrameTick = 0;
     let outsideAccumDelta = 0;
+    let customerIdleAccum = 0;
     let lastOutsideVisible = true;
     let lastIndoorLightsVisible = true;
     let fpsFrames = 0;
@@ -1949,11 +2016,32 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
         }
       }
 
-      const showOutside = !(wasInsideShop && playerState.z < 1.8);
+      const showOutside = !(wasInsideShop && playerState.z < 3.6 && _forward.z < 0.25);
       const justEnabledOutside = showOutside && !lastOutsideVisible;
       if (showOutside !== lastOutsideVisible) {
         lastOutsideVisible = showOutside;
         outside.setOutsideDetailVisible(showOutside);
+        env.setExteriorLotsVisible(showOutside);
+      }
+
+      const showInteriorProps = !(!wasInsideShop && playerState.z > 6.5);
+      if (showInteriorProps !== lastInteriorPropsVisible) {
+        lastInteriorPropsVisible = showInteriorProps;
+        furnitureRoot.visible = showInteriorProps;
+        coreStationMap.forEach((grp) => {
+          grp.visible = showInteriorProps;
+        });
+        if (activeCustomerRig) {
+          activeCustomerRig.group.visible = showInteriorProps;
+        }
+        anvilPickupPivot.visible = showInteriorProps && hasAnvilPickupGear;
+        sparkMesh.visible = showInteriorProps && lastIndoorLightsVisible && showParticlesRef.current;
+      }
+
+      const targetShadowZone: 'inside' | 'outside' =
+        wasInsideShop && playerState.z < 3.6 ? 'inside' : 'outside';
+      if (targetShadowZone !== lastShadowZone) {
+        syncKeyLightShadowFrustum(targetShadowZone, shopExpansionLevelRef.current);
       }
 
       const showIndoorLights = wasInsideShop || playerState.z <= 6.5;
@@ -1961,10 +2049,7 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
         lastIndoorLightsVisible = showIndoorLights;
         hearthLight.visible = showIndoorLights;
         chandelierLight.visible = showIndoorLights;
-        for (let i = 0; i < env.torches.length; i++) {
-          env.torches[i].visible = showIndoorLights;
-        }
-        sparkMesh.visible = showIndoorLights && showParticlesRef.current;
+        sparkMesh.visible = showIndoorLights && showInteriorProps && showParticlesRef.current;
       }
 
       const forgeTf = coreTransformsRef.current.forge_anvil;
@@ -1972,32 +2057,33 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
         const activeBoost = furnaceActiveRef.current ? 1.85 : 0;
         hearthLight.intensity =
           4.2 + activeBoost + Math.sin(elapsed * 7.5) * 0.65 + Math.cos(elapsed * 13) * 0.25;
-        chandelierLight.intensity = 2.35 + Math.sin(elapsed * 4.2) * 0.2;
-        for (let i = 0; i < env.torches.length; i++) {
-          env.torches[i].intensity = 1.75 + Math.sin(elapsed * 8.2 + i * 1.9) * 0.28;
-        }
+        chandelierLight.intensity = 2.75 + Math.sin(elapsed * 4.2) * 0.2;
       }
 
-      if (activeCustomerRig) {
-        const cnt = coreTransformsRef.current.shop_counter;
-        const dx = playerState.x - (cnt.x + 0.05);
-        const dz = cnt.z + 1.12 - playerState.z;
-        const desiredHeadYaw = THREE.MathUtils.clamp(Math.atan2(-dx, Math.max(0.4, dz)), -0.6, 0.6);
-        const desiredHeadPitch = THREE.MathUtils.clamp((1.55 - playerState.y) * 0.25, -0.22, 0.22);
-        activeCustomerRig.headPivot.rotation.y = THREE.MathUtils.damp(
-          activeCustomerRig.headPivot.rotation.y,
-          desiredHeadYaw,
-          6,
-          delta
-        );
-        activeCustomerRig.headPivot.rotation.x = THREE.MathUtils.damp(
-          activeCustomerRig.headPivot.rotation.x,
-          desiredHeadPitch,
-          6,
-          delta
-        );
-        activeCustomerRig.update('idle', elapsed, delta);
-        activeCustomerRig.group.updateMatrixWorld(true);
+      if (activeCustomerRig && showInteriorProps) {
+        customerIdleAccum += delta;
+        if (renderFrameCounter % 2 === 0) {
+          const cnt = coreTransformsRef.current.shop_counter;
+          const dx = playerState.x - (cnt.x + 0.05);
+          const dz = cnt.z + 1.12 - playerState.z;
+          const desiredHeadYaw = THREE.MathUtils.clamp(Math.atan2(-dx, Math.max(0.4, dz)), -0.6, 0.6);
+          const desiredHeadPitch = THREE.MathUtils.clamp((1.55 - playerState.y) * 0.25, -0.22, 0.22);
+          activeCustomerRig.headPivot.rotation.y = THREE.MathUtils.damp(
+            activeCustomerRig.headPivot.rotation.y,
+            desiredHeadYaw,
+            6,
+            customerIdleAccum
+          );
+          activeCustomerRig.headPivot.rotation.x = THREE.MathUtils.damp(
+            activeCustomerRig.headPivot.rotation.x,
+            desiredHeadPitch,
+            6,
+            customerIdleAccum
+          );
+          activeCustomerRig.update('idle', elapsed, customerIdleAccum);
+          activeCustomerRig.group.updateMatrixWorld(true);
+          customerIdleAccum = 0;
+        }
       }
 
       if (showOutside) {
@@ -2008,22 +2094,29 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
           outside.update(elapsed, outsideAccumDelta, playerState.x, playerState.z);
           outsideAccumDelta = 0;
         }
+        for (let i = 0; i < outdoorSpinningObjects.length; i++) {
+          const obj = outdoorSpinningObjects[i];
+          obj.rotation.y += delta * 1.1;
+          obj.updateMatrixWorld(true);
+        }
       } else {
         outsideAccumDelta = 0;
       }
 
-      for (let i = 0; i < baseSpinningObjects.length; i++) {
-        const obj = baseSpinningObjects[i];
-        obj.rotation.y += delta * 1.1;
-        obj.updateMatrixWorld(true);
-      }
-      for (let i = 0; i < furnitureSpinningObjects.length; i++) {
-        const obj = furnitureSpinningObjects[i];
-        obj.rotation.y += delta * 1.1;
-        obj.updateMatrixWorld(true);
+      if (showInteriorProps) {
+        for (let i = 0; i < indoorSpinningObjects.length; i++) {
+          const obj = indoorSpinningObjects[i];
+          obj.rotation.y += delta * 1.1;
+          obj.updateMatrixWorld(true);
+        }
+        for (let i = 0; i < furnitureSpinningObjects.length; i++) {
+          const obj = furnitureSpinningObjects[i];
+          obj.rotation.y += delta * 1.1;
+          obj.updateMatrixWorld(true);
+        }
       }
 
-      if (showIndoorLights && showParticlesRef.current) {
+      if (showIndoorLights && showInteriorProps && showParticlesRef.current && renderFrameCounter % 2 === 0) {
         const sparkRate = furnaceActiveRef.current ? 1.45 : 1.0;
         for (let i = 0; i < sparkCount; i++) {
           const s = sparkSeeds[i];
@@ -2048,7 +2141,7 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
       }
 
       renderFrameCounter += 1;
-      if (renderer.shadowMap.enabled && (shadowDirty || renderFrameCounter % 3 === 0)) {
+      if (renderer.shadowMap.enabled && shadowDirty) {
         renderer.shadowMap.needsUpdate = true;
         shadowDirty = false;
       }
@@ -2144,7 +2237,7 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
             zone:
               !wasInsideShop && playerState.z > 6.5
                 ? 'outside'
-                : wasInsideShop && playerState.z < 1.8
+                : wasInsideShop && playerState.z < 3.6 && _forward.z < 0.25
                 ? 'inside'
                 : 'doorway',
           });

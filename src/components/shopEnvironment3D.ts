@@ -2,16 +2,16 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export interface ShopEnvironmentMaterials {
-  timberMat: THREE.MeshStandardMaterial;
-  stoneTrimMat: THREE.MeshStandardMaterial;
+  timberMat: THREE.MeshLambertMaterial;
+  stoneTrimMat: THREE.MeshLambertMaterial;
   ironMat: THREE.MeshStandardMaterial;
   steelMat: THREE.MeshStandardMaterial;
   brassMat: THREE.MeshStandardMaterial;
   emberMat: THREE.MeshStandardMaterial;
-  parchmentMat: THREE.MeshStandardMaterial;
-  velvetMat: THREE.MeshStandardMaterial;
+  parchmentMat: THREE.MeshLambertMaterial;
+  velvetMat: THREE.MeshLambertMaterial;
   crystalMat: THREE.MeshStandardMaterial;
-  leatherMat: THREE.MeshStandardMaterial;
+  leatherMat: THREE.MeshLambertMaterial;
 }
 
 export type TextureQuality = 256 | 512 | 1024;
@@ -24,7 +24,6 @@ function seededRand(seed: number): number {
 function createFlagstoneTextures(maxAniso: number, quality: TextureQuality) {
   const size = quality;
   const enableBump = quality >= 512;
-  const enableRough = quality >= 1024;
   const albedo = document.createElement('canvas');
   albedo.width = size;
   albedo.height = size;
@@ -37,22 +36,11 @@ function createFlagstoneTextures(maxAniso: number, quality: TextureQuality) {
   }
   const bCtx = bump ? bump.getContext('2d') : null;
 
-  const rough = enableRough ? document.createElement('canvas') : null;
-  if (rough) {
-    rough.width = size;
-    rough.height = size;
-  }
-  const rCtx = rough ? rough.getContext('2d') : null;
-
   ctx.fillStyle = '#0D1017';
   ctx.fillRect(0, 0, size, size);
   if (bCtx) {
     bCtx.fillStyle = '#181818';
     bCtx.fillRect(0, 0, size, size);
-  }
-  if (rCtx) {
-    rCtx.fillStyle = '#F0F0F0';
-    rCtx.fillRect(0, 0, size, size);
   }
 
   const rows = 8;
@@ -107,14 +95,6 @@ function createFlagstoneTextures(maxAniso: number, quality: TextureQuality) {
         bCtx.roundRect(x + scale, y + scale, Math.max(2, w - 2 * scale), Math.max(2, h - 2 * scale), Math.max(1.5, 6 * scale));
         bCtx.fill();
       }
-
-      if (rCtx) {
-        const rv = 155 + Math.floor(seededRand(s + 4) * 55);
-        rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
-        rCtx.beginPath();
-        rCtx.roundRect(x + scale, y + scale, Math.max(2, w - 2 * scale), Math.max(2, h - 2 * scale), Math.max(1.5, 6 * scale));
-        rCtx.fill();
-      }
     }
   }
 
@@ -132,15 +112,7 @@ function createFlagstoneTextures(maxAniso: number, quality: TextureQuality) {
     bumpMap.anisotropy = maxAniso;
   }
 
-  let roughnessMap: THREE.CanvasTexture | null = null;
-  if (rough) {
-    roughnessMap = new THREE.CanvasTexture(rough);
-    roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
-    roughnessMap.repeat.set(3, 3);
-    roughnessMap.anisotropy = maxAniso;
-  }
-
-  return { map, bumpMap, roughnessMap };
+  return { map, bumpMap };
 }
 
 function createAshlarWallTextures(maxAniso: number, quality: TextureQuality) {
@@ -468,6 +440,7 @@ export function buildShopEnvironment(
   floorClickMesh: THREE.Mesh;
   setTextureQuality: (quality: TextureQuality) => void;
   setExpansionLevel: (level: 0 | 1 | 2) => void;
+  setExteriorLotsVisible: (visible: boolean) => void;
   cleanup: () => void;
 } {
   const disposables: Array<{ dispose: () => void }> = [];
@@ -485,38 +458,31 @@ export function buildShopEnvironment(
   let activeRugTex = createRunnerRugTexture(maxAniso, initialQuality);
 
   const floorMat = track(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       map: activeFloorMaps.map,
       bumpMap: activeFloorMaps.bumpMap,
       bumpScale: initialQuality === 1024 ? 0.035 : initialQuality === 512 ? 0.02 : 0,
-      roughnessMap: activeFloorMaps.roughnessMap,
-      roughness: 0.9,
-      metalness: 0.06,
     })
   );
   const wingFloorMat = track(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       map: activeFloorMaps.map,
       bumpMap: activeFloorMaps.bumpMap,
       bumpScale: initialQuality === 1024 ? 0.035 : initialQuality === 512 ? 0.02 : 0,
       color: 0xcbd5e1,
-      roughness: 0.88,
-      metalness: 0.06,
     })
   );
   const wallMat = track(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       map: activeWallMaps.map,
       bumpMap: activeWallMaps.bumpMap,
       bumpScale: initialQuality === 1024 ? 0.04 : initialQuality === 512 ? 0.025 : 0,
-      roughness: 0.88,
-      metalness: 0.05,
     })
   );
-  const timberMat = track(new THREE.MeshStandardMaterial({ map: activeWoodTex, roughness: 0.72, metalness: 0.06 }));
-  const darkWoodMat = track(new THREE.MeshStandardMaterial({ map: activeWoodTex, color: 0x8b6e56, roughness: 0.76, metalness: 0.05 }));
-  const ceilingMat = track(new THREE.MeshStandardMaterial({ map: activeWoodTex, color: 0x453224, roughness: 0.88 }));
-  const stoneTrimMat = track(new THREE.MeshStandardMaterial({ color: 0x3b404d, roughness: 0.82, metalness: 0.1 }));
+  const timberMat = track(new THREE.MeshLambertMaterial({ map: activeWoodTex }));
+  const darkWoodMat = track(new THREE.MeshLambertMaterial({ map: activeWoodTex, color: 0x8b6e56 }));
+  const ceilingMat = track(new THREE.MeshLambertMaterial({ map: activeWoodTex, color: 0x453224 }));
+  const stoneTrimMat = track(new THREE.MeshLambertMaterial({ color: 0x3b404d }));
   const ironMat = track(new THREE.MeshStandardMaterial({ color: 0x222730, roughness: 0.36, metalness: 0.88 }));
   const steelMat = track(new THREE.MeshStandardMaterial({ color: 0xbac6d2, roughness: 0.2, metalness: 0.94 }));
   const brassMat = track(new THREE.MeshStandardMaterial({ color: 0xe5a93c, roughness: 0.24, metalness: 0.9 }));
@@ -528,9 +494,9 @@ export function buildShopEnvironment(
       roughness: 0.38,
     })
   );
-  const parchmentMat = track(new THREE.MeshStandardMaterial({ color: 0xe8dcc4, roughness: 0.86, metalness: 0.0 }));
-  const velvetMat = track(new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.84, metalness: 0.04 }));
-  const leatherMat = track(new THREE.MeshStandardMaterial({ color: 0x452414, roughness: 0.82, metalness: 0.06 }));
+  const parchmentMat = track(new THREE.MeshLambertMaterial({ color: 0xe8dcc4 }));
+  const velvetMat = track(new THREE.MeshLambertMaterial({ color: 0x7f1d1d }));
+  const leatherMat = track(new THREE.MeshLambertMaterial({ color: 0x452414 }));
   const crystalMat = track(
     new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
@@ -540,20 +506,17 @@ export function buildShopEnvironment(
       metalness: 0.25,
     })
   );
-  const rugMat = track(new THREE.MeshStandardMaterial({ map: activeRugTex, roughness: 0.92, metalness: 0.02 }));
+  const rugMat = track(new THREE.MeshLambertMaterial({ map: activeRugTex }));
   const sootMat = track(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       color: 0x0b0c10,
-      roughness: 0.98,
       transparent: true,
       opacity: 0.55,
     })
   );
   const reservePlotMat = track(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       color: 0x1e2530,
-      roughness: 0.94,
-      metalness: 0.04,
     })
   );
 
@@ -608,12 +571,6 @@ export function buildShopEnvironment(
     flame.position.set(0, 0.18, 0.22);
     sc.add(plate, arm, cup, flame);
     parent.add(sc);
-
-    const torchLight = new THREE.PointLight(0xff7b29, 1.85, 6.5, 1.7);
-    const worldOffset = new THREE.Vector3(0, 0.22, 0.3).applyAxisAngle(new THREE.Vector3(0, 1, 0), rotY);
-    torchLight.position.set(x + worldOffset.x, y + worldOffset.y, z + worldOffset.z);
-    parent.add(torchLight);
-    torches.push(torchLight);
   };
 
   // ==================================================================
@@ -669,7 +626,6 @@ export function buildShopEnvironment(
   for (let bz = -3.6; bz <= 3.6; bz += 2.4) {
     const beam = new THREE.Mesh(track(new THREE.BoxGeometry(roomW - 0.2, 0.3, 0.28)), darkWoodMat);
     beam.position.set(0, roomH - 0.15, bz);
-    beam.castShadow = true;
     baseGroup.add(beam);
   }
 
@@ -954,24 +910,34 @@ export function buildShopEnvironment(
   mergeAndFreezeStaticGroup(eastWingNorthClosure, disposables);
   mergeAndFreezeStaticGroup(westNorthWingGroup, disposables);
 
+  let currentExpansionLevel: 0 | 1 | 2 = initialExpansionLevel;
+  let exteriorLotsVisible = true;
+  const applyVisibilityState = () => {
+    starterEastGroup.visible = currentExpansionLevel === 0;
+    starterWestGroup.visible = currentExpansionLevel < 2;
+    starterNorthGroup.visible = currentExpansionLevel < 2;
+
+    eastReserveGroup.visible = exteriorLotsVisible && currentExpansionLevel === 0;
+    westNorthReserveGroup.visible = exteriorLotsVisible && currentExpansionLevel < 2;
+
+    eastWingGroup.visible = currentExpansionLevel >= 1;
+    eastWingNorthClosure.visible = currentExpansionLevel === 1;
+    westNorthWingGroup.visible = currentExpansionLevel >= 2;
+  };
   const setExpansionLevel = (level: 0 | 1 | 2) => {
-    starterEastGroup.visible = level === 0;
-    starterWestGroup.visible = level < 2;
-    starterNorthGroup.visible = level < 2;
-
-    eastReserveGroup.visible = level === 0;
-    westNorthReserveGroup.visible = level < 2;
-
-    eastWingGroup.visible = level >= 1;
-    eastWingNorthClosure.visible = level === 1;
-    westNorthWingGroup.visible = level >= 2;
+    currentExpansionLevel = level;
+    applyVisibilityState();
+  };
+  const setExteriorLotsVisible = (visible: boolean) => {
+    if (exteriorLotsVisible === visible) return;
+    exteriorLotsVisible = visible;
+    applyVisibilityState();
   };
   setExpansionLevel(initialExpansionLevel);
 
   const disposeFloorMaps = () => {
     activeFloorMaps.map.dispose();
     activeFloorMaps.bumpMap?.dispose();
-    activeFloorMaps.roughnessMap?.dispose();
   };
   const disposeWallMaps = () => {
     activeWallMaps.map.dispose();
@@ -996,7 +962,6 @@ export function buildShopEnvironment(
     floorMat.map = activeFloorMaps.map;
     floorMat.bumpMap = activeFloorMaps.bumpMap;
     floorMat.bumpScale = floorBump;
-    floorMat.roughnessMap = activeFloorMaps.roughnessMap;
     floorMat.needsUpdate = true;
 
     wingFloorMat.map = activeFloorMaps.map;
@@ -1037,6 +1002,7 @@ export function buildShopEnvironment(
     floorClickMesh,
     setTextureQuality,
     setExpansionLevel,
+    setExteriorLotsVisible,
     cleanup: () => {
       disposeFloorMaps();
       disposeWallMaps();

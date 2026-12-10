@@ -16,7 +16,7 @@ export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
   castShadows: true,
   showWanderingNpcs: true,
   showParticles: true,
-  enableBloom: true,
+  enableBloom: false,
   lastWorldId: null,
 };
 
