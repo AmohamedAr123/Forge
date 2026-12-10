@@ -2,20 +2,53 @@ import { ALL_BLUEPRINTS } from '../../data/blueprints';
 import { ALLOY_RECIPES } from '../../data/materials';
 import { aggregateSkillBonuses } from '../../data/skillsTree';
 import { getQualityTierOrder } from '../../utils/forgeSimulator';
+import {
+  ALL_PURITY_IDS,
+  computeWeightedAveragePurity,
+} from '../../utils/materialPurity';
 import { applyProgressionXpGain } from '../../utils/progressionXp';
+import type { MaterialPurityId } from '../../types/wiki';
 import {
   addMaterialUnits,
   applyGuildXpWithSp,
   checkBlueprintResearchPrereqs,
   consumeMaterialUnits,
+  emptyPurityBuckets,
 } from '../gameHydration';
 import type {
   ActiveResearchProject,
   GameAction,
   GameState,
+  PurityBuckets,
   RefiningJob,
   VaultGearItem,
 } from '../gameStateTypes';
+
+function consumeTrackedPurityUnits(
+  materials: Record<string, number>,
+  purities: Record<string, PurityBuckets>,
+  consumedCounts: Partial<Record<MaterialPurityId, number>>,
+  materialId: string,
+  qty: number
+): boolean {
+  const prevTotal = materials[materialId] ?? 0;
+  const before: PurityBuckets = purities[materialId]
+    ? { ...purities[materialId] }
+    : { ...emptyPurityBuckets(), Standard: prevTotal };
+
+  if (!consumeMaterialUnits(materials, purities, materialId, qty)) {
+    return false;
+  }
+
+  const after = purities[materialId] ?? emptyPurityBuckets();
+  for (const pId of ALL_PURITY_IDS) {
+    const used = Math.max(0, (before[pId] ?? 0) - (after[pId] ?? 0));
+    if (used > 0) {
+      consumedCounts[pId] = (consumedCounts[pId] ?? 0) + used;
+    }
+  }
+  return true;
+}
 
 export function handleCraftAction(state: GameState, action: GameAction): GameState | null {
   switch (action.type) {
@@ -137,27 +170,54 @@ export function handleCraftAction(state: GameState, action: GameAction): GameSta
 
       const nextMaterials = { ...state.materials };
       const nextPurities = { ...state.materialPurities };
+      const consumedPurityCounts: Partial<Record<MaterialPurityId, number>> = {};
 
       for (const req of recipe.inputRequirements) {
-        if (!consumeMaterialUnits(nextMaterials, nextPurities, req.materialId, req.qty)) {
+        if (
+          !consumeTrackedPurityUnits(
+            nextMaterials,
+            nextPurities,
+            consumedPurityCounts,
+            req.materialId,
+            req.qty
+          )
+        ) {
           return state;
         }
       }
       if (recipe.fluxMaterialId) {
-        if (!consumeMaterialUnits(nextMaterials, nextPurities, recipe.fluxMaterialId, 1)) {
+        if (
+          !consumeTrackedPurityUnits(
+            nextMaterials,
+            nextPurities,
+            consumedPurityCounts,
+            recipe.fluxMaterialId,
+            1
+          )
+        ) {
           return state;
         }
       }
-      if (!consumeMaterialUnits(nextMaterials, nextPurities, recipe.fuelMaterialId, 1)) {
+      if (
+        !consumeTrackedPurityUnits(
+          nextMaterials,
+          nextPurities,
+          consumedPurityCounts,
+          recipe.fuelMaterialId,
+          1
+        )
+      ) {
         return state;
       }
+
+      const inheritedPurity = computeWeightedAveragePurity(consumedPurityCounts);
 
       addMaterialUnits(
         nextMaterials,
         nextPurities,
         recipe.outputMaterialId,
         recipe.outputQty,
-        'Standard'
+        inheritedPurity
       );
 
       return {
@@ -432,26 +492,56 @@ export function handleCraftAction(state: GameState, action: GameAction): GameSta
 
       const nextMaterials = { ...state.materials };
       const nextPurities = { ...state.materialPurities };
+      const consumedPurityCounts: Partial<Record<MaterialPurityId, number>> = {};
 
       for (const req of recipe.inputRequirements) {
-        if (!consumeMaterialUnits(nextMaterials, nextPurities, req.materialId, req.qty)) {
+        if (
+          !consumeTrackedPurityUnits(
+            nextMaterials,
+            nextPurities,
+            consumedPurityCounts,
+            req.materialId,
+            req.qty
+          )
+        ) {
           return state;
         }
       }
       if (recipe.fluxMaterialId) {
-        if (!consumeMaterialUnits(nextMaterials, nextPurities, recipe.fluxMaterialId, 1)) {
+        if (
+          !consumeTrackedPurityUnits(
+            nextMaterials,
+            nextPurities,
+            consumedPurityCounts,
+            recipe.fluxMaterialId,
+            1
+          )
+        ) {
           return state;
         }
       }
-      if (!consumeMaterialUnits(nextMaterials, nextPurities, recipe.fuelMaterialId, 1)) {
+      if (
+        !consumeTrackedPurityUnits(
+          nextMaterials,
+          nextPurities,
+          consumedPurityCounts,
+          recipe.fuelMaterialId,
+          1
+        )
+      ) {
         return state;
       }
+
+      const inheritedPurity = computeWeightedAveragePurity(consumedPurityCounts);
 
       return {
         ...state,
         materials: nextMaterials,
         materialPurities: nextPurities,
-        activeSmeltJob: action.job,
+        activeSmeltJob: {
+          ...action.job,
+          outputPurity: inheritedPurity,
+        },
         completedSmeltNotice: null,
       };
     }
@@ -504,18 +594,20 @@ export function handleCraftAction(state: GameState, action: GameAction): GameSta
         if (rem <= 0) {
           nextMaterials = { ...state.materials };
           nextPurities = { ...state.materialPurities };
+          const outputPurity = nextSmelt.outputPurity ?? 'Standard';
           addMaterialUnits(
             nextMaterials,
             nextPurities,
             nextSmelt.outputMaterialId,
             nextSmelt.outputQty,
-            'Standard'
+            outputPurity
           );
           nextSmeltNotice = {
             id: nextSmelt.id,
             recipeName: nextSmelt.recipeName,
             outputMaterialId: nextSmelt.outputMaterialId,
             outputQty: nextSmelt.outputQty,
+            outputPurity,
             remainingNoticeSec: 14,
           };
           nextSmelt = null;

@@ -10,6 +10,7 @@ import {
   isSkillNodeUnlocked,
   SKILL_NODE_BY_ID,
 } from '../../data/skillsTree';
+import { MATERIALS } from '../../data/materials';
 import type { GemLevel, SocketedGemEntry } from '../../types/wiki';
 import { clampShopPurity } from '../../utils/materialPurity';
 import {
@@ -51,6 +52,8 @@ export function handleEconomyAction(state: GameState, action: GameAction): GameS
       return advanceSingleDay(state, 0);
 
     case 'BUY_MATERIAL': {
+      const mat = MATERIALS.find((m) => m.id === action.materialId);
+      if (!mat || !mat.shopAvailable || mat.tier !== 1) return state;
       if (state.gold < action.totalCost) return state;
       const nextMaterials = { ...state.materials };
       const nextPurities = { ...state.materialPurities };

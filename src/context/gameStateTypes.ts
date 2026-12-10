@@ -187,6 +187,7 @@ export interface ActiveSmeltJob {
   recipeName: string;
   outputMaterialId: string;
   outputQty: number;
+  outputPurity?: MaterialPurityId;
   totalSeconds: number;
   remainingSeconds: number;
 }
@@ -196,6 +197,7 @@ export interface CompletedSmeltNotice {
   recipeName: string;
   outputMaterialId: string;
   outputQty: number;
+  outputPurity?: MaterialPurityId;
   remainingNoticeSec: number;
 }
 

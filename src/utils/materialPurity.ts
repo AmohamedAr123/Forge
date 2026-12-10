@@ -118,12 +118,85 @@ export const ALL_PURITY_IDS: MaterialPurityId[] = [
   'Primordial',
 ];
 
+export const CONSUME_DRAW_ORDER: MaterialPurityId[] = [
+  'Standard',
+  'Impure',
+  'Cracked',
+  'Pure',
+  'Radiant',
+  'Primordial',
+];
+
 export function clampShopPurity(purity?: MaterialPurityId | null): ShopMaterialPurityId {
   return purity === 'Cracked' ? 'Cracked' : 'Impure';
 }
 
 export function getPurityGradeNumber(purity: MaterialPurityId): number {
   return PURITY_GRADE_SPECS[purity]?.grade ?? 3;
+}
+
+export function computeWeightedAveragePurity(
+  counts: Partial<Record<MaterialPurityId, number>>
+): MaterialPurityId {
+  let weightedSum = 0;
+  let totalUnits = 0;
+  ALL_PURITY_IDS.forEach((pId, idx) => {
+    const qty = Math.max(0, counts[pId] ?? 0);
+    if (qty > 0) {
+      weightedSum += idx * qty;
+      totalUnits += qty;
+    }
+  });
+  if (totalUnits <= 0) return 'Standard';
+  const avgIdx = Math.max(
+    0,
+    Math.min(ALL_PURITY_IDS.length - 1, Math.round(weightedSum / totalUnits))
+  );
+  return ALL_PURITY_IDS[avgIdx];
+}
+
+export function getNextSellPurity(
+  buckets: Partial<Record<MaterialPurityId, number>> | undefined,
+  totalOwned: number
+): MaterialPurityId {
+  if (!buckets) return totalOwned > 0 ? 'Standard' : 'Standard';
+  for (const pId of CONSUME_DRAW_ORDER) {
+    if ((buckets[pId] ?? 0) > 0) return pId;
+  }
+  return 'Standard';
+}
+
+export function estimateSmeltInheritedPurity(
+  requirements: { materialId: string; qty: number }[],
+  materialPurities: Record<string, Partial<Record<MaterialPurityId, number>> | undefined>,
+  materials: Record<string, number>
+): MaterialPurityId {
+  const virtualBuckets: Record<string, Partial<Record<MaterialPurityId, number>>> = {};
+  const consumedCounts: Partial<Record<MaterialPurityId, number>> = {};
+
+  for (const req of requirements) {
+    if (req.qty <= 0) continue;
+    if (!virtualBuckets[req.materialId]) {
+      const existing = materialPurities[req.materialId];
+      virtualBuckets[req.materialId] = existing
+        ? { ...existing }
+        : { Standard: materials[req.materialId] ?? 0 };
+    }
+    const buckets = virtualBuckets[req.materialId];
+    let remaining = req.qty;
+    for (const pId of CONSUME_DRAW_ORDER) {
+      if (remaining <= 0) break;
+      const avail = buckets[pId] ?? 0;
+      if (avail > 0) {
+        const take = Math.min(remaining, avail);
+        buckets[pId] = avail - take;
+        consumedCounts[pId] = (consumedCounts[pId] ?? 0) + take;
+        remaining -= take;
+      }
+    }
+  }
+
+  return computeWeightedAveragePurity(consumedCounts);
 }
 
 export interface ToolSnapshotForPurity {

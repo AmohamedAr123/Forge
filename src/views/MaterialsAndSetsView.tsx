@@ -35,6 +35,10 @@ import type {
   MaterialRarityLabel,
   WorldEntityType,
 } from '../types/wiki';
+import {
+  estimateSmeltInheritedPurity,
+  PURITY_GRADE_SPECS,
+} from '../utils/materialPurity';
 
 const FAMILIES: ('All' | MaterialFamily)[] = [
   'All',
@@ -548,6 +552,32 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
                     cruciblePower >= a.minFurnaceTier && hasInputs && hasFlux && hasFuel;
                   const ownedOutput = state.materials[a.outputMaterialId] ?? 0;
 
+                  const outputMat = MATERIALS.find((m) => m.id === a.outputMaterialId);
+                  const fluxMat = a.fluxMaterialId
+                    ? MATERIALS.find((m) => m.id === a.fluxMaterialId)
+                    : null;
+                  const fuelMat = MATERIALS.find((m) => m.id === a.fuelMaterialId);
+                  const inputCostSum =
+                    a.inputRequirements.reduce((sum, req) => {
+                      const m = MATERIALS.find((mat) => mat.id === req.materialId);
+                      return sum + (m?.baseMarketCost ?? 0) * req.qty;
+                    }, 0) +
+                    (fluxMat?.baseMarketCost ?? 0) +
+                    (fuelMat?.baseMarketCost ?? 0);
+                  const outputUnitCost = outputMat?.baseMarketCost ?? 0;
+                  const outputTotalValue = outputUnitCost * a.outputQty;
+                  const allReqs = [
+                    ...a.inputRequirements,
+                    ...(a.fluxMaterialId ? [{ materialId: a.fluxMaterialId, qty: 1 }] : []),
+                    { materialId: a.fuelMaterialId, qty: 1 },
+                  ];
+                  const expectedPurity = estimateSmeltInheritedPurity(
+                    allReqs,
+                    state.materialPurities,
+                    state.materials
+                  );
+                  const expectedPuritySpec = PURITY_GRADE_SPECS[expectedPurity];
+
                   return (
                     <div key={a.id} className="p-4 space-y-2">
                       <div className="flex items-center justify-between gap-2">
@@ -563,6 +593,23 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
                       </div>
                       <div className="text-xs text-amber-300 font-mono">
                         {a.inputs.join(' + ')} · {a.fluxRequired}
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#0B0D11] border border-amber-500/20 px-2.5 py-1.5 text-[11px] font-mono">
+                        <span className="text-stone-300">
+                          Input: <strong className="text-stone-100">{inputCostSum.toLocaleString()}g</strong>
+                          {' → '}
+                          Output:{' '}
+                          <strong className="text-emerald-300">
+                            {a.outputQty}× {outputUnitCost.toLocaleString()}g ={' '}
+                            {outputTotalValue.toLocaleString()}g
+                          </strong>{' '}
+                          <span className="text-amber-300">(1.25×)</span>
+                        </span>
+                        <span className={`px-1.5 py-0.5 rounded border text-[10px] ${expectedPuritySpec.badgeClass}`}>
+                          {hasInputs && hasFlux && hasFuel
+                            ? `Inherits ${expectedPuritySpec.shortLabel}`
+                            : 'Inherits Avg Input'}
+                        </span>
                       </div>
                       <div className="text-xs text-stone-300">
                         Inherited Traits: {a.inheritedEffects.join(' · ')}
@@ -691,13 +738,13 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
                 );
 
                 const scarcityBadge =
-                  mat.shopTier === 1
-                    ? { label: 'Tier 1 · Shop 3.4×', cls: 'text-emerald-300 border-emerald-500/30' }
-                    : mat.shopTier === 2
-                    ? { label: 'Tier 2 · Rare Shop', cls: 'text-sky-300 border-sky-500/30' }
+                  mat.shopAvailable && mat.tier === 1
+                    ? { label: 'Tier I · Starter Market (3.4×)', cls: 'text-emerald-300 border-emerald-500/30' }
                     : {
-                        label: mat.isAlloy ? 'Crucible Alloy Only' : 'Expedition / Boss Only',
-                        cls: 'text-rose-300 border-rose-500/30',
+                        label: 'Expedition / Crucible Only',
+                        cls: mat.isAlloy
+                          ? 'text-amber-300 border-amber-500/35'
+                          : 'text-rose-300 border-rose-500/30',
                       };
 
                 return (
@@ -720,8 +767,8 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
                           <div className="font-mono tabular-nums text-xs text-amber-400">
                             Own {owned}
                           </div>
-                          <div className="font-mono tabular-nums text-[11px] text-stone-400">
-                            Base {mat.baseMarketCost}g
+                          <div className="font-mono tabular-nums text-[11px] text-stone-300">
+                            Base {mat.baseMarketCost.toLocaleString()}g
                           </div>
                         </div>
                       </div>

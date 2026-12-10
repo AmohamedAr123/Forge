@@ -14,7 +14,11 @@ import { EQUIPMENT_SETS, MATERIALS } from '../../data/materials';
 import type { EquipmentSet, QualityClassId } from '../../types/wiki';
 import { getDefaultSlotMaterialsForBlueprint } from '../../utils/blueprintRegions';
 import { QUALITY_CEILING_BREAKTHROUGH, QUALITY_VALUE_MULT } from '../../utils/forgeSimulator';
-import { PURITY_GRADE_SPECS, type ShopMaterialPurityId } from '../../utils/materialPurity';
+import {
+  getNextSellPurity,
+  PURITY_GRADE_SPECS,
+  type ShopMaterialPurityId,
+} from '../../utils/materialPurity';
 
 const STORE_CLASSES: QualityClassId[] = ['Common', 'Uncommon', 'Rare', 'Very Rare', 'Epic'];
 
@@ -81,21 +85,20 @@ export function MerchantStoreModal({
   const storeMaterials = useMemo(() => {
     if (storeTab !== 'materials') return [];
     const q = storeSearch.trim().toLowerCase();
-    const rareSet = new Set(state.activeMarketEvent.rareShopMaterialIds);
     const taxFactor = 1 - guildTaxDiscountPct / 100;
     const skillDiscountFactor = Math.max(0.65, 1 - skillBonuses.shopMaterialDiscountPct / 100);
     const purityCostMult = PURITY_GRADE_SPECS[selectedShopPurity].shopPriceMult;
 
     return MATERIALS.filter((m) => {
+      if (!m.shopAvailable || m.tier !== 1) return false;
       if (q && !m.name.toLowerCase().includes(q) && !m.family.toLowerCase().includes(q)) {
         return false;
       }
-      if (m.shopTier === 2 && !rareSet.has(m.id)) return false;
       return true;
     }).map((m) => {
       const eventMatMult = activeMarketEventSpec.materialMultipliers[m.id] ?? 1.0;
       const eventFamMult = activeMarketEventSpec.familyMultipliers[m.family] ?? 1.0;
-      const tierMarkup = m.shopTier === 1 ? 3.4 : m.shopTier === 2 ? 3.8 : 4.5;
+      const tierMarkup = 3.4;
       const unitPrice = Math.max(
         5,
         Math.round(
@@ -108,16 +111,12 @@ export function MerchantStoreModal({
             skillDiscountFactor
         )
       );
-      const rareStock =
-        m.shopTier === 2 ? state.activeMarketEvent.rareShopStock[m.id] ?? 0 : null;
-      return { material: m, unitPrice, rareStock };
+      return { material: m, unitPrice };
     });
   }, [
     storeTab,
     storeSearch,
     selectedShopPurity,
-    state.activeMarketEvent.rareShopMaterialIds,
-    state.activeMarketEvent.rareShopStock,
     activeMarketEventSpec,
     guildTaxDiscountPct,
     skillBonuses.shopMaterialDiscountPct,
@@ -212,8 +211,10 @@ export function MerchantStoreModal({
                 Alder&apos;s Guild Armory &amp; Material Exchange
               </h2>
               <p className="text-[11px] text-stone-400 truncate">
-                Purchase ores, woods, monster cores, and ready-forged equipment · Your Gold:{' '}
-                <span className="font-mono text-amber-300 font-semibold">{gold}g</span>
+                Tier I starter supplies &amp; equipment · Your Gold:{' '}
+                <span className="font-mono text-amber-300 font-semibold">
+                  {gold.toLocaleString()}g
+                </span>
               </p>
             </div>
           </div>
@@ -281,16 +282,18 @@ export function MerchantStoreModal({
                 </span>
               </div>
 
-              {/* Shop 2-Grade Quality Limit Banner + Selector */}
+              {/* Starter-Only Stock & 2-Grade Quality Limit Banner */}
               <div className="rounded-lg border border-sky-500/25 bg-[#0D1017] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
                 <div className="space-y-0.5">
                   <div className="font-semibold text-sky-300">
-                    Town Shop Stock Quality Limit: Grade 1 &amp; Grade 2 Only
+                    Starter Goods Only · Tier I Supplies (Q1 Cracked / Q2 Impure)
                   </div>
                   <p className="text-[11px] text-stone-400">
-                    Shops only sell <strong className="text-stone-200">Q1 Cracked</strong> or{' '}
-                    <strong className="text-amber-200">Q2 Impure</strong> grades. Gather in Biomes or send
-                    geared Guild Expeditions to obtain <strong className="text-emerald-300">Q3 Standard → Q6 Primordial</strong> yourself.
+                    Alder only stocks <strong className="text-stone-200">Tier I starter materials</strong> at{' '}
+                    <strong className="text-amber-200">Q1 Cracked</strong> or{' '}
+                    <strong className="text-amber-200">Q2 Impure</strong> grades. All{' '}
+                    <strong className="text-emerald-300">Tier II–IV materials &amp; Crucible Alloys</strong>{' '}
+                    must be harvested via Guild Raids or smelted in your Crucible.
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -315,10 +318,8 @@ export function MerchantStoreModal({
               </div>
 
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {storeMaterials.map(({ material, unitPrice, rareStock }) => {
+                {storeMaterials.map(({ material, unitPrice }) => {
                   const owned = ownedMaterials[material.id] ?? 0;
-                  const isBlocked = !material.shopAvailable || material.shopTier === 3;
-                  const outOfRareStock = rareStock !== null && rareStock <= 0;
                   const chosenSpec = PURITY_GRADE_SPECS[selectedShopPurity];
                   return (
                     <div
@@ -332,80 +333,64 @@ export function MerchantStoreModal({
                             <span className="text-xs font-semibold text-[#F3EFE6] truncate">
                               {material.name}
                             </span>
-                            {!isBlocked && (
-                              <span className={`px-1.5 py-0.5 rounded border text-[9px] font-mono shrink-0 ${chosenSpec.badgeClass}`}>
-                                {chosenSpec.shortLabel}
-                              </span>
-                            )}
+                            <span
+                              className={`px-1.5 py-0.5 rounded border text-[9px] font-mono shrink-0 ${chosenSpec.badgeClass}`}
+                            >
+                              {chosenSpec.shortLabel}
+                            </span>
                           </div>
                           <div className="text-[11px] text-stone-400">
-                            {material.shopTier === 1
-                              ? 'Tier 1 · Shop Stock (Q1/Q2)'
-                              : material.shopTier === 2
-                              ? `Tier 2 · Rare Stock: ${rareStock ?? 0}`
-                              : material.isAlloy
-                              ? 'Crucible Smelt Only'
-                              : 'Expedition / Biome Gather Only'}
+                            Tier I · Starter Stock (Base {material.baseMarketCost}g)
                           </div>
                           <div className="text-[11px] font-mono text-amber-300 mt-0.5">
-                            {isBlocked ? 'Not Sold Here' : `${unitPrice}g / unit`} · Owned: {owned}
+                            {unitPrice.toLocaleString()}g / unit · Owned: {owned}
                           </div>
                         </div>
                       </div>
 
-                      {isBlocked ? (
-                        <div className="text-[11px] text-rose-300/90 bg-[#0B0D11] rounded px-2.5 py-1.5 text-center border border-rose-500/20">
-                          {material.isAlloy
-                            ? 'Smelt in Workshop Crucible'
-                            : 'Earn via Self-Gather / Guild Expeditions'}
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-2">
-                          <button
-                            onClick={() => {
-                              const ok = buyMaterial(
-                                material.id,
-                                1,
-                                unitPrice,
-                                material.shopTier === 2,
-                                selectedShopPurity
-                              );
-                              setStoreFeedback(
-                                ok
-                                  ? `Bought 1× ${material.name} [${chosenSpec.shortLabel}] for ${unitPrice}g.`
-                                  : `Not enough gold (need ${unitPrice}g).`
-                              );
-                            }}
-                            disabled={gold < unitPrice || outOfRareStock}
-                            className="flex-1 min-h-[36px] rounded-md bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-[#0B0D11] text-xs font-semibold cursor-pointer"
-                          >
-                            {outOfRareStock ? 'Sold Out' : `Buy ×1 (${unitPrice}g)`}
-                          </button>
-                          {material.shopTier === 1 && (
-                            <button
-                              onClick={() => {
-                                const bundle = unitPrice * 5;
-                                const ok = onBuyMaterial(
-                                  material.id,
-                                  5,
-                                  bundle,
-                                  false,
-                                  selectedShopPurity
-                                );
-                                setStoreFeedback(
-                                  ok
-                                    ? `Bought 5× ${material.name} [${chosenSpec.shortLabel}] for ${bundle}g.`
-                                    : `Not enough gold (need ${bundle}g).`
-                                );
-                              }}
-                              disabled={gold < unitPrice * 5}
-                              className="px-3 min-h-[36px] rounded-md border border-amber-500/40 bg-[#12151C] hover:border-amber-400 disabled:opacity-40 text-amber-300 text-xs font-semibold cursor-pointer"
-                            >
-                              ×5 ({unitPrice * 5}g)
-                            </button>
-                          )}
-                        </div>
-                      )}
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => {
+                            const ok = buyMaterial(
+                              material.id,
+                              1,
+                              unitPrice,
+                              false,
+                              selectedShopPurity
+                            );
+                            setStoreFeedback(
+                              ok
+                                ? `Bought 1× ${material.name} [${chosenSpec.shortLabel}] for ${unitPrice.toLocaleString()}g.`
+                                : `Not enough gold (need ${unitPrice.toLocaleString()}g).`
+                            );
+                          }}
+                          disabled={gold < unitPrice}
+                          className="flex-1 min-h-[36px] rounded-md bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-[#0B0D11] text-xs font-semibold cursor-pointer"
+                        >
+                          Buy ×1 ({unitPrice.toLocaleString()}g)
+                        </button>
+                        <button
+                          onClick={() => {
+                            const bundle = unitPrice * 5;
+                            const ok = onBuyMaterial(
+                              material.id,
+                              5,
+                              bundle,
+                              false,
+                              selectedShopPurity
+                            );
+                            setStoreFeedback(
+                              ok
+                                ? `Bought 5× ${material.name} [${chosenSpec.shortLabel}] for ${bundle.toLocaleString()}g.`
+                                : `Not enough gold (need ${bundle.toLocaleString()}g).`
+                            );
+                          }}
+                          disabled={gold < unitPrice * 5}
+                          className="px-3 min-h-[36px] rounded-md border border-amber-500/40 bg-[#12151C] hover:border-amber-400 disabled:opacity-40 text-amber-300 text-xs font-semibold cursor-pointer"
+                        >
+                          ×5 ({(unitPrice * 5).toLocaleString()}g)
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -750,12 +735,12 @@ export function MerchantStoreModal({
                     Owned Material Storage ({totalOwnedMaterialCount} units in Silo)
                   </h3>
                   <span className="text-[11px] text-stone-400">
-                    Showing only materials you currently own
+                    Wholesale sell-back (0.55× base × purity · Q3 Standard capped &lt; 0.85×)
                   </span>
                 </div>
                 {totalOwnedMaterialCount === 0 ? (
                   <div className="rounded-lg border border-slate-400/15 bg-[#0D1017] p-4 text-xs text-stone-400">
-                    Your Material Silo is empty. Run Miner/Hunter expeditions, fight in Biomes, or buy fallback supplies from Alder&apos;s Guild Armory.
+                    Your Material Silo is empty. Launch Guild Raids from the Store Portal or buy Tier I supplies from Alder&apos;s Exchange.
                   </div>
                 ) : (
                   <div className="grid sm:grid-cols-3 gap-2.5">
@@ -763,8 +748,18 @@ export function MerchantStoreModal({
                       const eventMult =
                         (activeMarketEventSpec.materialMultipliers[m.id] ?? 1.0) *
                         (activeMarketEventSpec.familyMultipliers[m.family] ?? 1.0);
-                      const sellUnitPrice = Math.max(2, Math.round(m.baseMarketCost * 1.15 * eventMult));
                       const buckets = state.materialPurities[m.id];
+                      const nextSellPurity = getNextSellPurity(buckets, ownedMaterials[m.id] ?? 0);
+                      const puritySpec = PURITY_GRADE_SPECS[nextSellPurity];
+                      const rawSell = Math.round(
+                        m.baseMarketCost * 0.55 * puritySpec.lootValueMult * eventMult
+                      );
+                      const sellUnitPrice = Math.max(
+                        2,
+                        nextSellPurity === 'Standard'
+                          ? Math.min(Math.floor(m.baseMarketCost * 0.84), rawSell)
+                          : rawSell
+                      );
                       return (
                         <div
                           key={m.id}
@@ -777,8 +772,8 @@ export function MerchantStoreModal({
                                 <div className="text-xs font-semibold text-[#F3EFE6] truncate">
                                   {m.name}
                                 </div>
-                                <div className="text-xs font-mono text-amber-300">
-                                  Owned: {ownedMaterials[m.id]}
+                                <div className="text-[11px] font-mono text-amber-300">
+                                  Owned: {ownedMaterials[m.id]} · Base {m.baseMarketCost.toLocaleString()}g
                                 </div>
                               </div>
                             </div>
@@ -786,12 +781,16 @@ export function MerchantStoreModal({
                               onClick={() => {
                                 const ok = sellMaterial(m.id, 1, sellUnitPrice);
                                 if (ok) {
-                                  setStoreFeedback(`Sold 1× ${m.name} for ${sellUnitPrice}g.`);
+                                  setStoreFeedback(
+                                    `Sold 1× ${m.name} [${puritySpec.shortLabel}] for ${sellUnitPrice.toLocaleString()}g.`
+                                  );
                                 }
                               }}
-                              className="px-2 py-1 rounded bg-[#12151C] border border-amber-500/35 hover:border-amber-400 text-[10px] font-mono text-amber-300 shrink-0 cursor-pointer"
+                              title={`Sells next ${puritySpec.shortLabel} unit at wholesale exchange rate`}
+                              className="px-2 py-1 rounded bg-[#12151C] border border-amber-500/35 hover:border-amber-400 text-[10px] font-mono text-amber-300 shrink-0 cursor-pointer text-right"
                             >
-                              Sell 1 ({sellUnitPrice}g)
+                              <div>Sell 1 ({sellUnitPrice.toLocaleString()}g)</div>
+                              <div className="text-[9px] text-stone-400">{puritySpec.shortLabel}</div>
                             </button>
                           </div>
                           {buckets && (

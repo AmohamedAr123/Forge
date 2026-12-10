@@ -26,6 +26,7 @@ import {
   GEM_LEVEL_ROMAN,
   MOB_GEM_DROPS,
 } from '../data/enchantmentGems';
+import { MATERIALS } from '../data/materials';
 import {
   evaluateSquadExpeditionForecast,
   EXTERNAL_GUILD_CHARTERS,
@@ -54,6 +55,8 @@ import {
 } from './EncounterIconSvg';
 import { GemIconSvg } from './GemIconSvg';
 import { ALL_PURITY_IDS, PURITY_GRADE_SPECS } from '../utils/materialPurity';
+
+const MATERIAL_BY_ID = Object.fromEntries(MATERIALS.map((m) => [m.id, m]));
 
 const TIER_FILTERS: Array<{ id: 'all' | BiomeTierRoman; label: string; shortLabel: string }> = [
   { id: 'all', label: 'All 16 Biomes', shortLabel: 'All 16' },
@@ -705,14 +708,22 @@ export function ExpeditionCommandCenter() {
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {node.drops.map((d) => (
-                      <span
-                        key={d.itemId}
-                        className="px-2 py-0.5 rounded bg-[#181C24] border border-slate-400/15 text-[10px] font-mono text-emerald-300"
-                      >
-                        {d.itemName}: {d.dropChancePercent}% ({d.minQty}–{d.maxQty})
-                      </span>
-                    ))}
+                    {node.drops.map((d) => {
+                      const dropMat = MATERIAL_BY_ID[d.itemId];
+                      return (
+                        <span
+                          key={d.itemId}
+                          className="px-2 py-0.5 rounded bg-[#181C24] border border-slate-400/15 text-[10px] font-mono text-emerald-300"
+                        >
+                          {d.itemName}: {d.dropChancePercent}% ({d.minQty}–{d.maxQty})
+                          {dropMat && (
+                            <span className="text-amber-300 ml-1">
+                              · {dropMat.baseMarketCost.toLocaleString()}g
+                            </span>
+                          )}
+                        </span>
+                      );
+                    })}
                     {(node.kind === 'mob' || node.kind === 'boss') &&
                       (MOB_GEM_DROPS[node.id] ?? []).map((lg) => {
                         const gSpec = ENCHANTMENT_GEM_BY_ID[lg.gemId];

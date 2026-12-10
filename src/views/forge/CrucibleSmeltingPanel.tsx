@@ -5,7 +5,11 @@ import { useGameState } from '../../context/GameStateContext';
 import { ALLOY_RECIPES, MATERIALS } from '../../data/materials';
 import type { MaterialFamily } from '../../types/wiki';
 import { computeSmeltDurationEstimate, formatCraftDuration } from '../../utils/forgeSimulator';
-import { ALL_PURITY_IDS, PURITY_GRADE_SPECS } from '../../utils/materialPurity';
+import {
+  ALL_PURITY_IDS,
+  estimateSmeltInheritedPurity,
+  PURITY_GRADE_SPECS,
+} from '../../utils/materialPurity';
 import { SILO_FAMILIES } from './ForgeVisualPickers';
 
 interface CrucibleSmeltingPanelProps {
@@ -118,7 +122,16 @@ export function CrucibleSmeltingPanel({
         {state.completedSmeltNotice && (
           <div className="rounded-xl border border-emerald-500/45 bg-[#102119] px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs text-emerald-200">
             <span>
-              Finished smelting <strong>+{state.completedSmeltNotice.outputQty}× {state.completedSmeltNotice.recipeName}</strong> — deposited into your Workshop Silo!
+              Finished smelting{' '}
+              <strong>
+                +{state.completedSmeltNotice.outputQty}× {state.completedSmeltNotice.recipeName}
+              </strong>
+              {state.completedSmeltNotice.outputPurity && (
+                <span className="ml-1.5 font-mono text-emerald-300">
+                  [{PURITY_GRADE_SPECS[state.completedSmeltNotice.outputPurity].shortLabel}]
+                </span>
+              )}{' '}
+              — deposited into your Workshop Silo!
             </span>
             <button
               onClick={dismissSmeltNotice}
@@ -161,6 +174,26 @@ export function CrucibleSmeltingPanel({
               mainXp: state.xp.mainXp,
               cruciblePower,
             });
+            const inputCostSum =
+              rec.inputRequirements.reduce((sum, req) => {
+                const m = MATERIALS.find((mat) => mat.id === req.materialId);
+                return sum + (m?.baseMarketCost ?? 0) * req.qty;
+              }, 0) +
+              (fluxMat?.baseMarketCost ?? 0) +
+              (fuelMat?.baseMarketCost ?? 0);
+            const outputUnitCost = outputMat?.baseMarketCost ?? 0;
+            const outputTotalValue = outputUnitCost * rec.outputQty;
+            const allReqs = [
+              ...rec.inputRequirements,
+              ...(rec.fluxMaterialId ? [{ materialId: rec.fluxMaterialId, qty: 1 }] : []),
+              { materialId: rec.fuelMaterialId, qty: 1 },
+            ];
+            const expectedPurity = estimateSmeltInheritedPurity(
+              allReqs,
+              state.materialPurities,
+              state.materials
+            );
+            const expectedPuritySpec = PURITY_GRADE_SPECS[expectedPurity];
 
             return (
               <div
@@ -257,6 +290,31 @@ export function CrucibleSmeltingPanel({
                       </span>
                       <span className={hasCapacity ? 'text-emerald-400' : 'text-rose-400'}>
                         {hasCapacity ? `Tier ${cruciblePower} Ready` : `Need Tier ${rec.minFurnaceTier}`}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Economics: Total Input Cost vs 1.25x Smelted Output + Inherited Purity */}
+                  <div className="rounded-lg bg-[#12151C] border border-amber-500/20 p-2.5 space-y-1 text-[11px] font-mono">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-stone-400">Total Input Value</span>
+                      <span className="text-stone-200 tabular-nums">
+                        {inputCostSum.toLocaleString()}g
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-amber-300">Smelt Output (1.25×)</span>
+                      <span className="text-emerald-300 font-semibold tabular-nums">
+                        {rec.outputQty}× {outputUnitCost.toLocaleString()}g ={' '}
+                        {outputTotalValue.toLocaleString()}g
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-400/10">
+                      <span className="text-stone-400">Output Purity</span>
+                      <span className={`px-1.5 py-0.5 rounded border text-[10px] ${expectedPuritySpec.badgeClass}`}>
+                        {hasInputs && hasFuel && hasFlux
+                          ? `Inherits ${expectedPuritySpec.shortLabel}`
+                          : 'Inherits Avg Input'}
                       </span>
                     </div>
                   </div>

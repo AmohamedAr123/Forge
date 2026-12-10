@@ -14,6 +14,10 @@ import {
   SKILL_NODE_BY_ID,
   type AggregatedSkillBonuses,
 } from '../data/skillsTree';
+import {
+  estimateSmeltInheritedPurity,
+  PURITY_GRADE_SPECS,
+} from '../utils/materialPurity';
 import { checkBlueprintResearchPrereqs } from './gameHydration';
 import type {
   GameAction,
@@ -69,6 +73,8 @@ export function buildGameContextActions({
       dispatch({ type: 'ADJUST_STATS', deltaGold, deltaFame, advanceDay: advanceDayFlag }),
     advanceDay: () => dispatch({ type: 'ADVANCE_DAY' }),
     buyMaterial: (materialId, qty, totalCost, isRareShop, purity) => {
+      const mat = MATERIALS.find((m) => m.id === materialId);
+      if (!mat || !mat.shopAvailable || mat.tier !== 1) return false;
       if (state.gold < totalCost) return false;
       dispatch({ type: 'BUY_MATERIAL', materialId, qty, totalCost, isRareShop, purity });
       return true;
@@ -221,10 +227,20 @@ export function buildGameContextActions({
         const mat = MATERIALS.find((m) => m.id === recipe.fuelMaterialId);
         return { ok: false, message: `Missing 1× ${mat?.name ?? recipe.fuelMaterialId}.` };
       }
+      const allReqs = [
+        ...recipe.inputRequirements,
+        ...(recipe.fluxMaterialId ? [{ materialId: recipe.fluxMaterialId, qty: 1 }] : []),
+        { materialId: recipe.fuelMaterialId, qty: 1 },
+      ];
+      const inheritedPurity = estimateSmeltInheritedPurity(
+        allReqs,
+        state.materialPurities,
+        state.materials
+      );
       dispatch({ type: 'SMELT_ALLOY', recipeId });
       return {
         ok: true,
-        message: `Crucible Smelt complete! Produced ${recipe.outputQty}× ${recipe.name} into Material Silo.`,
+        message: `Crucible Smelt complete! Produced ${recipe.outputQty}× ${recipe.name} [${PURITY_GRADE_SPECS[inheritedPurity].shortLabel}] into Material Silo.`,
       };
     },
     startRefiningJob: (materialId, fromPurity, toPurity, qty) => {
@@ -459,6 +475,16 @@ export function buildGameContextActions({
         return { ok: false, message: `Missing 1× ${mat?.name ?? recipe.fuelMaterialId}.` };
       }
       const safeSec = Math.max(4, Math.round(totalSeconds));
+      const allReqs = [
+        ...recipe.inputRequirements,
+        ...(recipe.fluxMaterialId ? [{ materialId: recipe.fluxMaterialId, qty: 1 }] : []),
+        { materialId: recipe.fuelMaterialId, qty: 1 },
+      ];
+      const inheritedPurity = estimateSmeltInheritedPurity(
+        allReqs,
+        state.materialPurities,
+        state.materials
+      );
       dispatch({
         type: 'START_SMELT_JOB',
         job: {
@@ -467,13 +493,14 @@ export function buildGameContextActions({
           recipeName: recipe.name,
           outputMaterialId: recipe.outputMaterialId,
           outputQty: recipe.outputQty,
+          outputPurity: inheritedPurity,
           totalSeconds: safeSec,
           remainingSeconds: safeSec,
         },
       });
       return {
         ok: true,
-        message: `Crucible started smelting +${recipe.outputQty}× ${recipe.name} (${safeSec}s).`,
+        message: `Crucible started smelting +${recipe.outputQty}× ${recipe.name} [${PURITY_GRADE_SPECS[inheritedPurity].shortLabel}] (${safeSec}s).`,
       };
     },
     updateTownNpc: (npcId, patch) => dispatch({ type: 'UPDATE_TOWN_NPC', npcId, patch }),
