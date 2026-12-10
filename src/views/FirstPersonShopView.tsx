@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUp,
@@ -427,6 +427,7 @@ export function FirstPersonShopView({
   }, [activeCustomer.typeId, anyModalOpen, externalModalOpen, heldGear, setHeldGear, setTimeSpeed]);
 
   const filteredDict = useMemo(() => {
+    if (!dictionaryOpen) return [];
     const q = dictQuery.trim().toLowerCase();
     return GAME_DICTIONARY.filter((entry) => {
       const catOk = dictCat === 'All' || entry.category === dictCat;
@@ -438,9 +439,10 @@ export function FirstPersonShopView({
         entry.relatedTerms.some((r) => r.toLowerCase().includes(q));
       return catOk && qOk;
     });
-  }, [dictQuery, dictCat]);
+  }, [dictionaryOpen, dictQuery, dictCat]);
 
   const storeMaterials = useMemo(() => {
+    if (!outsideStoreOpen || storeTab !== 'materials') return [];
     const q = storeSearch.trim().toLowerCase();
     const rareSet = new Set(state.activeMarketEvent.rareShopMaterialIds);
     const taxFactor = 1 - guildTaxDiscountPct / 100;
@@ -476,6 +478,8 @@ export function FirstPersonShopView({
       return { material: m, unitPrice, rareStock };
     });
   }, [
+    outsideStoreOpen,
+    storeTab,
     storeSearch,
     selectedShopPurity,
     state.activeMarketEvent.rareShopMaterialIds,
@@ -486,6 +490,7 @@ export function FirstPersonShopView({
   ]);
 
   const storeGearStock = useMemo<Omit<PurchasedGearItem, 'boughtDay'>[]>(() => {
+    if (!outsideStoreOpen || storeTab !== 'gear') return [];
     const seed = day * 13;
     const picks = [
       ALL_BLUEPRINTS[(seed + 3) % ALL_BLUEPRINTS.length],
@@ -524,7 +529,7 @@ export function FirstPersonShopView({
         slotColors: defaultColors,
       };
     });
-  }, [day]);
+  }, [outsideStoreOpen, storeTab, day]);
 
   const totalOwnedMaterialCount = useMemo(
     () => Object.values(ownedMaterials).reduce((sum, n) => sum + n, 0),
@@ -533,6 +538,7 @@ export function FirstPersonShopView({
 
   // Compute Equipment Set bundle matches currently inside Gear Vault
   const activeSetMatches = useMemo(() => {
+    if (!outsideStoreOpen || storeTab !== 'satchel') return [];
     return EQUIPMENT_SETS.map((eqSet) => {
       const matchedItems: VaultGearItem[] = [];
       for (const reqType of eqSet.includedTypes) {
@@ -549,7 +555,7 @@ export function FirstPersonShopView({
       );
       return { eqSet, matchedItems, isComplete, bonusMultiplier, bundleGold };
     }).filter((entry) => entry.matchedItems.length >= 2);
-  }, [vaultGear, synergies.shopTrafficPct]);
+  }, [outsideStoreOpen, storeTab, vaultGear, synergies.shopTrafficPct]);
 
   const closeAllModalsAndRelock = () => {
     setDictionaryOpen(false);
@@ -572,9 +578,16 @@ export function FirstPersonShopView({
     relockRef.current?.();
   };
 
-  const handleHoldStandGear = (gearId: string) => {
-    setHeldGear(gearId);
-  };
+  const handleHoldStandGear = useCallback(
+    (gearId: string) => {
+      setHeldGear(gearId);
+    },
+    [setHeldGear]
+  );
+
+  const handleSelectMoveTarget = useCallback((id: string, isCore: boolean) => {
+    setSelectedMoveTarget({ id, isCore });
+  }, []);
 
   const handlePlaceGearOnStand = (item: VaultGearItem) => {
     if (item.assignedToWorkerId) return;
@@ -621,12 +634,17 @@ export function FirstPersonShopView({
     setStoreFeedback(`Equipped ${item.name} onto ${worker?.name ?? 'Crew Member'}.`);
   };
 
-  const handlePlaceMoveTarget = (x: number, z: number) => {
+  const placeMoveRef = useRef((_x: number, _z: number) => {});
+  placeMoveRef.current = (x: number, z: number) => {
     if (!selectedMoveTarget) return;
     moveShopObject(selectedMoveTarget.id, selectedMoveTarget.isCore, x, z);
   };
+  const handlePlaceMoveTarget = useCallback((x: number, z: number) => {
+    placeMoveRef.current(x, z);
+  }, []);
 
-  const handleRotateMoveTarget = () => {
+  const rotateMoveRef = useRef(() => {});
+  rotateMoveRef.current = () => {
     if (!selectedMoveTarget) return;
     if (selectedMoveTarget.isCore) {
       const cur = state.coreStationTransforms[selectedMoveTarget.id as CoreStationId];
@@ -638,9 +656,15 @@ export function FirstPersonShopView({
       moveShopObject(cur.id, false, cur.x, cur.z, cur.rotY + Math.PI / 2);
     }
   };
+  const handleRotateMoveTarget = useCallback(() => {
+    rotateMoveRef.current();
+  }, []);
 
   // NOTE: Never turn off pointerLockWanted when opening a window!
-  const handleStationInteract = (id: ShopInteractableId, townNpc?: GeneratedNpc) => {
+  const stationInteractRef = useRef<(id: ShopInteractableId, townNpc?: GeneratedNpc) => void>(
+    () => {}
+  );
+  stationInteractRef.current = (id: ShopInteractableId, townNpc?: GeneratedNpc) => {
     if (id.startsWith('town_npc_') && townNpc) {
       setActiveTownNpc(townNpc);
       setTownFeedback(null);
@@ -705,6 +729,16 @@ export function FirstPersonShopView({
       onNavigateView('planner');
     }
   };
+  const handleStationInteract = useCallback(
+    (id: ShopInteractableId, townNpc?: GeneratedNpc) => {
+      stationInteractRef.current(id, townNpc);
+    },
+    []
+  );
+  const handleRequestCloseForge = useCallback(() => {
+    setForgeOpen(false);
+    relockRef.current?.();
+  }, []);
 
   const handleDeliverCommissionItem = (item: VaultGearItem) => {
     if (orderFulfilled) return;
@@ -915,7 +949,7 @@ export function FirstPersonShopView({
         vaultGear={vaultGear}
         moveMode={moveMode}
         selectedMoveTarget={selectedMoveTarget}
-        onSelectMoveTarget={(id, isCore) => setSelectedMoveTarget({ id, isCore })}
+        onSelectMoveTarget={handleSelectMoveTarget}
         onPlaceMoveTarget={handlePlaceMoveTarget}
         onRotateMoveTarget={handleRotateMoveTarget}
         relockRef={relockRef}
@@ -924,17 +958,15 @@ export function FirstPersonShopView({
         jumpRequestRef={jumpRequestRef}
         lookSensitivityRef={lookSensitivityRef}
         invertYRef={invertYRef}
-        onPointerLockChange={(locked) => {
-          setPointerLocked(locked);
-        }}
+        onPointerLockChange={setPointerLocked}
         onHoverChange={setHoveredInfo}
         onInteract={handleStationInteract}
         onHoldStandGear={handleHoldStandGear}
         npcTraits={activeCustomer.npc.traits}
         townNpcs={state.townNpcs}
         furnaceActive={Boolean(state.activeForgeJob || state.activeSmeltJob)}
-        furnaceOverlayRef={hasFurnaceStatus ? furnaceOverlayRef : undefined}
-        furnaceFallbackRef={hasFurnaceStatus ? furnaceFallbackRef : undefined}
+        furnaceOverlayRef={furnaceOverlayRef}
+        furnaceFallbackRef={furnaceFallbackRef}
         heldGear={heldGear}
         readyPickupGear={state.completedForgePickup?.vaultItem ?? null}
         onFpsUpdate={setLiveFps}
@@ -955,7 +987,8 @@ export function FirstPersonShopView({
       )}
 
       {/* Unified Non-Overlapping Top HUD Row */}
-      <div className="absolute top-2 left-2 right-2 z-20 flex flex-wrap items-start justify-between gap-1.5 pointer-events-none">
+      {!anyModalOpen && (
+        <div className="absolute top-2 left-2 right-2 z-20 flex flex-wrap items-start justify-between gap-1.5 pointer-events-none">
         {/* Left Group: Gold/Time/Customer/Ledger/Vault/TechTree/Move/Shops */}
         <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
           <div className="rounded-lg border border-slate-400/20 bg-[#12151C] px-2.5 min-h-[34px] flex items-center gap-2 text-[11px] shadow-lg">
@@ -1361,33 +1394,77 @@ export function FirstPersonShopView({
           </button>
         </div>
       </div>
+      )}
 
-      {/* Move Furniture Mode Action Banner */}
-      {moveMode && !anyModalOpen && (
-        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-20 rounded-xl border border-amber-400 bg-[#14110B] px-3.5 py-2 shadow-2xl flex flex-wrap items-center gap-2.5 text-xs">
-          <span className="font-semibold text-amber-300">
-            {selectedMoveTarget
-              ? 'Click Shop Floor to place · Click object again or [R] to Rotate'
-              : 'Move Mode: Click any Station, Shelf, or Furniture in your shop'}
-          </span>
-          {selectedMoveTarget && (
-            <button
-              onClick={handleRotateMoveTarget}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 hover:bg-amber-500/30 cursor-pointer"
-            >
-              <RotateCw className="w-3 h-3" />
-              <span>Rotate [R]</span>
-            </button>
+      {/* Top-Center Live Notifications (Furnace Completion + Move Mode) */}
+      {!anyModalOpen && (moveMode || state.completedForgePickup) && (
+        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 pointer-events-none max-w-[95%]">
+          {moveMode && (
+            <div className="pointer-events-auto rounded-xl border border-amber-400 bg-[#14110B] px-3.5 py-2 shadow-2xl flex flex-wrap items-center gap-2.5 text-xs">
+              <span className="font-semibold text-amber-300">
+                {selectedMoveTarget
+                  ? 'Click Shop Floor to place · Click object again or [R] to Rotate'
+                  : 'Move Mode: Click any Station, Shelf, or Furniture in your shop'}
+              </span>
+              {selectedMoveTarget && (
+                <button
+                  onClick={handleRotateMoveTarget}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 hover:bg-amber-500/30 cursor-pointer"
+                >
+                  <RotateCw className="w-3 h-3" />
+                  <span>Rotate [R]</span>
+                </button>
+              )}
+              <button
+                onClick={() => {
+                  setMoveMode(false);
+                  setSelectedMoveTarget(null);
+                }}
+                className="px-2.5 py-1 rounded bg-amber-500 text-[#0B0D11] font-semibold cursor-pointer"
+              >
+                Done [M]
+              </button>
+            </div>
           )}
-          <button
-            onClick={() => {
-              setMoveMode(false);
-              setSelectedMoveTarget(null);
-            }}
-            className="px-2.5 py-1 rounded bg-amber-500 text-[#0B0D11] font-semibold cursor-pointer"
-          >
-            Done [M]
-          </button>
+
+          {state.completedForgePickup && (
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="pointer-events-auto rounded-xl border border-emerald-400/60 bg-[#0E1914]/95 px-3.5 py-2 shadow-2xl flex flex-wrap items-center gap-3 text-xs"
+            >
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <div className="min-w-0">
+                <span className="font-semibold text-emerald-300">Finished Forging: </span>
+                <span className="font-semibold text-[#F3EFE6]">
+                  {state.completedForgePickup.vaultItem.name}
+                </span>
+                <span className="text-amber-300 font-mono ml-1.5">
+                  ({state.completedForgePickup.vaultItem.qualityClass})
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  onClick={() => {
+                    collectForgedItem('hand');
+                    relockRef.current?.();
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#0B0D11] font-semibold cursor-pointer whitespace-nowrap"
+                >
+                  <Hand className="w-3 h-3" />
+                  <span>Grab in Hand</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setPickupFeedback(null);
+                    setPickupModalOpen(true);
+                  }}
+                  className="px-2.5 py-1 rounded-md border border-slate-400/30 bg-[#181C24] hover:border-amber-400 text-stone-200 font-medium cursor-pointer whitespace-nowrap"
+                >
+                  Shelf / Storage
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1991,7 +2068,7 @@ export function FirstPersonShopView({
               </div>
             )}
 
-            <div className="flex-1 overflow-y-auto p-3 sm:p-4">
+            <div className="flex-1 overflow-y-auto overscroll-contain [transform:translateZ(0)] p-3 sm:p-4">
               {storeTab === 'materials' && (
                 <div className="space-y-3">
                   <div className="rounded-lg border border-amber-500/25 bg-[#181C24] p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -2566,7 +2643,7 @@ export function FirstPersonShopView({
               </button>
             </div>
 
-            <div className="p-4 sm:p-5 grid sm:grid-cols-12 gap-4 items-start overflow-y-auto">
+            <div className="p-4 sm:p-5 grid sm:grid-cols-12 gap-4 items-start overflow-y-auto overscroll-contain [transform:translateZ(0)]">
               <div className="sm:col-span-5 flex sm:flex-col items-center gap-3 rounded-lg border border-slate-400/15 bg-[#0D1017] p-3">
                 <NpcPortraitSvg traits={liveTownNpc.traits} className="w-24 h-24 sm:w-32 sm:h-32 shrink-0" />
                 <div className="sm:text-center space-y-1 min-w-0">
@@ -2657,7 +2734,7 @@ export function FirstPersonShopView({
               </button>
             </div>
 
-            <div className="p-4 sm:p-5 grid sm:grid-cols-12 gap-4 items-start overflow-y-auto">
+            <div className="p-4 sm:p-5 grid sm:grid-cols-12 gap-4 items-start overflow-y-auto overscroll-contain [transform:translateZ(0)]">
               {/* Left: Customer Identity & Stay Timer */}
               <div className="sm:col-span-4 flex flex-col items-center gap-3 rounded-lg border border-slate-400/15 bg-[#0D1017] p-3 sm:p-4">
                 <NpcPortraitSvg traits={activeCustomer.npc.traits} className="w-24 h-24 sm:w-28 sm:h-28 shrink-0" />
@@ -2931,7 +3008,7 @@ export function FirstPersonShopView({
                           Your Gear Vault has no items yet. Click &ldquo;Forge {activeCustomer.blueprintName}&rdquo; above to craft the order!
                         </p>
                       ) : (
-                      <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                      <div className="space-y-1.5 max-h-48 overflow-y-auto overscroll-contain [transform:translateZ(0)] pr-1">
                         {vaultGear.map((item) => {
                           const match = evaluateCommissionItemMatch(item, activeCustomer);
                           const estPay = Math.max(
@@ -3014,7 +3091,7 @@ export function FirstPersonShopView({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto p-3 sm:p-4">
+            <div className="flex-1 overflow-y-auto overscroll-contain [transform:translateZ(0)] p-3 sm:p-4">
               <ResearchTechTree
                 initialTypeId={researchFocusTypeId}
                 onSendToForge={(bp) => {
@@ -3035,7 +3112,7 @@ export function FirstPersonShopView({
       {skillTreeOpen && (
         <div className="absolute inset-0 z-30 bg-[#07090D]/90 flex items-center justify-center p-2 sm:p-4">
           <div className="w-full max-w-6xl max-h-[92dvh] rounded-xl border border-fuchsia-500/35 bg-[#12151C] flex flex-col overflow-hidden shadow-2xl">
-            <div className="flex-1 overflow-y-auto p-3 sm:p-4">
+            <div className="flex-1 overflow-y-auto overscroll-contain [transform:translateZ(0)] p-3 sm:p-4">
               <SkillsTechTree onClose={closeAllModalsAndRelock} />
             </div>
           </div>
@@ -3091,7 +3168,7 @@ export function FirstPersonShopView({
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 sm:space-y-4">
+            <div className="flex-1 overflow-y-auto overscroll-contain [transform:translateZ(0)] p-3 sm:p-4 space-y-3 sm:space-y-4">
               <div className="rounded-lg border border-slate-400/15 bg-[#0D1017] p-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2 overflow-x-auto">
                   {featuredMaterials.map((m) => (
@@ -3158,7 +3235,7 @@ export function FirstPersonShopView({
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs">
+            <div className="flex-1 overflow-y-auto overscroll-contain [transform:translateZ(0)] p-4 sm:p-5 space-y-4 text-xs">
               {gold < dailyWageTotal + dailyHearthUpkeep.goldCost && (
                 <div className="rounded-lg border border-rose-500/45 bg-rose-500/10 p-3 flex items-start gap-2.5 text-rose-200">
                   <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
@@ -3316,7 +3393,7 @@ export function FirstPersonShopView({
               </div>
             )}
 
-            <div className="flex-1 overflow-y-auto p-3 sm:p-4">
+            <div className="flex-1 overflow-y-auto overscroll-contain [transform:translateZ(0)] p-3 sm:p-4">
               {furnitureShopTab !== 'expand' ? (
                 <div className="grid sm:grid-cols-2 gap-3">
                   {SHOP_FURNITURE_CATALOG.filter((c) =>
@@ -3454,7 +3531,7 @@ export function FirstPersonShopView({
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            <div className="flex-1 overflow-y-auto overscroll-contain [transform:translateZ(0)] p-4 space-y-4">
               {Array.from({ length: activeShelf.slotCapacity }, (_, slotIdx) => {
                 const currentId = activeShelf.displayedGearIds[slotIdx] ?? '';
                 const currentGear = currentId
@@ -3611,7 +3688,7 @@ export function FirstPersonShopView({
               </div>
             )}
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-5">
+            <div className="flex-1 overflow-y-auto overscroll-contain [transform:translateZ(0)] p-4 space-y-5">
               {/* Available Candidates */}
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -4067,9 +4144,9 @@ export function FirstPersonShopView({
                 </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-3 sm:p-4 grid lg:grid-cols-[290px_1fr] gap-4">
+              <div className="flex-1 overflow-y-auto overscroll-contain [transform:translateZ(0)] p-3 sm:p-4 grid lg:grid-cols-[290px_1fr] gap-4">
                 {/* Biome Directory List */}
-                <div className="space-y-2 max-h-[60vh] lg:max-h-none overflow-y-auto pr-1">
+                <div className="space-y-2 max-h-[60vh] lg:max-h-none overflow-y-auto overscroll-contain [transform:translateZ(0)] pr-1">
                   {filteredBiomes.map((b) => {
                     const isSelected = b.id === selectedBiome.id;
                     const locked = guildProgress.level < b.requiredGuildLevel;
@@ -4476,7 +4553,7 @@ export function FirstPersonShopView({
               </button>
             </div>
 
-            <div className="p-4 overflow-y-auto space-y-4">
+            <div className="p-4 overflow-y-auto overscroll-contain [transform:translateZ(0)] space-y-4">
               {(() => {
                 const finishedItem = state.completedForgePickup.vaultItem;
                 const displayFixtures = state.shopFurniture.filter((f) => f.slotCapacity > 0);
@@ -4658,13 +4735,10 @@ export function FirstPersonShopView({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto p-3 sm:p-5">
+            <div className="flex-1 overflow-y-auto overscroll-contain [transform:translateZ(0)] p-3 sm:p-5">
               <ForgeSandboxView
                 initialTab={forgeInitialTab}
-                onRequestClose={() => {
-                  setForgeOpen(false);
-                  relockRef.current?.();
-                }}
+                onRequestClose={handleRequestCloseForge}
               />
             </div>
           </div>
@@ -4698,7 +4772,7 @@ export function FirstPersonShopView({
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-2xl max-h-[92dvh] overflow-y-auto rounded-xl shadow-2xl"
+              className="w-full max-w-2xl max-h-[92dvh] overflow-y-auto overscroll-contain [transform:translateZ(0)] rounded-xl shadow-2xl"
             >
               <OvergearedItemCard
                 item={inspectedGear}

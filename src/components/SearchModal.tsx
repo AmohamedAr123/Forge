@@ -61,7 +61,7 @@ export function SearchModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-start justify-center pt-16 px-4"
+      className="fixed inset-0 z-50 bg-[#07090D]/88 flex items-start justify-center pt-16 px-4"
       onClick={onClose}
     >
       <div

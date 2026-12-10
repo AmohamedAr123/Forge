@@ -285,7 +285,7 @@ function EquipmentTypeVisualPicker({
       </button>
 
       {open && (
-        <div className="absolute left-0 right-0 mt-1.5 bg-[#12151C] border border-amber-500/30 shadow-2xl rounded-xl max-h-72 overflow-y-auto z-50">
+        <div className="absolute left-0 right-0 mt-1.5 bg-[#12151C] border border-amber-500/30 shadow-2xl rounded-xl max-h-72 overflow-y-auto overscroll-contain [transform:translateZ(0)] z-50">
           {EQUIPMENT_TYPES.length > 6 && (
             <div className="sticky top-0 bg-[#12151C] p-2 border-b border-slate-400/15 z-10">
               <div className="relative">
@@ -442,7 +442,7 @@ function BlueprintVisualPicker({
       </button>
 
       {open && (
-        <div className="absolute left-0 right-0 mt-1.5 bg-[#12151C] border border-amber-500/30 shadow-2xl rounded-xl max-h-72 overflow-y-auto z-50">
+        <div className="absolute left-0 right-0 mt-1.5 bg-[#12151C] border border-amber-500/30 shadow-2xl rounded-xl max-h-72 overflow-y-auto overscroll-contain [transform:translateZ(0)] z-50">
           {blueprints.length > 6 && (
             <div className="sticky top-0 bg-[#12151C] p-2 border-b border-slate-400/15 z-10">
               <div className="relative">
@@ -526,6 +526,7 @@ function MaterialVisualPicker({
   getOwnedQty,
   freeTestMode,
   onSelect,
+  onHoverMaterial,
   allowNone = false,
   noneLabel = 'None',
   noneIcon,
@@ -538,6 +539,7 @@ function MaterialVisualPicker({
   getOwnedQty: (id: string) => number;
   freeTestMode: boolean;
   onSelect: (id: string) => void;
+  onHoverMaterial?: (material: Material | null, anchorEl?: HTMLElement | null) => void;
   allowNone?: boolean;
   noneLabel?: string;
   noneIcon?: ReactNode;
@@ -550,7 +552,13 @@ function MaterialVisualPicker({
   const handleClose = useCallback(() => {
     setOpen(false);
     setQuery('');
-  }, []);
+    onHoverMaterial?.(null);
+  }, [onHoverMaterial]);
+
+  useEffect(() => {
+    if (!open) onHoverMaterial?.(null);
+    return () => onHoverMaterial?.(null);
+  }, [open, onHoverMaterial]);
 
   const ref = useDropdownDismiss(handleClose, open);
 
@@ -617,7 +625,10 @@ function MaterialVisualPicker({
       </button>
 
       {open && (
-        <div className="absolute left-0 right-0 mt-1.5 bg-[#12151C] border border-amber-500/30 shadow-2xl rounded-xl max-h-72 overflow-y-auto z-50 min-w-[260px]">
+        <div
+          onScroll={() => onHoverMaterial?.(null)}
+          className="absolute left-0 right-0 mt-1.5 bg-[#12151C] border border-amber-500/30 shadow-2xl rounded-xl max-h-72 overflow-y-auto overscroll-contain [transform:translateZ(0)] z-50 min-w-[260px]"
+        >
           {materials.length > 6 && (
             <div className="sticky top-0 bg-[#12151C] p-2 border-b border-slate-400/15 z-10">
               <div className="relative">
@@ -638,6 +649,7 @@ function MaterialVisualPicker({
             {allowNone && (
               <button
                 type="button"
+                onMouseEnter={() => onHoverMaterial?.(null)}
                 onClick={() => {
                   onSelect('none');
                   handleClose();
@@ -667,6 +679,9 @@ function MaterialVisualPicker({
                   <button
                     key={m.id}
                     type="button"
+                    onMouseEnter={(e) => onHoverMaterial?.(m, e.currentTarget)}
+                    onFocus={(e) => onHoverMaterial?.(m, e.currentTarget)}
+                    onMouseLeave={() => onHoverMaterial?.(null)}
                     onClick={() => {
                       onSelect(m.id);
                       handleClose();
@@ -703,6 +718,161 @@ function MaterialVisualPicker({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function MaterialHoverCard({
+  material,
+  anchorRect,
+  ownedQty,
+  freeTestMode,
+}: {
+  material: Material;
+  anchorRect: { left: number; right: number; top: number; bottom: number };
+  ownedQty: number;
+  freeTestMode: boolean;
+}) {
+  if (typeof window === 'undefined') return null;
+
+  const cardWidth = 336;
+  const estHeight = 320;
+  const margin = 12;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+
+  const fitsRight = anchorRect.right + margin + cardWidth <= vw - margin;
+  const left = fitsRight
+    ? anchorRect.right + margin
+    : Math.max(margin, anchorRect.left - margin - cardWidth);
+  const top = Math.max(
+    margin,
+    Math.min(anchorRect.top - 8, vh - estHeight - margin)
+  );
+
+  const roleBadge =
+    material.forgeRole === 'fuel'
+      ? 'Hearth Fuel'
+      : material.forgeRole === 'flux'
+      ? 'Crucible Flux'
+      : material.forgeRole === 'quench'
+      ? 'Quench Medium'
+      : material.family;
+
+  const needsSocket =
+    material.family === 'Monster Cores' || material.family === 'Gemstones & Runes';
+
+  return (
+    <div
+      style={{ left, top, width: cardWidth }}
+      className="fixed z-[95] pointer-events-none rounded-xl border border-amber-500/45 bg-[#0F131B] shadow-2xl p-3.5 space-y-2.5 text-xs"
+    >
+      <div className="flex items-start justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <MaterialIconSvg material={material} className="w-10 h-10 shrink-0" />
+          <div className="min-w-0">
+            <div className="font-display text-sm font-bold text-[#F3EFE6] truncate">
+              {material.name}
+            </div>
+            <div className="text-[11px] font-mono text-stone-400">
+              Tier {material.tier} · {material.rarityLabel} ·{' '}
+              <span className="text-sky-300">{roleBadge}</span>
+            </div>
+          </div>
+        </div>
+        <span
+          className={`px-2 py-0.5 rounded border text-[10px] font-mono font-semibold shrink-0 ${
+            freeTestMode || ownedQty > 0
+              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+              : 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+          }`}
+        >
+          {freeTestMode ? 'Free-Test' : `Own ${ownedQty}`}
+        </span>
+      </div>
+
+      <div className="grid grid-cols-4 gap-1.5 text-[10.5px] font-mono">
+        <div className="rounded-md bg-[#181C24] border border-slate-400/15 px-2 py-1.5">
+          <div className="text-[9px] text-stone-400 uppercase">Heat</div>
+          <div className="font-semibold text-orange-300 tabular-nums">
+            {material.optimalHeat > 0 ? `${material.optimalHeat}°` : 'Ambient'}
+          </div>
+        </div>
+        <div className="rounded-md bg-[#181C24] border border-slate-400/15 px-2 py-1.5">
+          <div className="text-[9px] text-stone-400 uppercase">Instability</div>
+          <div
+            className={`font-semibold tabular-nums ${
+              material.instability >= 18
+                ? 'text-rose-300'
+                : material.instability > 0
+                ? 'text-amber-300'
+                : 'text-emerald-300'
+            }`}
+          >
+            {material.instability > 0 ? `+${material.instability}%` : '0% Safe'}
+          </div>
+        </div>
+        <div className="rounded-md bg-[#181C24] border border-slate-400/15 px-2 py-1.5">
+          <div className="text-[9px] text-stone-400 uppercase">Density</div>
+          <div className="font-semibold text-stone-100 tabular-nums">{material.density} kg</div>
+        </div>
+        <div className="rounded-md bg-[#181C24] border border-slate-400/15 px-2 py-1.5">
+          <div className="text-[9px] text-stone-400 uppercase">Value</div>
+          <div className="font-semibold text-amber-300 tabular-nums">
+            {material.baseMarketCost}g
+          </div>
+        </div>
+      </div>
+
+      {material.statBiases.length > 0 && (
+        <div className="space-y-1">
+          <div className="text-[10px] font-mono uppercase tracking-wider text-sky-300">
+            Equipment Stat Effects
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {material.statBiases.map((sb) => (
+              <span
+                key={sb}
+                className="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-[10.5px] font-medium text-sky-200"
+              >
+                {sb}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {material.specialEffects.length > 0 && (
+        <div className="rounded-lg bg-[#181C24] border border-amber-500/25 p-2 space-y-1">
+          <div className="text-[10px] font-mono uppercase tracking-wider text-amber-300 flex items-center gap-1">
+            <Sparkles className="w-3 h-3" />
+            <span>Special Forge &amp; Combat Effects</span>
+          </div>
+          <ul className="space-y-0.5 text-[11px] text-stone-200 leading-snug">
+            {material.specialEffects.map((eff) => (
+              <li key={eff} className="flex items-start gap-1.5">
+                <span className="text-amber-400 shrink-0">•</span>
+                <span>{eff}</span>
+              </li>
+            ))}
+          </ul>
+          {needsSocket && (
+            <div className="text-[10px] text-purple-300 pt-0.5">
+              Slot into a Monster Core / Gemstone / Runic socket to awaken full affixes.
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="border-t border-slate-400/15 pt-1.5 space-y-0.5 text-[10.5px]">
+        {material.buyerAppeals.length > 0 && (
+          <div className="text-stone-300 truncate">
+            <span className="text-stone-500">Appeals to: </span>
+            {material.buyerAppeals.join(', ')}
+          </div>
+        )}
+        <div className="text-stone-400 italic leading-snug line-clamp-2">{material.lore}</div>
+      </div>
     </div>
   );
 }
@@ -844,7 +1014,7 @@ function PurityVisualPicker({
             <span>{freeTestMode ? 'All Material Grades' : 'Available Owned Grades'}</span>
             <span className="font-mono tabular-nums">{visibleTiers.length}</span>
           </div>
-          <div className="p-1.5 space-y-1 max-h-64 overflow-y-auto">
+          <div className="p-1.5 space-y-1 max-h-64 overflow-y-auto overscroll-contain [transform:translateZ(0)]">
             {visibleTiers.length === 0 ? (
               <div className="px-3 py-4 text-center text-xs text-stone-400">
                 No purity grades owned for this material in your Silo.
@@ -999,6 +1169,25 @@ export const ForgeSandboxView = memo(function ForgeSandboxView({
   const [activeRiskIds, setActiveRiskIds] = useState<string[]>([]);
   const [lastOutcome, setLastOutcome] = useState<SimulatedForgeOutcome | null>(null);
   const [forgeStatusMsg, setForgeStatusMsg] = useState<string | null>(null);
+  const [hoveredMatInfo, setHoveredMatInfo] = useState<{
+    material: Material;
+    rect: { left: number; right: number; top: number; bottom: number };
+  } | null>(null);
+
+  const handleHoverMaterial = useCallback(
+    (material: Material | null, anchorEl?: HTMLElement | null) => {
+      if (!material || !anchorEl) {
+        setHoveredMatInfo(null);
+        return;
+      }
+      const r = anchorEl.getBoundingClientRect();
+      setHoveredMatInfo({
+        material,
+        rect: { left: r.left, right: r.right, top: r.top, bottom: r.bottom },
+      });
+    },
+    []
+  );
 
   useEffect(() => {
     if (initialTab) {
@@ -1207,9 +1396,19 @@ export const ForgeSandboxView = memo(function ForgeSandboxView({
   );
 
   const isBlueprintUnlocked = unlockedSet.has(blueprint.id);
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const prereqStatus = useMemo(
-    () => checkBlueprintResearchPrereqs(blueprint, state),
-    [blueprint, state]
+    () => checkBlueprintResearchPrereqs(blueprint, stateRef.current),
+    [
+      blueprint,
+      state.unlockedBlueprintIds,
+      state.forgedBlueprintMaxQuality,
+      state.xp.mainXp,
+      state.xp.typeXp,
+      state.xp.researchPoints,
+      state.playerSkillRanks,
+    ]
   );
 
   // Active XP & Hammer either comes from live player progression or Sandbox sliders
@@ -1650,6 +1849,7 @@ export const ForgeSandboxView = memo(function ForgeSandboxView({
   );
 
   const siloInventoryEntries = useMemo(() => {
+    if (activeTab !== 'crucible') return [];
     const q = siloSearch.trim().toLowerCase();
     return MATERIALS.map((mat) => {
       const buckets = state.materialPurities[mat.id];
@@ -1670,7 +1870,7 @@ export const ForgeSandboxView = memo(function ForgeSandboxView({
           mat.statBiases.some((sb) => sb.toLowerCase().includes(q))
         );
       });
-  }, [state.materialPurities, state.materials, siloSearch, siloFamily]);
+  }, [activeTab, state.materialPurities, state.materials, siloSearch, siloFamily]);
 
   const totalSiloSummary = useMemo(() => {
     let uniqueCount = 0;
@@ -2300,7 +2500,11 @@ export const ForgeSandboxView = memo(function ForgeSandboxView({
                         : 'bg-[#181C24] border-slate-400/10'
                     }`}
                   >
-                    <div className="sm:col-span-3 flex items-center gap-2.5 min-w-0">
+                    <div
+                      onMouseEnter={(e) => handleHoverMaterial(slot.material, e.currentTarget)}
+                      onMouseLeave={() => handleHoverMaterial(null)}
+                      className="sm:col-span-3 flex items-center gap-2.5 min-w-0 rounded-md p-0.5 hover:bg-white/[0.03] transition-colors cursor-help"
+                    >
                       <MaterialIconSvg material={slot.material} className="w-9 h-9 shrink-0" />
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
@@ -2328,6 +2532,7 @@ export const ForgeSandboxView = memo(function ForgeSandboxView({
                         getOwnedQty={getMaterialOwnedQty}
                         freeTestMode={freeTestMode}
                         onSelect={(matId) => updateSlotMaterial(idx, matId)}
+                        onHoverMaterial={handleHoverMaterial}
                         emptyLabel={`No owned ${spec?.label ?? 'slot'} material`}
                       />
                     </div>
@@ -2371,7 +2576,11 @@ export const ForgeSandboxView = memo(function ForgeSandboxView({
                 };
                 return (
                   <div className="grid sm:grid-cols-12 gap-2.5 items-center rounded-lg bg-[#181C24] border border-orange-500/25 p-3">
-                    <div className="sm:col-span-3 flex items-center gap-2.5">
+                    <div
+                      onMouseEnter={(e) => handleHoverMaterial(fuel, e.currentTarget)}
+                      onMouseLeave={() => handleHoverMaterial(null)}
+                      className="sm:col-span-3 flex items-center gap-2.5 rounded-md p-0.5 hover:bg-white/[0.03] transition-colors cursor-help"
+                    >
                       <MaterialIconSvg material={fuel} className="w-9 h-9 shrink-0" />
                       <div className="min-w-0">
                         <div className="flex items-center gap-1 text-xs font-semibold text-orange-300">
@@ -2395,6 +2604,7 @@ export const ForgeSandboxView = memo(function ForgeSandboxView({
                         getOwnedQty={getMaterialOwnedQty}
                         freeTestMode={freeTestMode}
                         onSelect={setFuelId}
+                        onHoverMaterial={handleHoverMaterial}
                         emptyLabel="No Hearth Fuel owned in Silo"
                         searchPlaceholder="Search hearth fuel..."
                       />
@@ -2434,7 +2644,13 @@ export const ForgeSandboxView = memo(function ForgeSandboxView({
                 };
                 return (
                   <div className="grid sm:grid-cols-12 gap-2.5 items-center rounded-lg bg-[#181C24] border border-slate-400/20 p-3">
-                    <div className="sm:col-span-3 flex items-center gap-2.5">
+                    <div
+                      onMouseEnter={(e) => flux && handleHoverMaterial(flux, e.currentTarget)}
+                      onMouseLeave={() => handleHoverMaterial(null)}
+                      className={`sm:col-span-3 flex items-center gap-2.5 rounded-md p-0.5 ${
+                        flux ? 'hover:bg-white/[0.03] transition-colors cursor-help' : ''
+                      }`}
+                    >
                       {flux ? (
                         <MaterialIconSvg material={flux} className="w-9 h-9 shrink-0" />
                       ) : (
@@ -2460,6 +2676,7 @@ export const ForgeSandboxView = memo(function ForgeSandboxView({
                         getOwnedQty={getMaterialOwnedQty}
                         freeTestMode={freeTestMode}
                         onSelect={setFluxId}
+                        onHoverMaterial={handleHoverMaterial}
                         allowNone
                         noneLabel="No Crucible Flux (0g · Standard Impurity Risk)"
                         noneIcon={
@@ -2510,7 +2727,13 @@ export const ForgeSandboxView = memo(function ForgeSandboxView({
                 };
                 return (
                   <div className="grid sm:grid-cols-12 gap-2.5 items-center rounded-lg bg-[#181C24] border border-sky-500/25 p-3">
-                    <div className="sm:col-span-3 flex items-center gap-2.5">
+                    <div
+                      onMouseEnter={(e) => quench && handleHoverMaterial(quench, e.currentTarget)}
+                      onMouseLeave={() => handleHoverMaterial(null)}
+                      className={`sm:col-span-3 flex items-center gap-2.5 rounded-md p-0.5 ${
+                        quench ? 'hover:bg-white/[0.03] transition-colors cursor-help' : ''
+                      }`}
+                    >
                       {quench ? (
                         <MaterialIconSvg material={quench} className="w-9 h-9 shrink-0" />
                       ) : (
@@ -2537,6 +2760,7 @@ export const ForgeSandboxView = memo(function ForgeSandboxView({
                         getOwnedQty={getMaterialOwnedQty}
                         freeTestMode={freeTestMode}
                         onSelect={setQuenchId}
+                        onHoverMaterial={handleHoverMaterial}
                         allowNone
                         noneLabel="Plain Water Trough (0g · +0% Trait Bonus)"
                         noneIcon={
@@ -3814,6 +4038,15 @@ export const ForgeSandboxView = memo(function ForgeSandboxView({
           )}
         </div>
       </div>
+      )}
+
+      {hoveredMatInfo && (
+        <MaterialHoverCard
+          material={hoveredMatInfo.material}
+          anchorRect={hoveredMatInfo.rect}
+          ownedQty={getMaterialOwnedQty(hoveredMatInfo.material.id)}
+          freeTestMode={freeTestMode}
+        />
       )}
     </div>
   );

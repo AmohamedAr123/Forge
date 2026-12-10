@@ -1,4 +1,4 @@
-import { useEffect, useRef, type MutableRefObject } from 'react';
+import { memo, useEffect, useRef, type MutableRefObject } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { PlacedShopFurniture, VaultGearItem } from '../context/GameStateContext';
@@ -247,7 +247,7 @@ function getFurnitureHalfExtents(item: PlacedShopFurniture): [number, number] {
   return [0.64, 0.56];
 }
 
-export function FirstPersonShop3D({
+export const FirstPersonShop3D = memo(function FirstPersonShop3D({
   resetNonce = 0,
   pointerLockWanted,
   modalOpen = false,
@@ -378,6 +378,12 @@ export function FirstPersonShop3D({
     }
     lockFnRef.current?.(pointerLockWanted && !modalOpen && !moveMode);
   }, [pointerLockWanted, modalOpen, moveMode]);
+
+  useEffect(() => {
+    if (!modalOpen) {
+      wakeRenderRef.current?.();
+    }
+  }, [furnaceActive, readyPickupGear, modalOpen]);
 
   useEffect(() => {
     rebuildNpcRef.current?.(npcTraits);
@@ -662,7 +668,9 @@ export function FirstPersonShop3D({
 
       furnitureList.forEach((item) => {
         furnitureMap.set(item.id, item);
-        const built = buildPurchasedFurnitureGroup(item, gearList, env.mats);
+        const built = buildPurchasedFurnitureGroup(item, gearList, env.mats, () => {
+          shadowDirty = true;
+        });
         built.group.updateMatrixWorld(true);
         built.group.traverse((child) => {
           if ((child as THREE.Mesh).isMesh) {
@@ -809,22 +817,34 @@ export function FirstPersonShop3D({
           heldItemPivot.remove(heldItemPivot.children[0]);
         }
         if (isExtruded) {
+          // Slight emissive map boost so weapon/shield colors read crisply in any corner of the shop
+          const mat = (mesh as THREE.Mesh).material;
+          if (mat instanceof THREE.MeshStandardMaterial && mat.map) {
+            mat.emissiveMap = mat.map;
+            mat.emissive.setHex(0xffffff);
+            mat.emissiveIntensity = 0.25;
+            mat.needsUpdate = true;
+          }
+          mesh.rotation.order = 'YXZ';
           if (heldIsToolOrBlade) {
-            mesh.rotation.set(0.16, -0.58, 0.14);
-            mesh.scale.setScalar(1.0);
+            // Classic Minecraft right-hand pose: blade diagonal forward & upward, hilt resting in hand
+            mesh.rotation.set(-0.24, -0.88, Math.PI * 0.42);
+            mesh.scale.setScalar(1.06);
           } else {
-            mesh.rotation.set(0.08, -0.42, 0.05);
-            mesh.scale.setScalar(0.86);
+            mesh.rotation.set(-0.08, -0.52, 0.04);
+            mesh.scale.setScalar(0.92);
           }
         } else if (heldIsToolOrBlade) {
-          mesh.rotation.set(-0.52, -0.22, 0.24);
-          mesh.scale.setScalar(0.95);
+          mesh.rotation.order = 'YXZ';
+          mesh.rotation.set(-0.62, -0.25, 0.26);
+          mesh.scale.setScalar(0.98);
         } else {
-          mesh.rotation.set(-0.14, -0.42, 0.08);
-          mesh.scale.setScalar(0.88);
+          mesh.rotation.order = 'YXZ';
+          mesh.rotation.set(-0.14, -0.44, 0.08);
+          mesh.scale.setScalar(0.9);
         }
         heldItemPivot.add(mesh);
-        heldItemPivot.position.set(0.4, -0.34, -0.56);
+        heldItemPivot.position.set(0.34, -0.21, -0.58);
         heldItemPivot.visible = true;
         heldItemPivot.updateMatrixWorld(true);
       };
@@ -857,14 +877,16 @@ export function FirstPersonShop3D({
     rebuildHeldGear(heldGearRef.current);
     rebuildHeldGearFnRef.current = rebuildHeldGear;
 
-    // Ready-to-Grab Finished Gear Floating on the Master Anvil
+    // Ready-to-Grab Finished Gear Floating on the Master Anvil (Real 3D Extruded Crafted Mesh)
     const anvilPickupPivot = new THREE.Group();
-    anvilPickupPivot.position.set(0.85, 1.15, -0.2);
+    anvilPickupPivot.position.set(0.85, 1.38, -0.2);
     anvilPickupPivot.visible = false;
     coreStationMap.get('forge_anvil')?.add(anvilPickupPivot);
     let anvilPickupDisposables: Array<{ dispose: () => void }> = [];
+    let anvilPickupBuildRev = 0;
 
     const rebuildAnvilPickup = (gear: VaultGearItem | null) => {
+      const rev = ++anvilPickupBuildRev;
       anvilPickupDisposables.forEach((d) => d.dispose());
       anvilPickupDisposables = [];
       while (anvilPickupPivot.children.length > 0) {
@@ -875,19 +897,53 @@ export function FirstPersonShop3D({
         anvilPickupPivot.updateMatrixWorld(true);
         return;
       }
-      const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
-        anvilPickupDisposables.push(g);
-        return g;
+
+      const mountAnvilMesh = (mesh: THREE.Object3D, disposables: Array<{ dispose: () => void }>, isExtruded: boolean) => {
+        if (disposed || rev !== anvilPickupBuildRev) {
+          disposables.forEach((d) => d.dispose());
+          return;
+        }
+        anvilPickupDisposables.forEach((d) => d.dispose());
+        anvilPickupDisposables = disposables;
+        while (anvilPickupPivot.children.length > 0) {
+          anvilPickupPivot.remove(anvilPickupPivot.children[0]);
+        }
+        if (isExtruded) {
+          const mat = (mesh as THREE.Mesh).material;
+          if (mat instanceof THREE.MeshStandardMaterial && mat.map) {
+            mat.emissiveMap = mat.map;
+            mat.emissive.setHex(0xffffff);
+            mat.emissiveIntensity = 0.22;
+            mat.needsUpdate = true;
+          }
+          mesh.scale.setScalar(1.0);
+        } else {
+          mesh.scale.setScalar(1.08);
+        }
+        anvilPickupPivot.add(mesh);
+        anvilPickupPivot.visible = true;
+        anvilPickupPivot.updateMatrixWorld(true);
+        shadowDirty = true;
       };
-      const trackMat = <T extends THREE.Material>(m: T): T => {
-        anvilPickupDisposables.push(m);
-        return m;
-      };
-      const mesh = buildMiniCraftedGearMesh(gear, env.mats, trackGeo, trackMat);
-      mesh.scale.setScalar(1.08);
-      anvilPickupPivot.add(mesh);
-      anvilPickupPivot.visible = true;
-      anvilPickupPivot.updateMatrixWorld(true);
+
+      buildExtrudedBlueprintMesh(gear)
+        .then(({ mesh, disposables }) => {
+          mountAnvilMesh(mesh, disposables, true);
+        })
+        .catch(() => {
+          if (disposed || rev !== anvilPickupBuildRev) return;
+          const fallbackDisposables: Array<{ dispose: () => void }> = [];
+          const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+            fallbackDisposables.push(g);
+            return g;
+          };
+          const trackMat = <T extends THREE.Material>(m: T): T => {
+            fallbackDisposables.push(m);
+            return m;
+          };
+          const fallback = buildMiniCraftedGearMesh(gear, env.mats, trackGeo, trackMat);
+          mountAnvilMesh(fallback, fallbackDisposables, false);
+        });
     };
     rebuildAnvilPickup(readyPickupGearRef.current);
     rebuildAnvilPickupFnRef.current = rebuildAnvilPickup;
@@ -1739,9 +1795,9 @@ export function FirstPersonShop3D({
           Math.cos(elapsed * 2.1) * 0.004 * (1 - walkAmp * 0.5);
 
         heldItemPivot.position.set(
-          0.4 + handBobX + heldLookLagX + swingOffsetX,
-          -0.34 + handBobY + heldLookLagY + raiseOffset + swingOffsetY,
-          -0.56 + swingOffsetZ
+          0.34 + handBobX + heldLookLagX + swingOffsetX,
+          -0.21 + handBobY + heldLookLagY + raiseOffset + swingOffsetY,
+          -0.58 + swingOffsetZ
         );
         heldItemPivot.rotation.set(
           swingRotX + heldLookLagY * 0.45,
@@ -1908,7 +1964,7 @@ export function FirstPersonShop3D({
 
       if (anvilPickupPivot.visible) {
         anvilPickupPivot.rotation.y += delta * 1.5;
-        anvilPickupPivot.position.y = 1.15 + Math.sin(elapsed * 3.1) * 0.04;
+        anvilPickupPivot.position.y = 1.38 + Math.sin(elapsed * 3.1) * 0.045;
         anvilPickupPivot.updateMatrixWorld(true);
       }
 
@@ -1928,18 +1984,18 @@ export function FirstPersonShop3D({
         const ch = container.clientHeight;
         let onScreen = false;
         if (isInsideStore && cw > 0 && ch > 0 && !modalOpenRef.current && forgeTf) {
-          const [fxOff, fzOff] = rotateXZ(0.0, -0.25, forgeTf.rotY);
-          _projVec.set(forgeTf.x + fxOff, 2.55, forgeTf.z + fzOff).project(camera);
+          const [fxOff, fzOff] = rotateXZ(0.15, -0.25, forgeTf.rotY);
+          _projVec.set(forgeTf.x + fxOff, 1.88, forgeTf.z + fzOff).project(camera);
           if (
             _projVec.z >= -1 &&
             _projVec.z <= 1 &&
-            Math.abs(_projVec.x) <= 0.96 &&
-            Math.abs(_projVec.y) <= 0.96
+            Math.abs(_projVec.x) <= 1.2 &&
+            Math.abs(_projVec.y) <= 1.2
           ) {
             const rawPx = (_projVec.x * 0.5 + 0.5) * cw;
             const rawPy = (-_projVec.y * 0.5 + 0.5) * ch;
-            const px = Math.max(132, Math.min(cw - 132, rawPx));
-            const py = Math.max(118, Math.min(ch - 20, rawPy));
+            const px = Math.max(138, Math.min(cw - 138, rawPx));
+            const py = Math.max(120, Math.min(ch - 24, rawPy));
             if (overlayEl) {
               overlayEl.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) translate(-50%, -100%)`;
               overlayEl.style.opacity = '1';
@@ -2107,4 +2163,4 @@ export function FirstPersonShop3D({
       }`}
     />
   );
-}
+});

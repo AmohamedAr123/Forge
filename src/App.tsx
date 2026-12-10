@@ -174,7 +174,7 @@ function AppShell() {
   return (
     <div className="min-h-screen bg-[#0B0D11] text-[#E8E4DC] flex flex-col">
       {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-40 border-b border-slate-400/15 bg-[#0B0D11]/95 backdrop-blur-md">
+      <header className="sticky top-0 z-40 border-b border-slate-400/15 bg-[#0B0D11]">
         <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-12 sm:h-14 flex items-center justify-between gap-2 sm:gap-4">
           {/* Zone 1: Single-line Wordmark */}
           <button

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { PlacedShopFurniture, VaultGearItem } from '../context/GameStateContext';
 import type { CoreStationId, StationTransform } from '../data/shopFurnitureCatalog';
+import { buildExtrudedBlueprintMesh } from './extrudedBlueprint3D';
 import { mergeAndFreezeStaticGroup, type ShopEnvironmentMaterials, type TextureQuality } from './shopEnvironment3D';
 
 const _tmpStationBox = new THREE.Box3();
@@ -315,7 +316,8 @@ export function buildMiniCraftedGearMesh(
 export function buildPurchasedFurnitureGroup(
   item: PlacedShopFurniture,
   vaultGear: VaultGearItem[],
-  mats: ShopEnvironmentMaterials
+  mats: ShopEnvironmentMaterials,
+  onAsyncMeshReady?: () => void
 ): {
   group: THREE.Group;
   hitSize: [number, number, number];
@@ -324,6 +326,7 @@ export function buildPurchasedFurnitureGroup(
   standGearHitboxes: THREE.Mesh[];
   cleanup: () => void;
 } {
+  let cancelled = false;
   const disposables: Array<{ dispose: () => void }> = [];
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     disposables.push(g);
@@ -337,6 +340,65 @@ export function buildPurchasedFurnitureGroup(
   const group = new THREE.Group();
   group.position.set(item.x, 0, item.z);
   group.rotation.y = item.rotY;
+
+  const mountExtrudedGearOnStand = (
+    gear: VaultGearItem,
+    mountOpts: {
+      position: [number, number, number];
+      rotation?: [number, number, number];
+      scale?: number;
+      isSpinning?: boolean;
+    }
+  ) => {
+    const holder = new THREE.Group();
+    holder.position.set(
+      mountOpts.position[0],
+      mountOpts.position[1],
+      mountOpts.position[2]
+    );
+    if (mountOpts.rotation) {
+      holder.rotation.set(
+        mountOpts.rotation[0],
+        mountOpts.rotation[1],
+        mountOpts.rotation[2]
+      );
+    }
+    if (mountOpts.isSpinning) {
+      holder.userData.isSpinning = true;
+    }
+    group.add(holder);
+
+    buildExtrudedBlueprintMesh(gear)
+      .then(({ mesh, disposables: extDisposables }) => {
+        if (cancelled) {
+          extDisposables.forEach((d) => d.dispose());
+          return;
+        }
+        disposables.push(...extDisposables);
+        const s = mountOpts.scale ?? 0.9;
+        mesh.scale.setScalar(s);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        const mat = mesh.material;
+        if (mat instanceof THREE.MeshStandardMaterial && mat.map) {
+          mat.emissiveMap = mat.map;
+          mat.emissive.setHex(0xffffff);
+          mat.emissiveIntensity = 0.14;
+          mat.needsUpdate = true;
+        }
+        holder.add(mesh);
+        holder.updateMatrixWorld(true);
+        onAsyncMeshReady?.();
+      })
+      .catch(() => {
+        if (cancelled) return;
+        const fallback = buildMiniCraftedGearMesh(gear, mats, trackGeo, trackMat);
+        fallback.scale.setScalar(mountOpts.scale ?? 0.9);
+        holder.add(fallback);
+        holder.updateMatrixWorld(true);
+        onAsyncMeshReady?.();
+      });
+  };
 
   const getSlotGear = (idx: number): VaultGearItem | null => {
     const id = item.displayedGearIds[idx];
@@ -395,11 +457,13 @@ export function buildPurchasedFurnitureGroup(
 
       const gear = getSlotGear(idx);
       if (gear) {
-        const mesh = buildMiniCraftedGearMesh(gear, mats, trackGeo, trackMat);
-        mesh.position.set((idx - 1) * 0.06, sy + 0.03, 0.04);
-        mesh.scale.setScalar(0.82);
-        group.add(mesh);
-        registerStandGearHitbox(gear, [0.44, 0.44, 0.46], [(idx - 1) * 0.06, sy + 0.24, 0.08]);
+        const sx = (idx - 1) * 0.32;
+        mountExtrudedGearOnStand(gear, {
+          position: [sx, sy + 0.24, 0.04],
+          rotation: [-0.14, 0.12 * (1 - idx), 0],
+          scale: 0.68,
+        });
+        registerStandGearHitbox(gear, [0.44, 0.44, 0.46], [sx, sy + 0.24, 0.08]);
       }
     });
     const crown = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.3, 0.09, 0.58)), mats.brassMat);
@@ -430,11 +494,12 @@ export function buildPurchasedFurnitureGroup(
 
       const gear = getSlotGear(idx);
       if (gear) {
-        const mesh = buildMiniCraftedGearMesh(gear, mats, trackGeo, trackMat);
-        mesh.position.set(sx, 0.42, 0.06);
-        mesh.scale.setScalar(1.05);
-        group.add(mesh);
-        registerStandGearHitbox(gear, [0.3, 1.08, 0.3], [sx, 0.88, 0.12]);
+        mountExtrudedGearOnStand(gear, {
+          position: [sx, 0.95, 0.05],
+          rotation: [0, 0, Math.PI * 0.25],
+          scale: 0.92,
+        });
+        registerStandGearHitbox(gear, [0.34, 1.08, 0.3], [sx, 0.92, 0.12]);
       }
     });
     hitSize = [1.55, 1.95, 0.36];
@@ -454,18 +519,19 @@ export function buildPurchasedFurnitureGroup(
 
     const slot0 = getSlotGear(0);
     if (slot0) {
-      const m0 = buildMiniCraftedGearMesh(slot0, mats, trackGeo, trackMat);
-      m0.position.set(0, 0.95, 0.08);
-      m0.scale.setScalar(1.32);
-      group.add(m0);
+      mountExtrudedGearOnStand(slot0, {
+        position: [0, 1.2, 0.14],
+        scale: 1.05,
+      });
       registerStandGearHitbox(slot0, [0.46, 0.62, 0.38], [0, 1.2, 0.14]);
     }
     const slot1 = getSlotGear(1);
     if (slot1) {
-      const m1 = buildMiniCraftedGearMesh(slot1, mats, trackGeo, trackMat);
-      m1.position.set(0.32, 1.45, 0.06);
-      m1.scale.setScalar(1.05);
-      group.add(m1);
+      mountExtrudedGearOnStand(slot1, {
+        position: [0.34, 1.56, 0.08],
+        rotation: [0, 0.18, 0],
+        scale: 0.85,
+      });
       registerStandGearHitbox(slot1, [0.34, 0.62, 0.32], [0.34, 1.65, 0.1]);
     }
     hitSize = [1.05, 1.9, 0.65];
@@ -489,11 +555,11 @@ export function buildPurchasedFurnitureGroup(
 
     const relic = getSlotGear(0);
     if (relic) {
-      const m = buildMiniCraftedGearMesh(relic, mats, trackGeo, trackMat);
-      m.position.y = 1.32;
-      m.scale.setScalar(1.22);
-      m.userData.isSpinning = true;
-      group.add(m);
+      mountExtrudedGearOnStand(relic, {
+        position: [0, 1.5, 0],
+        scale: 0.95,
+        isSpinning: true,
+      });
       registerStandGearHitbox(relic, [0.46, 0.6, 0.46], [0, 1.56, 0]);
     } else {
       const crystal = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.14, 0)), mats.crystalMat);
@@ -633,6 +699,7 @@ export function buildPurchasedFurnitureGroup(
     radius,
     standGearHitboxes,
     cleanup: () => {
+      cancelled = true;
       disposables.forEach((d) => d.dispose());
     },
   };
