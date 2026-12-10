@@ -251,6 +251,7 @@ export function buildOutsideWorld(
   setExpansionLevel: (level: 0 | 1 | 2) => void;
   setTextureQuality: (quality: TextureQuality) => void;
   setOutsideDetailVisible: (visible: boolean) => void;
+  setWanderingNpcsVisible: (visible: boolean) => void;
   updateTownNpcs: (npcs: GeneratedNpc[]) => void;
   getVisibleNpcCount: () => number;
   update: (elapsed: number, delta: number, playerX: number, playerZ: number) => void;
@@ -1132,6 +1133,14 @@ export function buildOutsideWorld(
   const lastWalkerFaceLod = new Int8Array(walkingNpcs.length).fill(-1);
   let worldFrame = 0;
   let outsideDetailVisible = true;
+  let wanderingNpcsEnabled = true;
+
+  const setWanderingNpcsVisible = (visible: boolean) => {
+    wanderingNpcsEnabled = visible;
+    for (let i = 0; i < walkingNpcs.length; i++) {
+      walkingNpcs[i].rig.group.visible = visible && outsideDetailVisible;
+    }
+  };
 
   const setOutsideDetailVisible = (visible: boolean) => {
     if (outsideDetailVisible === visible) return;
@@ -1147,7 +1156,7 @@ export function buildOutsideWorld(
       stationaryNpcs[i].rig.group.visible = visible;
     }
     for (let i = 0; i < walkingNpcs.length; i++) {
-      walkingNpcs[i].rig.group.visible = visible;
+      walkingNpcs[i].rig.group.visible = visible && wanderingNpcsEnabled;
     }
   };
 
@@ -1235,69 +1244,71 @@ export function buildOutsideWorld(
       }
     }
 
-    for (let i = 0; i < walkingNpcs.length; i++) {
-      const actor = walkingNpcs[i];
-      const distToPlayer = Math.hypot(playerX - actor.x, playerZ - actor.z);
-      let animMode: 'idle' | 'walk' = 'idle';
+    if (wanderingNpcsEnabled) {
+      for (let i = 0; i < walkingNpcs.length; i++) {
+        const actor = walkingNpcs[i];
+        const distToPlayer = Math.hypot(playerX - actor.x, playerZ - actor.z);
+        let animMode: 'idle' | 'walk' = 'idle';
 
-      if (distToPlayer < 2.4) {
-        const targetYaw = Math.atan2(playerX - actor.x, playerZ - actor.z);
-        let diff = ((targetYaw - actor.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
-        if (diff < -Math.PI) diff += Math.PI * 2;
-        actor.yaw += diff * (1 - Math.exp(-5 * delta));
-        actor.rig.group.rotation.y = actor.yaw;
-        actor.rig.headPivot.rotation.y = THREE.MathUtils.clamp(diff * 0.4, -0.45, 0.45);
-        animMode = 'idle';
-      } else {
-        const [tx, tz] = actor.waypoints[actor.wpIndex];
-        const dx = tx - actor.x;
-        const dz = tz - actor.z;
-        const dist = Math.hypot(dx, dz);
-
-        if (dist < 0.32) {
-          actor.waitTimer += delta;
-          actor.rig.headPivot.rotation.y = 0;
-          animMode = 'idle';
-          if (actor.waitTimer > 1.4) {
-            actor.waitTimer = 0;
-            actor.wpIndex = (actor.wpIndex + 1) % actor.waypoints.length;
-          }
-        } else {
-          const step = Math.min(dist, actor.speed * delta);
-          actor.x += (dx / dist) * step;
-          actor.z += (dz / dist) * step;
-
-          const desiredYaw = Math.atan2(dx, dz);
-          let diff = ((desiredYaw - actor.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+        if (distToPlayer < 2.4) {
+          const targetYaw = Math.atan2(playerX - actor.x, playerZ - actor.z);
+          let diff = ((targetYaw - actor.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
           if (diff < -Math.PI) diff += Math.PI * 2;
-          actor.yaw += diff * (1 - Math.exp(-7 * delta));
-          actor.rig.group.position.set(actor.x, 0, actor.z);
+          actor.yaw += diff * (1 - Math.exp(-5 * delta));
           actor.rig.group.rotation.y = actor.yaw;
+          actor.rig.headPivot.rotation.y = THREE.MathUtils.clamp(diff * 0.4, -0.45, 0.45);
+          animMode = 'idle';
+        } else {
+          const [tx, tz] = actor.waypoints[actor.wpIndex];
+          const dx = tx - actor.x;
+          const dz = tz - actor.z;
+          const dist = Math.hypot(dx, dz);
 
-          actor.walkPhase += delta * actor.speed * 4.8;
-          actor.rig.headPivot.rotation.y = THREE.MathUtils.clamp(diff * 0.3, -0.3, 0.3);
-          animMode = 'walk';
+          if (dist < 0.32) {
+            actor.waitTimer += delta;
+            actor.rig.headPivot.rotation.y = 0;
+            animMode = 'idle';
+            if (actor.waitTimer > 1.4) {
+              actor.waitTimer = 0;
+              actor.wpIndex = (actor.wpIndex + 1) % actor.waypoints.length;
+            }
+          } else {
+            const step = Math.min(dist, actor.speed * delta);
+            actor.x += (dx / dist) * step;
+            actor.z += (dz / dist) * step;
+
+            const desiredYaw = Math.atan2(dx, dz);
+            let diff = ((desiredYaw - actor.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+            if (diff < -Math.PI) diff += Math.PI * 2;
+            actor.yaw += diff * (1 - Math.exp(-7 * delta));
+            actor.rig.group.position.set(actor.x, 0, actor.z);
+            actor.rig.group.rotation.y = actor.yaw;
+
+            actor.walkPhase += delta * actor.speed * 4.8;
+            actor.rig.headPivot.rotation.y = THREE.MathUtils.clamp(diff * 0.3, -0.3, 0.3);
+            animMode = 'walk';
+          }
         }
-      }
 
-      const isVisible = distToPlayer <= 20;
-      if (actor.rig.group.visible !== isVisible) {
-        actor.rig.group.visible = isVisible;
-      }
-      if (!isVisible) continue;
+        const isVisible = distToPlayer <= 20;
+        if (actor.rig.group.visible !== isVisible) {
+          actor.rig.group.visible = isVisible;
+        }
+        if (!isVisible) continue;
 
-      const showFace = distToPlayer <= 10 ? 1 : 0;
-      if (lastWalkerFaceLod[i] !== showFace) {
-        lastWalkerFaceLod[i] = showFace;
-        actor.rig.setFaceDetailVisible?.(showFace === 1);
-      }
+        const showFace = distToPlayer <= 10 ? 1 : 0;
+        if (lastWalkerFaceLod[i] !== showFace) {
+          lastWalkerFaceLod[i] = showFace;
+          actor.rig.setFaceDetailVisible?.(showFace === 1);
+        }
 
-      walkerPoseDeltas[i] += delta;
-      if (distToPlayer <= 16 || (worldFrame + i) % 3 === 0) {
-        actor.rig.update(animMode, elapsed, walkerPoseDeltas[i], actor.walkPhase);
-        walkerPoseDeltas[i] = 0;
+        walkerPoseDeltas[i] += delta;
+        if (distToPlayer <= 16 || (worldFrame + i) % 3 === 0) {
+          actor.rig.update(animMode, elapsed, walkerPoseDeltas[i], actor.walkPhase);
+          walkerPoseDeltas[i] = 0;
+        }
+        actor.rig.group.updateMatrixWorld(true);
       }
-      actor.rig.group.updateMatrixWorld(true);
     }
   };
 
@@ -1380,6 +1391,7 @@ export function buildOutsideWorld(
     setExpansionLevel,
     setTextureQuality,
     setOutsideDetailVisible,
+    setWanderingNpcsVisible,
     updateTownNpcs,
     getVisibleNpcCount,
     update,

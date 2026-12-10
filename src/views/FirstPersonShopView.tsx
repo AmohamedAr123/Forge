@@ -41,6 +41,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { PurchasedGearItem } from '../App';
+import { BiomeIconSvg } from '../components/BiomeIconSvg';
 import { DictionaryIcon } from '../components/DictionaryIcon';
 import { EncounterIconSvg } from '../components/EncounterIconSvg';
 import { EquipmentSvg } from '../components/EquipmentSvg';
@@ -196,6 +197,7 @@ export function FirstPersonShopView({
   const lookSensitivity = settings.lookSensitivity;
   const invertY = settings.invertY;
   const castShadows = settings.castShadows;
+  const showWanderingNpcs = settings.showWanderingNpcs;
 
   const isTouchScreen = useMemo(() => {
     if (typeof window === 'undefined') return false;
@@ -943,6 +945,7 @@ export function FirstPersonShopView({
         modalOpen={anyModalOpen}
         textureQuality={textureQuality}
         castShadows={castShadows}
+        showWanderingNpcs={showWanderingNpcs}
         shopExpansionLevel={state.shopExpansionLevel}
         coreStationTransforms={state.coreStationTransforms}
         shopFurniture={state.shopFurniture}
@@ -1527,6 +1530,20 @@ export function FirstPersonShopView({
               }`}
             >
               {castShadows ? 'On' : 'Off'}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="text-stone-300">Wandering NPCs</span>
+            <button
+              onClick={() => void updateSettings({ showWanderingNpcs: !showWanderingNpcs })}
+              className={`px-3 min-h-[34px] rounded-md border font-medium cursor-pointer ${
+                showWanderingNpcs
+                  ? 'border-amber-500 bg-amber-500 text-[#0B0D11]'
+                  : 'border-slate-400/20 bg-[#181C24] text-stone-300'
+              }`}
+            >
+              {showWanderingNpcs ? 'Visible' : 'Hidden'}
             </button>
           </div>
 
@@ -4163,25 +4180,32 @@ export function FirstPersonShopView({
                             : 'border-slate-400/15 bg-[#181C24] hover:border-sky-500/40'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-[#F3EFE6] truncate">
-                            {b.name}
-                          </span>
-                          <span
-                            className={`font-mono text-[10px] px-1.5 py-0.5 rounded shrink-0 ${
-                              locked
-                                ? 'bg-rose-500/15 text-rose-300'
-                                : 'bg-emerald-500/15 text-emerald-300'
-                            }`}
-                          >
-                            Lv {b.requiredGuildLevel}
-                          </span>
-                        </div>
-                        <div className="text-[10px] text-stone-400 mt-0.5 flex items-center justify-between">
-                          <span>
-                            Tier {b.tier} · {b.tierName}
-                          </span>
-                          <span className="text-amber-300/90 font-mono">{b.hazard.name}</span>
+                        <div className="flex items-center gap-2.5">
+                          <BiomeIconSvg biomeId={b.id} tier={b.tier} className="w-8 h-8" />
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-[#F3EFE6] truncate">
+                                {b.name}
+                              </span>
+                              <span
+                                className={`font-mono text-[10px] px-1.5 py-0.5 rounded shrink-0 ${
+                                  locked
+                                    ? 'bg-rose-500/15 text-rose-300'
+                                    : 'bg-emerald-500/15 text-emerald-300'
+                                }`}
+                              >
+                                Lv {b.requiredGuildLevel}
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-stone-400 mt-0.5 flex items-center justify-between gap-1">
+                              <span className="truncate">
+                                Tier {b.tier} · {b.tierName}
+                              </span>
+                              <span className="text-amber-300/90 font-mono truncate">
+                                {b.hazard.name}
+                              </span>
+                            </div>
+                          </div>
                         </div>
                       </button>
                     );
@@ -4192,15 +4216,22 @@ export function FirstPersonShopView({
                 <div className="space-y-4">
                   <div className="rounded-xl border border-slate-400/15 bg-[#181C24] p-4 space-y-3">
                     <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <div className="text-[11px] font-mono uppercase tracking-wider text-sky-400">
-                          Tier {selectedBiome.tier} · {selectedBiome.tierName} ·{' '}
-                          {selectedBiome.recommendedGearLabel}
+                      <div className="flex items-start gap-3 min-w-0">
+                        <BiomeIconSvg
+                          biomeId={selectedBiome.id}
+                          tier={selectedBiome.tier}
+                          className="w-11 h-11 mt-0.5"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-mono uppercase tracking-wider text-sky-400">
+                            Tier {selectedBiome.tier} · {selectedBiome.tierName} ·{' '}
+                            {selectedBiome.recommendedGearLabel}
+                          </div>
+                          <h3 className="font-display text-lg font-bold text-[#F3EFE6]">
+                            {selectedBiome.name}
+                          </h3>
+                          <p className="text-xs text-stone-300 mt-0.5">{selectedBiome.flavorNote}</p>
                         </div>
-                        <h3 className="font-display text-lg font-bold text-[#F3EFE6]">
-                          {selectedBiome.name}
-                        </h3>
-                        <p className="text-xs text-stone-300 mt-0.5">{selectedBiome.flavorNote}</p>
                       </div>
                       <span
                         className={`px-2.5 py-1 rounded-md font-mono text-xs border ${

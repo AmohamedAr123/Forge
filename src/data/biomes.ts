@@ -908,7 +908,7 @@ export const WORLD_BIOMES: WorldBiomeSpec[] = [
     requiredGuildLevel: 19,
     recommendedMemberLevel: 24,
     travelHoursRoundTrip: 32,
-    biomeCostMultiplier: 215,
+    biomeCostMultiplier: 222,
     hazard: {
       id: 'extreme_heat',
       name: 'Extreme Heat',

@@ -99,25 +99,25 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
   },
   {
     id: 'dict_fuel_flux',
-    term: 'Furnace Fuels, Heat Window & Fluxes',
+    term: 'Furnace Fuels, Heat Window & Fluxes (Purity-Scaled)',
     category: 'Forging & Risk',
-    shortTag: 'Thermal Control',
+    shortTag: 'Thermal Control & Quality',
     definition:
-      'Every slotted material has an Optimal Heat rating. Wood Charcoal caps at 55°, Deep-Seam Coal reaches 82°, Dragon-Coke hits 100°, and mythic World-Forge Soul Coal burns up to 116° while lifting Quality Ceiling (+12). If your slotted material heat exceeds fuel capacity by more than 8°, you suffer a +22% Slag penalty. Limestone (-5% Slag), Borax (-12% Slag), and Nether-Vein Sulfur (-16% Slag, +8% Fire/Armor Pen) tame volatile blends.',
+      'Every slotted material has an Optimal Heat rating, and Fuel/Flux/Quench consumables each carry Purity grades (Cracked → Primordial). Mirefen Dried Peat (46°), Hardwood Charcoal (55°), Deep-Seam Coal (82°), Dragon-Coke (100°), and World-Forge Soul Coal (116°, +12 Quality Ceiling) scale with Fuel Purity (-6° Cracked up to +16° Primordial, plus -6% Slag & 0.82× Forge Time). Limestone (-5% Slag), Borax (-12% Slag), and Nether-Vein Sulfur (-16% Slag, +8% Fire/Armor Pen) scale from 0.72× to 1.85× strength by Flux Purity. Hover any material in the Stone Hearth Forge to inspect its exact forging effects.',
     formulaOrRule:
-      'Fuel Units Needed = ceil(Difficulty / 28) · Over-Heat Gap > 8° adds +22% Slag Risk.',
-    relatedTerms: ['Quench Baths', 'Workshop Floor Layout', 'Crucible Alloy Smelting'],
+      'Fuel Units = ceil(Difficulty / 28) · Purity shifts Fuel Heat (-6° to +16°), Slag (+4% to -6%), and Flux Power (0.72×–1.85×).',
+    relatedTerms: ['Quench Baths & Execution Timing', 'Material Purity (6 Grades)', 'Crucible Alloy Smelting (6 Composites)'],
   },
   {
     id: 'dict_quench_timing',
     term: 'Quench Baths & Execution Timing',
     category: 'Forging & Risk',
-    shortTag: 'Heat & Hammer Skill',
+    shortTag: 'Crack Guard · Traits · Purity',
     definition:
-      'After shaping the metal, your Quench medium cools the piece and locks in traits: Cold Brine (+4% crack guard, +5% traits), Tempering Oil (+9% crack guard, +9% traits), Star-Tallow (+15% crack guard, +16% traits), and Glacial Amber Oil (+20% crack guard, +24% traits, -10° overheat relief). Tempering Oil, Star-Tallow, and Glacial Amber all cut Obsidian micro-chip risk. Your Execution Skill (0–100) also shifts Slag threshold and Quality Score.',
+      'After shaping the metal, your Quench medium cools the piece and locks in traits: Cold Brine (+4% crack guard, +5% traits), Tempering Oil (+9% crack guard, +9% traits), Star-Tallow (+15% crack guard, +16% traits), and Glacial Amber Oil (+20% crack guard, +24% traits, -10° overheat relief). Quench Purity scales effectiveness from 0.74× (Cracked) up to 1.75× (Primordial). Tempering Oil, Star-Tallow, and Glacial Amber all cut Obsidian micro-chip risk. Your Execution Skill (0–100) also shifts Slag threshold and Quality Score.',
     formulaOrRule:
-      'Adjusted Slag Threshold = Base Slag + (55 - ExecutionSkill) × 0.42 · Skill adds up to +55 Quality Score.',
-    relatedTerms: ['Furnace Fuels', 'Armor Shred', 'Quality Classes'],
+      'Quench Power scales 0.74×–1.75× by Purity · Adjusted Slag = Base Slag + (55 - ExecutionSkill) × 0.42.',
+    relatedTerms: ['Furnace Fuels, Heat Window & Fluxes (Purity-Scaled)', 'Armor Shred & Obsidian Micro-Chip', 'Quality Classes (9 Tiers & Non-Linear Jumps)'],
   },
   {
     id: 'dict_quality_classes',
@@ -184,32 +184,32 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'Materials & Effects',
     shortTag: 'Shop vs Expeditions',
     definition:
-      'All 58 materials follow three strict economic tiers so Expeditions and World Entities remain the smartest supply line. Tier 1 Basic materials (Copper, Bog Iron, Ashwood, Boarhide, Charcoal) are always sold in town at a steep 3.4× markup fallback. Tier 2 Mid-Tier materials rotate only 4 items at 3.8× markup with 2–4 unit stock caps. Tier 3 Boss, Super Rare, Mythic Artifact, and Crucible materials are completely unavailable in shops.',
+      'All 87 materials across 6 families follow three strict economic tiers so Expeditions and World Entities remain the smartest supply line. Tier 1 Basic materials (Copper, Bog Iron, Ashwood, Boarhide, Charcoal, Peat, Limestone, Brine) are always sold in town at a steep 3.4× markup fallback. Tier 2 Mid-Tier materials rotate only 4 items at 3.8× markup with 2–4 unit stock caps. Tier 3 Boss, Super Rare, Mythic Artifact, and Crucible alloys are completely unavailable in shops.',
     formulaOrRule:
       'Tier 1 = 3.4× Fallback · Tier 2 = 4 Rotated Items (2–4 cap, 3.8×) · Tier 3 = World Entities / Expeditions / Crucible Only.',
-    relatedTerms: ['Material Rarity Tiers, Difficulty & Requirements', 'Paid Worker Expeditions', 'Crucible Alloy Smelting'],
+    relatedTerms: ['Material Rarity Tiers, Difficulty & Requirements', '16 World Biomes, Hazards & Squad Expeditions', 'Crucible Alloy Smelting (6 Composites)'],
   },
   {
     id: 'dict_rare_materials',
     term: 'Material Rarity Tiers, Difficulty & Requirements',
     category: 'Materials & Effects',
-    shortTag: '58 Materials · 6 Rarities',
+    shortTag: '87 Materials · 6 Families · 6 Rarities',
     definition:
-      'Every material across all 7 families displays a Rarity Tier (Common, Uncommon, Rare, Very Rare, Super Rare, or Mythic Artifact), an Obtain Difficulty score (1–100), explicit gathering/smelting Requirements, stat & elemental Effects, and clickable links to exact World Entities. Super Rare & Mythic Artifact finds—like Sun-Forged Orichalcum, Celestial Iridium, Glacier Heart, Phoenix Ash Plume, Void Opal, Chronos Heart Fragment, and World-Forge Soul Coal—require high-power Miners, Hunters, or Boss victories.',
+      'Every material across all 6 families (Metals & Alloys, Hardwoods & Shafts, Hides & Scales, Monster Cores, Gemstones & Runes, and Forge Fuels & Fluxes) displays a Rarity Tier (Common → Mythic Artifact), Obtain Difficulty (1–100), explicit gathering/smelting Requirements, stat & elemental Effects, and clickable links to exact World Entities. Hover any material card inside the Stone Hearth Forge to see its live stat & forging effects.',
     formulaOrRule:
-      '58 Total Materials · Rarity scales Stat Weight, Elemental Affinity, Heat Demand, and Instability risk.',
-    relatedTerms: ['World Entities, Mobs, Bosses & Ore Veins', 'Tiered Material Scarcity', 'Crucible Alloy Smelting'],
+      '87 Total Materials across 6 Families · Rarity scales Stat Weight, Elemental Affinity, Heat Demand, and Instability risk.',
+    relatedTerms: ['World Entities, Mobs, Bosses & Ore Veins', 'Tiered Material Scarcity (3 Shop Tiers)', 'Crucible Alloy Smelting (6 Composites)'],
   },
   {
     id: 'dict_purity',
-    term: 'Material Purity (6 Grades)',
+    term: 'Material Purity (6 Grades · Ore & Fuel/Flux/Quench)',
     category: 'Materials & Effects',
     shortTag: 'Cracked → Primordial',
     definition:
-      'Every unit in your Material Silo is tracked by Purity grade: Cracked (0.8× stats, +22% Slag), Impure (0.9× stats, +10% Slag), Standard (1.0×), Pure (1.15× stats, -6% Slag, +12% Traits), Radiant (1.35× stats, -10% Slag, +24% Traits), and Primordial (1.60× stats, +8% volatility, +35% Traits).',
+      'Every unit in your Material Silo—including Metals, Woods, Cores, Gems, Fuels, Fluxes, and Quenches—is tracked by Purity grade: Cracked (0.8× stats, +22% Slag), Impure (0.9× stats, +10% Slag), Standard (1.0×), Pure (1.15× stats, -6% Slag, +12% Traits), Radiant (1.35× stats, -10% Slag, +24% Traits), and Primordial (1.60× stats, +8% volatility, +35% Traits). Pure+ Fuels, Fluxes, and Quenches also boost thermal ceiling, slag damping, and forge speed.',
     formulaOrRule:
-      'Purity scales both Material Power Multiplier and Trait Emergence without increasing physical Weight.',
-    relatedTerms: ['Ore & Material Purity Refining', 'Material Silo', 'Mysterious Quality Class'],
+      'Purity scales Equipment Power & Trait Emergence, plus Fuel Heat (-6° to +16°), Flux Power (0.72×–1.85×), and Quench Guard (0.74×–1.75×).',
+    relatedTerms: ['Ore & Material Purity Refining', 'Furnace Fuels, Heat Window & Fluxes (Purity-Scaled)', 'Mysterious Quality Class (Tier 8)'],
   },
   {
     id: 'dict_ore_refining',
@@ -456,25 +456,25 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
   },
   {
     id: 'dict_expeditions',
-    term: '16 World Biomes, Hazards & Squad Expeditions',
+    term: '16 World Biomes, Travel Distance & Squad Expeditions',
     category: 'NPCs, Staff & Guilds',
-    shortTag: '4 Tiers · Guild Lv 1–44+',
+    shortTag: '4 Tiers · Own vs External Charter',
     definition:
-      'All Hunting and Mining runs operate across 16 escalating Biomes grouped into 4 Tiers: Borderlands (Lv 1–8), Deep Wilds (Lv 9–18), Forbidden Reaches (Lv 21–32), and Astral/World-Forge (Lv 33–44+). Each biome features unique terrain Hazards (Corrosive Mud, Blizzard Chill, Void Distortion, Heat Exhaustion, etc.) countered by optional Hazard Supplies, plus distinct Mob/Boss Levels and Ore Hardness ratings.',
+      'All Hunting and Mining raids operate across 16 escalating Biomes across 4 Tiers: Borderlands (2h–8h travel, 45g–420g), Deep Frontier (12h–24h travel, 1.2k–6.5k), High-Hazard (32h–56h travel, 14k–48k), and Abyss & Rift (72h–144h travel, 95k–260k). Dispatch your Own Guild Squad (earns crew XP, risks injury & gear wear) or hire an External Guild Charter (2.20×–2.50× upfront gold, discounted up to -30% by Standing, 100% loot kept, 0% crew injury & 0 gear wear).',
     formulaOrRule:
-      'Guild XP unlocks higher Biomes, larger Expedition Squads, and combined Hunt+Mine expeditions.',
-    relatedTerms: ['4 Employee Ranks & Provision Tiers', 'World Entities, Mobs, Bosses & Ore Veins', 'Player Loadout, 16 Biomes & Biome Travel Store'],
+      'Total Raid Time = Fixed Round-Trip Travel (0 Loot) + On-Site Cycles · External Charters take 0% material cut.',
+    relatedTerms: ['4 Employee Ranks & Provision Tiers', 'World Entities, Mobs, Bosses & Ore Veins', 'Five Guilds & Standing Calibration'],
   },
   {
     id: 'dict_expedition_odds',
-    term: '4 Employee Ranks & Provision Tiers',
+    term: '4 Employee Ranks, Provision Trade-Off & Charters',
     category: 'NPCs, Staff & Guilds',
-    shortTag: 'Wages · Supply Burn · Boss Access',
+    shortTag: 'Travel Saved vs Supply/Drop',
     definition:
-      'Hired crew progress through 4 Ranks: Rookie (Lv 1–10), Seasoned (Lv 11–22), Veteran (Lv 23–35), and Guild Master (Lv 36+). Higher ranks boost yield, rare drops, and hazard resistance, but carry steep wages and supply burn (warning you if sent into low-tier zones at a loss). Choose 4 Provision Tiers: Light Scout (4h, cannot reach Bosses), Standard Kit (12h), Extended Caravan (24h, 2× Boss/Rare weights), or Grand Siege (48h, +50% carry, -32% wear).',
+      'Hired crew progress through 4 Ranks: Rookie (Lv 1–10), Seasoned (Lv 11–22), Veteran (Lv 23–35), and Guild Master (Lv 36+). Choose 4 Provision Tiers: Light Scout (4h on-site, 1.00× supply/drop, no Bosses), Standard Kit (12h), Extended Caravan (24h, +65% Boss/Rare weight), or Grand Siege (48h, ~1.27× supply/drop, +140% Boss/Rare weight, +20% carry haul, -28% wear). On distant 3–6 day biomes, larger sieges save days of dead travel time for a modest supply premium.',
     formulaOrRule:
-      'Failure/Injury Risk scales from Level Deficit, Gear/Hardness Thresholds, Unmitigated Hazards & Vanguard Defense.',
-    relatedTerms: ['16 World Biomes, Hazards & Squad Expeditions', 'Paid Worker Expeditions', 'Mining Pickaxes'],
+      'Grand Siege delivers 12× Light Scout cycles per trip at ~1.27× supply/drop · Standing grants up to -30% Charter fee.',
+    relatedTerms: ['16 World Biomes, Travel Distance & Squad Expeditions', 'World Entities, Mobs, Bosses & Ore Veins', 'Five Guilds & Standing Calibration'],
   },
   {
     id: 'dict_world_entities',
@@ -552,10 +552,10 @@ export const GAME_DICTIONARY: DictionaryEntry[] = [
     category: 'Progression & Endless',
     shortTag: 'Walkable Smithy & Outposts',
     definition:
-      'Explore your expandable 3D Smithy (Base → East Showroom → Grand Foundry Annex) and Town Square freely without camera resets. Rearrange any workstation or display shelf in Move Mode [M] with a live green/red placement ghost, shop at Alder’s Emporium, Borin’s Joinery [B], Crimson Recruitment Hall [H], or the Wayfarer’s Biome Travel Gate [J], and toggle NPC Helmets (hidden by default) in Options [O].',
+      'Explore your expandable 3D Smithy (Base → East Showroom → Grand Foundry Annex) and Town Square with smooth momentum movement, forward-only sprinting, and live Minecraft-style held weapons grabbed straight from display stands or forged at the Hearth. Rearrange stations in Move Mode [M], inspect Vault gear via Overgeared cards, visit Alder’s Emporium, Borin’s Joinery [B], Crimson Recruitment Hall [H], or the Biome Travel Gate [J], and toggle Shadows, Texture Resolution (256/512/1024), or Wandering Town NPCs in Options [O].',
     formulaOrRule:
-      'Solid OBB station collision · Live Move Mode [M] ghost preview · Options [O] toggles Sensitivity, Resolution & NPC Helmets.',
-    relatedTerms: ['Workshop Floor Layout', 'Research Workstation', 'Player Loadout, 16 Biomes & Biome Travel Store'],
+      'Solid OBB collision · Move Mode [M] ghost preview · Options [O] controls Sensitivity, Shadows, Resolution & Wandering NPCs.',
+    relatedTerms: ['Workshop Floor Layout & Spatial Synergies', 'Research Workstation, Queue & 360° Radial Tech Tree', 'Player Loadout, 16 Biomes & Biome Travel Store'],
   },
   {
     id: 'dict_gear_feedback',

@@ -82,6 +82,10 @@ export function sanitizeGlobalSettings(input: unknown): GlobalSettings {
     npcTextureQuality,
     castShadows:
       typeof src.castShadows === 'boolean' ? src.castShadows : DEFAULT_GLOBAL_SETTINGS.castShadows,
+    showWanderingNpcs:
+      typeof src.showWanderingNpcs === 'boolean'
+        ? src.showWanderingNpcs
+        : DEFAULT_GLOBAL_SETTINGS.showWanderingNpcs,
     lastWorldId,
   };
 }

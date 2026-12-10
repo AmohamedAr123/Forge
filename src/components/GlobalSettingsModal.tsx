@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FolderOpen, HardDrive, Layers, SlidersHorizontal, Sun, X } from 'lucide-react';
+import { FolderOpen, HardDrive, Layers, SlidersHorizontal, Sun, Users, X } from 'lucide-react';
 import { useGameState } from '../context/GameStateContext';
 import { useGlobalSettings } from '../context/SettingsContext';
 import { saveStorage } from '../utils/saveStorage';
@@ -107,6 +107,30 @@ export function GlobalSettingsModal({ open, onClose }: GlobalSettingsModalProps)
                 }`}
               >
                 {settings.castShadows ? 'On' : 'Off'}
+              </button>
+            </div>
+
+            <div className="sm:col-span-2 rounded-xl border border-slate-400/15 bg-[#0D1017] p-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Users className="w-4 h-4 text-amber-400 shrink-0" />
+                <div>
+                  <div className="text-xs font-medium text-stone-200">Wandering Town NPCs</div>
+                  <div className="text-[11px] text-stone-500">
+                    Show or hide roaming villagers in the town plaza
+                  </div>
+                </div>
+              </div>
+              <button
+                onClick={() =>
+                  void updateSettings({ showWanderingNpcs: !settings.showWanderingNpcs })
+                }
+                className={`px-3 min-h-[36px] rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                  settings.showWanderingNpcs
+                    ? 'border-amber-500 bg-amber-500 text-[#0B0D11]'
+                    : 'border-slate-400/20 bg-[#181C24] text-stone-300 hover:text-stone-100'
+                }`}
+              >
+                {settings.showWanderingNpcs ? 'Visible' : 'Hidden'}
               </button>
             </div>
           </div>

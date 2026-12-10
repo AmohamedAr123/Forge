@@ -33,6 +33,7 @@ const DEFAULT_SETTINGS = {
   invertY: false,
   npcTextureQuality: 512,
   castShadows: true,
+  showWanderingNpcs: true,
   lastWorldId: null,
 };
 
@@ -87,6 +88,10 @@ function sanitizeSettings(input) {
     npcTextureQuality,
     castShadows:
       typeof src.castShadows === 'boolean' ? src.castShadows : DEFAULT_SETTINGS.castShadows,
+    showWanderingNpcs:
+      typeof src.showWanderingNpcs === 'boolean'
+        ? src.showWanderingNpcs
+        : DEFAULT_SETTINGS.showWanderingNpcs,
     lastWorldId,
   };
 }

@@ -155,6 +155,7 @@ interface FirstPersonShop3DProps {
   modalOpen?: boolean;
   textureQuality?: TextureQuality;
   castShadows?: boolean;
+  showWanderingNpcs?: boolean;
   shopExpansionLevel?: 0 | 1 | 2;
   coreStationTransforms?: Record<CoreStationId, StationTransform>;
   shopFurniture?: PlacedShopFurniture[];
@@ -253,6 +254,7 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
   modalOpen = false,
   textureQuality = 512,
   castShadows = true,
+  showWanderingNpcs = true,
   shopExpansionLevel = 0,
   coreStationTransforms = DEFAULT_CORE_STATION_TRANSFORMS,
   shopFurniture = [],
@@ -338,6 +340,8 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
   initialTextureQualityRef.current = textureQuality;
   const castShadowsRef = useRef<boolean>(castShadows);
   castShadowsRef.current = castShadows;
+  const showWanderingNpcsRef = useRef<boolean>(showWanderingNpcs);
+  showWanderingNpcsRef.current = showWanderingNpcs;
 
   const resetFnRef = useRef<(() => void) | null>(null);
   const lockFnRef = useRef<((want: boolean) => void) | null>(null);
@@ -345,6 +349,7 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
   const updateTownNpcsFnRef = useRef<((npcs: GeneratedNpc[]) => void) | null>(null);
   const setTextureQualityFnRef = useRef<((quality: TextureQuality) => void) | null>(null);
   const setCastShadowsFnRef = useRef<((enabled: boolean) => void) | null>(null);
+  const setWanderingNpcsVisibleFnRef = useRef<((enabled: boolean) => void) | null>(null);
   const setExpansionLevelFnRef = useRef<((level: 0 | 1 | 2) => void) | null>(null);
   const updateCoreTransformsFnRef = useRef<((transforms: Record<CoreStationId, StationTransform>) => void) | null>(null);
   const rebuildFurnitureFnRef = useRef<((furniture: PlacedShopFurniture[], gear: VaultGearItem[]) => void) | null>(null);
@@ -402,6 +407,10 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
   useEffect(() => {
     setCastShadowsFnRef.current?.(castShadows);
   }, [castShadows]);
+
+  useEffect(() => {
+    setWanderingNpcsVisibleFnRef.current?.(showWanderingNpcs);
+  }, [showWanderingNpcs]);
 
   useEffect(() => {
     setExpansionLevelFnRef.current?.(shopExpansionLevel);
@@ -576,6 +585,13 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
       keyLight.castShadow = active;
       shadowDirty = active;
       renderer.shadowMap.needsUpdate = true;
+      wakeRenderRef.current?.();
+    };
+
+    outside.setWanderingNpcsVisible(showWanderingNpcsRef.current);
+    setWanderingNpcsVisibleFnRef.current = (enabled) => {
+      outside.setWanderingNpcsVisible(enabled);
+      shadowDirty = true;
       wakeRenderRef.current?.();
     };
 
@@ -1217,7 +1233,12 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
     const runRaycast = (ndcX: number, ndcY: number) => {
       _pointer.set(ndcX, ndcY);
       _raycaster.setFromCamera(_pointer, camera);
-      const hits = _raycaster.intersectObjects(activeHitboxes, false);
+      const rawHits = _raycaster.intersectObjects(activeHitboxes, false);
+      const hits = showWanderingNpcsRef.current
+        ? rawHits
+        : rawHits.filter(
+            (h) => !String(h.object.userData.interactId ?? '').startsWith('town_npc_')
+          );
       let hitObj = hits.length > 0 && hits[0].distance < 10.5 ? hits[0].object : null;
       if (hitObj && !moveModeRef.current) {
         const maxDist = Math.min(10.5, hits[0].distance + 0.55);
@@ -2107,6 +2128,7 @@ export const FirstPersonShop3D = memo(function FirstPersonShop3D({
       updateTownNpcsFnRef.current = null;
       setTextureQualityFnRef.current = null;
       setCastShadowsFnRef.current = null;
+      setWanderingNpcsVisibleFnRef.current = null;
       setExpansionLevelFnRef.current = null;
       updateCoreTransformsFnRef.current = null;
       rebuildFurnitureFnRef.current = null;

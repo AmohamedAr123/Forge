@@ -3,6 +3,7 @@ export interface GlobalSettings {
   invertY: boolean;
   npcTextureQuality: 256 | 512 | 1024;
   castShadows: boolean;
+  showWanderingNpcs: boolean;
   lastWorldId: string | null;
 }
 
@@ -11,6 +12,7 @@ export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
   invertY: false,
   npcTextureQuality: 512,
   castShadows: true,
+  showWanderingNpcs: true,
   lastWorldId: null,
 };
 

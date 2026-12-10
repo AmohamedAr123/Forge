@@ -43,6 +43,7 @@ import type {
   ExternalGuildId,
   ProvisionTierId,
 } from '../types/wiki';
+import { BiomeIconSvg } from './BiomeIconSvg';
 import {
   BiomeTierIconSvg,
   EncounterIconSvg,
@@ -352,10 +353,9 @@ export function ExpeditionCommandCenter() {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      {isExternal && charter ? (
+                      <BiomeIconSvg biomeId={biomeSpec.id} tier={biomeSpec.tier} className="w-7 h-7" />
+                      {isExternal && charter && (
                         <GuildCrestSvg guildId={charter.id} className="w-6 h-6" />
-                      ) : (
-                        <BiomeTierIconSvg tier={biomeSpec.tier} className="w-6 h-6" />
                       )}
                       <div className="min-w-0">
                         <div className="font-semibold text-[#F3EFE6] truncate">{exp.biomeName}</div>
@@ -429,8 +429,8 @@ export function ExpeditionCommandCenter() {
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-start gap-2 min-w-0">
-                      <BiomeTierIconSvg tier={b.tier} className="w-6 h-6 mt-0.5" />
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <BiomeIconSvg biomeId={b.id} tier={b.tier} className="w-8 h-8 mt-0.5" />
                       <div className="min-w-0">
                         <div className="text-[10px] font-mono uppercase text-amber-400 truncate">
                           Tier {b.tier} · {b.tierName}
@@ -496,8 +496,8 @@ export function ExpeditionCommandCenter() {
         {/* Selected Biome Encounter & Drop Rate Inspector */}
         <div className="lg:col-span-5 rounded-xl border border-slate-400/15 bg-[#181C24] p-4 space-y-3 text-xs">
           <div className="flex items-start justify-between gap-2 border-b border-slate-400/10 pb-2.5">
-            <div className="flex items-center gap-2.5">
-              <BiomeTierIconSvg tier={activeBiome.tier} className="w-8 h-8" />
+            <div className="flex items-center gap-3">
+              <BiomeIconSvg biomeId={activeBiome.id} tier={activeBiome.tier} className="w-10 h-10" />
               <div>
                 <div className="text-[10px] font-mono uppercase text-amber-400">
                   Tier {activeBiome.tier} · {activeBiome.recommendedGearLabel}

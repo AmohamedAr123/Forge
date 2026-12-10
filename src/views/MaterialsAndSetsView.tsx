@@ -101,6 +101,7 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
   const [dictSearch, setDictSearch] = useState('');
   const [family, setFamily] = useState<'All' | MaterialFamily>('All');
   const [rarityFilter, setRarityFilter] = useState<'All' | MaterialRarityLabel>('All');
+  const [forgeRoleFilter, setForgeRoleFilter] = useState<'All' | 'fuel' | 'flux' | 'quench'>('All');
   const [matSearch, setMatSearch] = useState('');
   const [onlyOwnedStorage, setOnlyOwnedStorage] = useState(false);
   const [entityTypeFilter, setEntityTypeFilter] = useState<'All' | WorldEntityType>('All');
@@ -152,6 +153,7 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
       if (onlyOwnedStorage && (state.materials[m.id] ?? 0) <= 0) return false;
       if (family !== 'All' && m.family !== family) return false;
       if (rarityFilter !== 'All' && m.rarityLabel !== rarityFilter) return false;
+      if (forgeRoleFilter !== 'All' && m.forgeRole !== forgeRoleFilter) return false;
       if (q) {
         return (
           m.name.toLowerCase().includes(q) ||
@@ -164,7 +166,7 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
       }
       return true;
     });
-  }, [family, rarityFilter, matSearch, onlyOwnedStorage, state.materials]);
+  }, [family, rarityFilter, forgeRoleFilter, matSearch, onlyOwnedStorage, state.materials]);
 
   const filteredEntities = useMemo(() => {
     const q = entitySearch.trim().toLowerCase();
@@ -392,8 +394,9 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
 
               <div className="rounded-xl border border-amber-500/20 bg-[#12151C] p-5 space-y-4">
                 <p className="text-xs text-stone-300 leading-relaxed">
-                  Upgrade raw materials in your Material Silo one Purity tier at a time using hearth
-                  fuel. Jobs finish at the end of the day (or advance a day below).
+                  Upgrade raw materials—including Metals, Gems, Cores, Hearth Fuels, Fluxes, and
+                  Quench Media—one Purity tier higher in your Silo. Refining finishes at the end of
+                  the day (or advance a day below).
                 </p>
 
                 <div className="grid sm:grid-cols-3 gap-2.5 text-xs">
@@ -627,19 +630,47 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
                   </button>
                 ))}
               </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-400/10">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-stone-400 mr-1">Rarity:</span>
+                  {RARITY_FILTERS.map((rf) => (
+                    <button
+                      key={rf}
+                      onClick={() => setRarityFilter(rf)}
+                      className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                        rarityFilter === rf
+                          ? 'bg-sky-500 text-[#0B0D11]'
+                          : 'bg-[#181C24] text-stone-300 hover:text-white'
+                      }`}
+                    >
+                      {rf}
+                    </button>
+                  ))}
+                </div>
+                <span className="font-mono text-[11px] text-stone-400">
+                  Showing {filteredMaterials.length} / {MATERIALS.length} materials
+                </span>
+              </div>
               <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-400/10">
-                <span className="text-[11px] text-stone-400 mr-1">Rarity:</span>
-                {RARITY_FILTERS.map((rf) => (
+                <span className="text-[11px] text-stone-400 mr-1">Forge Role:</span>
+                {(
+                  [
+                    { id: 'All', label: 'All Materials' },
+                    { id: 'fuel', label: 'Hearth Fuels (5)' },
+                    { id: 'flux', label: 'Crucible Fluxes (3)' },
+                    { id: 'quench', label: 'Quench Media (4)' },
+                  ] as const
+                ).map((role) => (
                   <button
-                    key={rf}
-                    onClick={() => setRarityFilter(rf)}
+                    key={role.id}
+                    onClick={() => setForgeRoleFilter(role.id)}
                     className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer ${
-                      rarityFilter === rf
-                        ? 'bg-sky-500 text-[#0B0D11]'
+                      forgeRoleFilter === role.id
+                        ? 'bg-orange-500 text-[#0B0D11] font-semibold'
                         : 'bg-[#181C24] text-stone-300 hover:text-white'
                     }`}
                   >
-                    {rf}
+                    {role.label}
                   </button>
                 ))}
               </div>
@@ -709,6 +740,15 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
                         <span className="px-2 py-0.5 rounded border border-slate-400/20 bg-[#0B0D11] text-[10px] font-mono text-stone-300">
                           Diff {mat.obtainDifficulty}/100
                         </span>
+                        {mat.forgeRole && (
+                          <span className="px-2 py-0.5 rounded border border-orange-500/40 bg-orange-500/15 text-[10px] font-mono text-orange-200">
+                            {mat.forgeRole === 'fuel'
+                              ? 'Hearth Fuel · Purity Scales Heat'
+                              : mat.forgeRole === 'flux'
+                              ? 'Crucible Flux · Purity Scales Slag Cut'
+                              : 'Quench Medium · Purity Scales Guard'}
+                          </span>
+                        )}
                         {nonZeroPurities.length > 0 && (
                           <span className="px-2 py-0.5 rounded bg-[#181C24] text-[10px] font-mono text-amber-300">
                             {nonZeroPurities.join(' · ')}
@@ -728,6 +768,15 @@ export function MaterialsAndSetsView({ initialSection = 'dictionary' }: Material
                     </div>
 
                     <div className="space-y-1.5 pt-3 border-t border-slate-400/10 text-xs">
+                      {mat.forgeRole && (
+                        <div className="rounded-lg bg-[#0D1017] border border-orange-500/20 px-2.5 py-1.5 text-[11px] text-orange-200/90">
+                          {mat.forgeRole === 'fuel'
+                            ? 'Quality Options (Cracked → Primordial): shifts Heat Cap -6° to +16°, Slag +4% to -6%, & Forge Time 1.10×–0.82×.'
+                            : mat.forgeRole === 'flux'
+                            ? 'Quality Options (Cracked → Primordial): scales slag suppression & instability damping from 0.72× up to 1.85×.'
+                            : 'Quality Options (Cracked → Primordial): scales crack protection, trait lock & micro-chip guard from 0.74× up to 1.75×.'}
+                        </div>
+                      )}
                       <div>
                         <span className="text-stone-400">Stat Bias: </span>
                         <span className="text-stone-200">{mat.statBiases.join(' · ')}</span>
