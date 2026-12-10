@@ -174,6 +174,7 @@ interface FirstPersonShop3DProps {
   onInteract: (id: ShopInteractableId, townNpc?: GeneratedNpc) => void;
   onHoldStandGear?: (gearId: string) => void;
   npcTraits?: NpcTraits;
+  townNpcs?: GeneratedNpc[];
   furnaceActive?: boolean;
   furnaceOverlayRef?: MutableRefObject<HTMLDivElement | null>;
   furnaceFallbackRef?: MutableRefObject<HTMLDivElement | null>;
@@ -271,6 +272,7 @@ export function FirstPersonShop3D({
   onInteract,
   onHoldStandGear,
   npcTraits = DEFAULT_NPC_TRAITS,
+  townNpcs,
   furnaceActive = false,
   furnaceOverlayRef,
   furnaceFallbackRef,
@@ -330,6 +332,8 @@ export function FirstPersonShop3D({
 
   const initialTraitsRef = useRef(npcTraits);
   initialTraitsRef.current = npcTraits;
+  const initialTownNpcsRef = useRef(townNpcs);
+  initialTownNpcsRef.current = townNpcs;
   const initialTextureQualityRef = useRef<TextureQuality>(textureQuality);
   initialTextureQualityRef.current = textureQuality;
   const castShadowsRef = useRef<boolean>(castShadows);
@@ -338,6 +342,7 @@ export function FirstPersonShop3D({
   const resetFnRef = useRef<(() => void) | null>(null);
   const lockFnRef = useRef<((want: boolean) => void) | null>(null);
   const rebuildNpcRef = useRef<((traits: NpcTraits) => void) | null>(null);
+  const updateTownNpcsFnRef = useRef<((npcs: GeneratedNpc[]) => void) | null>(null);
   const setTextureQualityFnRef = useRef<((quality: TextureQuality) => void) | null>(null);
   const setCastShadowsFnRef = useRef<((enabled: boolean) => void) | null>(null);
   const setExpansionLevelFnRef = useRef<((level: 0 | 1 | 2) => void) | null>(null);
@@ -377,6 +382,12 @@ export function FirstPersonShop3D({
   useEffect(() => {
     rebuildNpcRef.current?.(npcTraits);
   }, [npcTraits]);
+
+  useEffect(() => {
+    if (townNpcs && townNpcs.length > 0) {
+      updateTownNpcsFnRef.current?.(townNpcs);
+    }
+  }, [townNpcs]);
 
   useEffect(() => {
     setTextureQualityFnRef.current?.(textureQuality);
@@ -542,8 +553,10 @@ export function FirstPersonShop3D({
       env.mats,
       maxAniso,
       shopExpansionLevelRef.current,
-      initialTextureQualityRef.current
+      initialTextureQualityRef.current,
+      initialTownNpcsRef.current
     );
+    updateTownNpcsFnRef.current = outside.updateTownNpcs;
 
     setTextureQualityFnRef.current = (q) => {
       env.setTextureQuality(q);
@@ -2035,6 +2048,7 @@ export function FirstPersonShop3D({
       disposed = true;
       wakeRenderRef.current = null;
       rebuildNpcRef.current = null;
+      updateTownNpcsFnRef.current = null;
       setTextureQualityFnRef.current = null;
       setCastShadowsFnRef.current = null;
       setExpansionLevelFnRef.current = null;

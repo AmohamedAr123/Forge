@@ -8,6 +8,7 @@ import {
 } from '../types/save';
 
 interface NeutralinoApi {
+  init?: () => void;
   os: {
     getPath: (name: string) => Promise<string>;
     execCommand: (command: string) => Promise<{ stdOut: string; stdErr: string; exitCode: number }>;
@@ -28,6 +29,8 @@ declare global {
   interface Window {
     Neutralino?: NeutralinoApi;
     NL_OS?: string;
+    NL_CWD?: string;
+    NL_PORT?: number;
   }
 }
 
@@ -200,6 +203,8 @@ interface ResolvedBackend {
 }
 
 let cachedBackendPromise: Promise<ResolvedBackend> | null = null;
+let resolvedBackend: ResolvedBackend | null = null;
+let neutralinoInitPromise: Promise<boolean> | null = null;
 
 function hasNeutralino(): boolean {
   return Boolean(
@@ -208,6 +213,51 @@ function hasNeutralino(): boolean {
       window.Neutralino?.os &&
       window.Neutralino?.app
   );
+}
+
+export function ensureNeutralinoReady(): Promise<boolean> {
+  if (typeof window === 'undefined') return Promise.resolve(false);
+  if (hasNeutralino()) {
+    try {
+      window.Neutralino?.init?.();
+    } catch {
+      // already initialized
+    }
+    return Promise.resolve(true);
+  }
+  if (!neutralinoInitPromise) {
+    neutralinoInitPromise = (async () => {
+      try {
+        const res = await fetch('/neutralino.js', { cache: 'no-store' });
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (!res.ok || !ct.includes('javascript')) return false;
+        const scriptText = await res.text();
+        if (!scriptText || scriptText.trimStart().startsWith('<')) return false;
+
+        await new Promise<void>((resolve, reject) => {
+          const script = document.createElement('script');
+          script.src = '/neutralino.js';
+          script.async = false;
+          script.onload = () => resolve();
+          script.onerror = () => reject(new Error('Failed to load neutralino.js'));
+          document.head.appendChild(script);
+        });
+
+        if (window.Neutralino) {
+          try {
+            window.Neutralino.init?.();
+          } catch {
+            // ignore
+          }
+          return true;
+        }
+      } catch {
+        // Not running under Neutralino
+      }
+      return false;
+    })();
+  }
+  return neutralinoInitPromise;
 }
 
 async function ensureNeutralinoDir(dirPath: string): Promise<void> {
@@ -219,13 +269,25 @@ async function ensureNeutralinoDir(dirPath: string): Promise<void> {
 }
 
 async function detectBackend(): Promise<ResolvedBackend> {
+  await ensureNeutralinoReady();
+
   if (hasNeutralino()) {
+    let docs: string | null = null;
     try {
-      const docs = await window.Neutralino!.os.getPath('documents');
-      const saveRoot = joinPath(docs, 'EmberAndAnvil');
+      docs = await window.Neutralino!.os.getPath('documents');
+    } catch {
+      docs = null;
+    }
+
+    const saveRoot = docs
+      ? joinPath(docs, 'EmberAndAnvil')
+      : joinPath(window.NL_CWD || '.', 'saves', 'EmberAndAnvil');
+
+    try {
       await ensureNeutralinoDir(saveRoot);
       await ensureNeutralinoDir(joinPath(saveRoot, 'worlds'));
-      return { mode: 'neutralino', saveRoot };
+      resolvedBackend = { mode: 'neutralino', saveRoot };
+      return resolvedBackend;
     } catch {
       // fall through
     }
@@ -242,10 +304,11 @@ async function detectBackend(): Promise<ResolvedBackend> {
       if (res.ok && contentType.includes('application/json')) {
         const info = (await res.json()) as { mode?: string; saveRoot?: string };
         if (info?.mode === 'express') {
-          return {
+          resolvedBackend = {
             mode: 'express',
             saveRoot: typeof info.saveRoot === 'string' ? info.saveRoot : null,
           };
+          return resolvedBackend;
         }
       }
     } catch {
@@ -253,7 +316,8 @@ async function detectBackend(): Promise<ResolvedBackend> {
     }
   }
 
-  return { mode: 'indexeddb', saveRoot: null };
+  resolvedBackend = { mode: 'indexeddb', saveRoot: null };
+  return resolvedBackend;
 }
 
 function getBackend(): Promise<ResolvedBackend> {
@@ -527,6 +591,48 @@ class SaveStorageService {
       backup: existing?.save ?? existing?.backup ?? null,
     });
     return nextMeta;
+  }
+
+  saveWorldKeepalive(worldId: string, meta: WorldMeta, save: unknown): void {
+    const safeId = sanitizeWorldId(worldId);
+    const nextMeta: WorldMeta = {
+      ...meta,
+      id: safeId,
+      lastPlayedAt: new Date().toISOString(),
+    };
+
+    if (resolvedBackend?.mode === 'neutralino' && resolvedBackend.saveRoot && hasNeutralino()) {
+      const wDir = joinPath(resolvedBackend.saveRoot, 'worlds', safeId);
+      try {
+        void window.Neutralino!.filesystem
+          .writeFile(joinPath(wDir, 'save.json'), JSON.stringify(save, null, 2))
+          .catch(() => {});
+        void window.Neutralino!.filesystem
+          .writeFile(joinPath(wDir, 'meta.json'), JSON.stringify(nextMeta, null, 2))
+          .catch(() => {});
+      } catch {
+        // ignore unload write error
+      }
+      return;
+    }
+
+    if (resolvedBackend?.mode === 'express') {
+      try {
+        const body = JSON.stringify({ meta: nextMeta, save });
+        // fetch keepalive has a ~64 KiB payload cap in browsers; use keepalive when within budget
+        void fetch(`/api/worlds/${encodeURIComponent(safeId)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+          keepalive: body.length < 60_000,
+        }).catch(() => {});
+      } catch {
+        // ignore unload error
+      }
+      return;
+    }
+
+    void this.saveWorld(safeId, nextMeta, save).catch(() => {});
   }
 
   async renameWorld(worldId: string, newName: string): Promise<WorldMeta> {

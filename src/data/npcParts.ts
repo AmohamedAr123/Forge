@@ -626,3 +626,18 @@ export function generateRandomNpc(forcedRole?: NpcRole): GeneratedNpc {
     },
   };
 }
+
+export const TOWN_NPC_ROLES: NpcRole[] = [
+  'Customer / Adventurer',
+  'Independent Merchant',
+  'Miner',
+  'Hunter',
+  'Guild Envoy',
+  'Customer / Adventurer',
+  'Hired Employee',
+  'Guild Envoy',
+];
+
+export function createDefaultTownNpcs(): GeneratedNpc[] {
+  return TOWN_NPC_ROLES.map((role) => generateRandomNpc(role));
+}

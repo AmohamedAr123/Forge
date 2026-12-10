@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { generateRandomNpc, type GeneratedNpc, type NpcRole } from '../data/npcParts';
+import { generateRandomNpc, TOWN_NPC_ROLES, type GeneratedNpc, type NpcRole } from '../data/npcParts';
 import { mergeAndFreezeStaticGroup, type ShopEnvironmentMaterials, type TextureQuality } from './shopEnvironment3D';
 import { buildShopCustomer3D, type ShopCustomerRig } from './shopNpc3D';
 
@@ -238,7 +238,8 @@ export function buildOutsideWorld(
   mats: ShopEnvironmentMaterials,
   maxAniso: number,
   initialExpansionLevel: 0 | 1 | 2 = 0,
-  initialQuality: TextureQuality = 256
+  initialQuality: TextureQuality = 256,
+  initialTownNpcs?: GeneratedNpc[]
 ): {
   walkingNpcs: WalkingNpcActor[];
   storeHitbox: THREE.Mesh;
@@ -250,6 +251,7 @@ export function buildOutsideWorld(
   setExpansionLevel: (level: 0 | 1 | 2) => void;
   setTextureQuality: (quality: TextureQuality) => void;
   setOutsideDetailVisible: (visible: boolean) => void;
+  updateTownNpcs: (npcs: GeneratedNpc[]) => void;
   getVisibleNpcCount: () => number;
   update: (elapsed: number, delta: number, playerX: number, playerZ: number) => void;
   cleanup: () => void;
@@ -1010,50 +1012,51 @@ export function buildOutsideWorld(
   // 12. 8 WALKING TOWN NPCs across the Expanded Town Square
   const npcConfigs: Array<{ role: NpcRole; waypoints: Array<[number, number]>; speed: number }> = [
     {
-      role: 'Customer / Adventurer',
+      role: TOWN_NPC_ROLES[0],
       waypoints: [[-3.5, 8.2], [-3.8, 17.5], [3.6, 17.8], [3.4, 8.8]],
       speed: 1.32,
     },
     {
-      role: 'Independent Merchant',
+      role: TOWN_NPC_ROLES[1],
       waypoints: [[-6.5, 12.2], [-6.2, 16.5], [-3.5, 19.2], [-6.8, 15.0]],
       speed: 1.08,
     },
     {
-      role: 'Miner',
+      role: TOWN_NPC_ROLES[2],
       waypoints: [[5.2, 11.5], [7.2, 15.5], [3.2, 21.8], [1.2, 18.8]],
       speed: 1.18,
     },
     {
-      role: 'Hunter',
+      role: TOWN_NPC_ROLES[3],
       waypoints: [[-7.2, 8.8], [-3.2, 10.8], [3.6, 11.2], [5.8, 7.2], [-2.6, 6.8]],
       speed: 1.48,
     },
     {
-      role: 'Guild Envoy',
+      role: TOWN_NPC_ROLES[4],
       waypoints: [[1.2, 23.5], [-5.8, 23.4], [-5.2, 28.5], [4.4, 28.6]],
       speed: 1.15,
     },
     {
-      role: 'Customer / Adventurer',
+      role: TOWN_NPC_ROLES[5],
       waypoints: [[6.8, 18.2], [7.6, 12.2], [4.5, 13.5], [4.4, 19.4]],
       speed: 1.24,
     },
     {
-      role: 'Hired Employee',
+      role: TOWN_NPC_ROLES[6],
       waypoints: [[-5.6, 26.2], [-7.2, 23.5], [-7.0, 29.8], [-2.2, 31.8]],
       speed: 1.2,
     },
     {
-      role: 'Guild Envoy',
+      role: TOWN_NPC_ROLES[7],
       waypoints: [[-2.0, 34.5], [2.4, 34.5], [2.6, 25.2], [-2.4, 25.2]],
       speed: 1.28,
     },
   ];
 
   const walkingNpcs: WalkingNpcActor[] = npcConfigs.map((cfg, i) => {
-    const data = generateRandomNpc(cfg.role);
-    const rig = buildShopCustomer3D(data.traits, cfg.role, {
+    const persisted = initialTownNpcs?.[i];
+    const data = persisted ?? generateRandomNpc(cfg.role);
+    const rig = buildShopCustomer3D(data.traits, data.role ?? cfg.role, {
       deferFrames: 10 + i * 3,
       castShadows: false,
     });
@@ -1084,6 +1087,29 @@ export function buildOutsideWorld(
       hitbox,
     };
   });
+
+  const updateTownNpcs = (npcs: GeneratedNpc[]) => {
+    for (let i = 0; i < walkingNpcs.length; i++) {
+      const next = npcs[i];
+      if (!next) continue;
+      const actor = walkingNpcs[i];
+      const identityChanged = actor.data.id !== next.id || actor.data.name !== next.name;
+      actor.data = next;
+      if (identityChanged) {
+        scene.remove(actor.rig.group);
+        actor.rig.cleanup();
+        const nextRig = buildShopCustomer3D(next.traits, next.role ?? npcConfigs[i].role, {
+          deferFrames: 2,
+          castShadows: false,
+        });
+        nextRig.group.position.set(actor.x, 0, actor.z);
+        nextRig.group.rotation.y = actor.yaw;
+        nextRig.group.add(actor.hitbox);
+        scene.add(nextRig.group);
+        actor.rig = nextRig;
+      }
+    }
+  };
 
   const setExpansionLevel = (level: 0 | 1 | 2) => {
     eastWingRoof.visible = level >= 1;
@@ -1354,6 +1380,7 @@ export function buildOutsideWorld(
     setExpansionLevel,
     setTextureQuality,
     setOutsideDetailVisible,
+    updateTownNpcs,
     getVisibleNpcCount,
     update,
     cleanup: () => {

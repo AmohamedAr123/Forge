@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Anvil,
   CheckCircle2,
@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import {
   checkBlueprintResearchPrereqs,
+  type BlueprintResearchPrereqStatus,
   useGameState,
 } from '../context/GameStateContext';
 import { ALL_BLUEPRINTS, EQUIPMENT_TYPES } from '../data/blueprints';
@@ -42,6 +43,10 @@ const TIER_RING_RADIUS: Record<BlueprintTier, number> = {
 
 const CANVAS_HALF = 1480;
 const CANVAS_SIZE = CANVAS_HALF * 2;
+const MIN_SCALE = 0.24;
+const MAX_SCALE = 1.85;
+const INITIAL_SCALE = 0.34;
+const LABEL_ZOOM_THRESHOLD = 0.6;
 
 interface PositionedBlueprintNode {
   bp: Blueprint;
@@ -49,12 +54,214 @@ interface PositionedBlueprintNode {
   y: number;
   angle: number;
   radius: number;
+  parentX: number;
+  parentY: number;
+  parentId: string | null;
+}
+
+interface SpokeLabelInfo {
+  typeId: EquipmentTypeId;
+  name: string;
+  x: number;
+  y: number;
+  angle: number;
+  cos: number;
+  sin: number;
+}
+
+interface ComputedNodeStatus {
+  isUnlocked: boolean;
+  isActive: boolean;
+  isQueued: boolean;
+  queueIdx: number;
+  prereqName: string | null | undefined;
+  prereqMet: boolean;
+  prereqStatus: BlueprintResearchPrereqStatus;
+  goldCost: number;
+  spCost: number;
+  estDays: number;
 }
 
 interface ResearchTechTreeProps {
   initialTypeId?: EquipmentTypeId;
   onSendToForge?: (blueprint: Blueprint) => void;
 }
+
+const ConstellationSvgLayer = memo(function ConstellationSvgLayer({
+  spokeLabels,
+  selectedType,
+  positionedNodes,
+  unlockedIdSet,
+  activeBpId,
+  queuedIdSet,
+  selectedBpId,
+}: {
+  spokeLabels: SpokeLabelInfo[];
+  selectedType: EquipmentTypeId;
+  positionedNodes: PositionedBlueprintNode[];
+  unlockedIdSet: Set<string>;
+  activeBpId: string | null;
+  queuedIdSet: Set<string>;
+  selectedBpId: string;
+}) {
+  return (
+    <svg
+      width={CANVAS_SIZE}
+      height={CANVAS_SIZE}
+      viewBox={`-${CANVAS_HALF} -${CANVAS_HALF} ${CANVAS_SIZE} ${CANVAS_SIZE}`}
+      className="absolute inset-0 pointer-events-none"
+    >
+      {/* Concentric Tier Rings */}
+      {TECH_TIERS.map((tier) => {
+        const r = TIER_RING_RADIUS[tier];
+        return (
+          <circle
+            key={tier}
+            cx={0}
+            cy={0}
+            r={r}
+            fill="none"
+            stroke="rgba(148, 163, 184, 0.14)"
+            strokeWidth={1.5}
+            strokeDasharray={tier === 'Mythic' ? '8 8' : undefined}
+          />
+        );
+      })}
+
+      {/* 23 Equipment Spoke Guide Lines */}
+      {spokeLabels.map((spoke) => {
+        const isFocused = spoke.typeId === selectedType;
+        return (
+          <line
+            key={`spoke_${spoke.typeId}`}
+            x1={spoke.cos * 110}
+            y1={spoke.sin * 110}
+            x2={spoke.cos * 1300}
+            y2={spoke.sin * 1300}
+            stroke={isFocused ? '#F59E0B' : 'rgba(148, 163, 184, 0.12)'}
+            strokeWidth={isFocused ? 2.5 : 1}
+          />
+        );
+      })}
+
+      {/* Prerequisite -> Child Blueprint Edges */}
+      {positionedNodes.map((pos) => {
+        const isUnlocked = unlockedIdSet.has(pos.bp.id);
+        const isActive = activeBpId === pos.bp.id || queuedIdSet.has(pos.bp.id);
+        const parentUnlocked = !pos.parentId || unlockedIdSet.has(pos.parentId);
+        const highlightSelected =
+          pos.bp.id === selectedBpId || pos.parentId === selectedBpId;
+
+        const stroke = isUnlocked
+          ? '#F59E0B'
+          : isActive
+          ? '#38BDF8'
+          : parentUnlocked
+          ? '#10B981'
+          : '#334155';
+
+        return (
+          <line
+            key={`edge_${pos.bp.id}`}
+            x1={pos.parentX}
+            y1={pos.parentY}
+            x2={pos.x}
+            y2={pos.y}
+            stroke={stroke}
+            strokeWidth={highlightSelected ? 4.5 : isUnlocked ? 2.8 : 2}
+            strokeOpacity={
+              highlightSelected ? 0.95 : isUnlocked ? 0.72 : parentUnlocked ? 0.6 : 0.35
+            }
+            strokeDasharray={!isUnlocked && !parentUnlocked ? '5 5' : undefined}
+          />
+        );
+      })}
+    </svg>
+  );
+});
+
+const BlueprintTechNode = memo(function BlueprintTechNode({
+  bp,
+  x,
+  y,
+  isUnlocked,
+  isActiveOrQueued,
+  prereqMet,
+  isSelected,
+  isMatched,
+  isDimmed,
+  onSelect,
+}: {
+  bp: Blueprint;
+  x: number;
+  y: number;
+  isUnlocked: boolean;
+  isActiveOrQueued: boolean;
+  prereqMet: boolean;
+  isSelected: boolean;
+  isMatched: boolean;
+  isDimmed: boolean;
+  onSelect: (bp: Blueprint) => void;
+}) {
+  const borderClass = isSelected
+    ? 'border-amber-300 ring-2 ring-amber-400/70 bg-[#261E0E]'
+    : isUnlocked
+    ? 'border-amber-500/80 bg-[#1E1A11]'
+    : isActiveOrQueued
+    ? 'border-sky-400 bg-[#122030]'
+    : prereqMet
+    ? 'border-emerald-400/75 bg-[#10211B]'
+    : 'border-slate-600/50 bg-[#0E1117] opacity-70';
+
+  const forceLabel = isSelected || isMatched;
+
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        left: `${CANVAS_HALF + x}px`,
+        top: `${CANVAS_HALF + y}px`,
+        transform: 'translate(-50%, -50%)',
+      }}
+      className={`group/node flex flex-col items-center ${isDimmed ? 'opacity-20' : 'opacity-100'}`}
+    >
+      <button
+        onClick={() => onSelect(bp)}
+        title={`${bp.name} (${bp.tier} · ${bp.typeName})`}
+        className={`w-14 h-14 rounded-xl border-2 flex items-center justify-center relative cursor-pointer hover:border-amber-300 ${borderClass}`}
+      >
+        <EquipmentSvg
+          typeId={bp.typeId}
+          name={bp.name}
+          silhouette={bp.silhouette}
+          tier={bp.tier}
+          className="w-10 h-10"
+        />
+        <span className="absolute -bottom-1.5 -right-1.5 rounded bg-[#0B0D11] border border-slate-500/40 p-0.5">
+          {isUnlocked ? (
+            <CheckCircle2 className="w-3.5 h-3.5 text-amber-400" />
+          ) : isActiveOrQueued ? (
+            <Clock className="w-3.5 h-3.5 text-sky-400" />
+          ) : prereqMet ? (
+            <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+          ) : (
+            <Lock className="w-3.5 h-3.5 text-stone-500" />
+          )}
+        </span>
+      </button>
+
+      <div
+        className={`mt-1 px-1.5 py-0.5 rounded bg-[#080B10]/90 border border-slate-500/20 text-[10px] font-medium text-stone-100 whitespace-nowrap pointer-events-none ${
+          forceLabel
+            ? 'block'
+            : 'hidden group-hover/node:block group-data-[labels-active=1]/plane:block'
+        }`}
+      >
+        {bp.name}
+      </div>
+    </div>
+  );
+});
 
 export function ResearchTechTree({
   initialTypeId = 'longswords',
@@ -74,6 +281,12 @@ export function ResearchTechTree({
   } = useGameState();
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const worldPlaneRef = useRef<HTMLDivElement | null>(null);
+  const zoomLabelRef = useRef<HTMLSpanElement | null>(null);
+
+  const scaleRef = useRef<number>(INITIAL_SCALE);
+  const panRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const rafRef = useRef<number | null>(null);
   const dragRef = useRef<{
     active: boolean;
     startX: number;
@@ -87,30 +300,102 @@ export function ResearchTechTree({
     const first = ALL_BLUEPRINTS.find((b) => b.typeId === initialTypeId);
     return first?.id ?? ALL_BLUEPRINTS[0].id;
   });
-  const [scale, setScale] = useState<number>(0.34);
-  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [showNames, setShowNames] = useState<boolean>(false);
+  const showNamesRef = useRef<boolean>(showNames);
+  showNamesRef.current = showNames;
+
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  const applyTransformImmediate = useCallback(() => {
+    const plane = worldPlaneRef.current;
+    const s = scaleRef.current;
+    const p = panRef.current;
+    if (plane) {
+      plane.style.transform = `translate3d(calc(-50% + ${p.x}px), calc(-50% + ${p.y}px), 0) scale(${s})`;
+      plane.dataset.labelsActive = showNamesRef.current && s >= LABEL_ZOOM_THRESHOLD ? '1' : '0';
+    }
+    if (zoomLabelRef.current) {
+      zoomLabelRef.current.textContent = `${Math.round(s * 100)}%`;
+    }
+  }, []);
+
+  const scheduleTransform = useCallback(() => {
+    if (rafRef.current !== null) return;
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = null;
+      applyTransformImmediate();
+    });
+  }, [applyTransformImmediate]);
+
+  const setTransformImmediate = useCallback(
+    (nextScale: number, nextPan: { x: number; y: number }) => {
+      scaleRef.current = Math.max(MIN_SCALE, Math.min(MAX_SCALE, nextScale));
+      panRef.current = nextPan;
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      applyTransformImmediate();
+    },
+    [applyTransformImmediate]
+  );
+
+  useEffect(() => {
+    applyTransformImmediate();
+  }, [showNames, applyTransformImmediate]);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      const prevScale = scaleRef.current;
+      const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, prevScale * factor));
+      if (nextScale === prevScale) return;
+
+      const rect = el.getBoundingClientRect();
+      const mx = e.clientX - (rect.left + rect.width / 2);
+      const my = e.clientY - (rect.top + rect.height / 2);
+      const wx = (mx - panRef.current.x) / prevScale;
+      const wy = (my - panRef.current.y) / prevScale;
+
+      scaleRef.current = nextScale;
+      panRef.current = {
+        x: mx - wx * nextScale,
+        y: my - wy * nextScale,
+      };
+      scheduleTransform();
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [scheduleTransform]);
 
   const unlockedIdSet = useMemo(
     () => new Set(state.unlockedBlueprintIds),
     [state.unlockedBlueprintIds]
   );
 
+  const queuedIdSet = useMemo(
+    () => new Set(state.researchQueue.map((q) => q.blueprintId)),
+    [state.researchQueue]
+  );
+
   // Build 360° radial coordinates for every blueprint across all 23 equipment spokes
-  const { positionedNodes, nodeById, nodeByName, spokeLabels } = useMemo(() => {
+  const { positionedNodes, nodeById, spokeLabels } = useMemo(() => {
     const totalTypes = EQUIPMENT_TYPES.length;
     const typeAngleMap = new Map<EquipmentTypeId, number>();
-    const labels: Array<{
-      typeId: EquipmentTypeId;
-      name: string;
-      x: number;
-      y: number;
-      angle: number;
-      cos: number;
-      sin: number;
-    }> = [];
+    const labels: SpokeLabelInfo[] = [];
 
     EQUIPMENT_TYPES.forEach((t, idx) => {
       const angle = (idx / totalTypes) * Math.PI * 2 - Math.PI / 2;
@@ -136,9 +421,9 @@ export function ResearchTechTree({
       else bucketMap.set(key, [bp]);
     }
 
-    const list: PositionedBlueprintNode[] = [];
-    const byId = new Map<string, PositionedBlueprintNode>();
-    const byName = new Map<string, PositionedBlueprintNode>();
+    const rawList: Array<{ bp: Blueprint; x: number; y: number; angle: number; radius: number }> = [];
+    const rawById = new Map<string, PositionedBlueprintNode>();
+    const byName = new Map<string, { bp: Blueprint; x: number; y: number }>();
 
     for (const bp of ALL_BLUEPRINTS) {
       const baseAngle = typeAngleMap.get(bp.typeId) ?? 0;
@@ -158,22 +443,28 @@ export function ResearchTechTree({
 
       const angle = baseAngle + angleOffset;
       const radius = baseR + radialOffset;
-      const posNode: PositionedBlueprintNode = {
-        bp,
-        x: Math.round(Math.cos(angle) * radius),
-        y: Math.round(Math.sin(angle) * radius),
-        angle,
-        radius,
-      };
-      list.push(posNode);
-      byId.set(bp.id, posNode);
-      byName.set(bp.name, posNode);
+      const x = Math.round(Math.cos(angle) * radius);
+      const y = Math.round(Math.sin(angle) * radius);
+      rawList.push({ bp, x, y, angle, radius });
+      byName.set(bp.name, { bp, x, y });
     }
+
+    const list: PositionedBlueprintNode[] = rawList.map((item) => {
+      const prereqName = item.bp.researchCost.prerequisiteName;
+      const parent = prereqName ? byName.get(prereqName) : undefined;
+      const posNode: PositionedBlueprintNode = {
+        ...item,
+        parentX: parent ? parent.x : 0,
+        parentY: parent ? parent.y : 0,
+        parentId: parent ? parent.bp.id : null,
+      };
+      rawById.set(item.bp.id, posNode);
+      return posNode;
+    });
 
     return {
       positionedNodes: list,
-      nodeById: byId,
-      nodeByName: byName,
+      nodeById: rawById,
       spokeLabels: labels,
     };
   }, []);
@@ -198,41 +489,71 @@ export function ResearchTechTree({
   const spDiscountMult = Math.max(0.55, 1 - skillBonuses.researchSpDiscountPct / 100);
   const durationMult = Math.max(0.45, 1 - skillBonuses.researchDurationReductionPct / 100);
 
-  const getStatus = (bp: Blueprint) => {
-    const isUnlocked = unlockedIdSet.has(bp.id);
-    const isActive = state.activeResearch?.blueprintId === bp.id;
-    const queueIdx = state.researchQueue.findIndex((q) => q.blueprintId === bp.id);
-    const isQueued = queueIdx >= 0;
-    const prereqStatus = checkBlueprintResearchPrereqs(bp, state);
-    const prereqName = bp.researchCost.prerequisiteName;
-    const prereqMet = prereqStatus.ok;
-    const goldCost = bp.isStarter
-      ? 0
-      : Math.max(5, Math.round(bp.researchCost.gold * focusScale * goldDiscountMult));
-    const spCost = bp.isStarter
-      ? 0
-      : Math.max(1, Math.round(prereqStatus.requiredResearchXp * spDiscountMult));
-    const effEffort = bp.isStarter
-      ? 0
-      : Math.max(8, Math.round(bp.researchCost.effort * durationMult));
-    const estDays = bp.isStarter
-      ? 0
-      : Math.max(1, Math.ceil(effEffort / dailyResearchEffortPerDay));
-    return {
-      isUnlocked,
-      isActive,
-      isQueued,
-      queueIdx,
-      prereqName,
-      prereqMet,
-      prereqStatus,
-      goldCost,
-      spCost,
-      estDays,
-    };
-  };
+  // Precompute status map once per relevant state change (never recomputed on pan/zoom/clock ticks)
+  const statusByBpId = useMemo(() => {
+    const prereqState = {
+      unlockedBlueprintIds: state.unlockedBlueprintIds,
+      forgedBlueprintMaxQuality: state.forgedBlueprintMaxQuality,
+      xp: state.xp,
+      playerSkillRanks: state.playerSkillRanks,
+    } as typeof state;
 
-  const selectedStatus = getStatus(selectedBp);
+    const queueIndexMap = new Map<string, number>();
+    state.researchQueue.forEach((q, idx) => queueIndexMap.set(q.blueprintId, idx));
+    const activeId = state.activeResearch?.blueprintId ?? null;
+
+    const map = new Map<string, ComputedNodeStatus>();
+    for (const bp of ALL_BLUEPRINTS) {
+      const isUnlocked = unlockedIdSet.has(bp.id);
+      const isActive = activeId === bp.id;
+      const queueIdx = queueIndexMap.get(bp.id) ?? -1;
+      const isQueued = queueIdx >= 0;
+      const prereqStatus = checkBlueprintResearchPrereqs(bp, prereqState);
+      const prereqName = bp.researchCost.prerequisiteName;
+      const prereqMet = prereqStatus.ok;
+      const goldCost = bp.isStarter
+        ? 0
+        : Math.max(5, Math.round(bp.researchCost.gold * focusScale * goldDiscountMult));
+      const spCost = bp.isStarter
+        ? 0
+        : Math.max(1, Math.round(prereqStatus.requiredResearchXp * spDiscountMult));
+      const effEffort = bp.isStarter
+        ? 0
+        : Math.max(8, Math.round(bp.researchCost.effort * durationMult));
+      const estDays = bp.isStarter
+        ? 0
+        : Math.max(1, Math.ceil(effEffort / dailyResearchEffortPerDay));
+
+      map.set(bp.id, {
+        isUnlocked,
+        isActive,
+        isQueued,
+        queueIdx,
+        prereqName,
+        prereqMet,
+        prereqStatus,
+        goldCost,
+        spCost,
+        estDays,
+      });
+    }
+    return map;
+  }, [
+    unlockedIdSet,
+    state.unlockedBlueprintIds,
+    state.forgedBlueprintMaxQuality,
+    state.xp,
+    state.playerSkillRanks,
+    state.activeResearch?.blueprintId,
+    state.researchQueue,
+    focusScale,
+    goldDiscountMult,
+    spDiscountMult,
+    durationMult,
+    dailyResearchEffortPerDay,
+  ]);
+
+  const selectedStatus = statusByBpId.get(selectedBp.id)!;
   const prereqBlueprint = selectedStatus.prereqStatus.prereqBlueprint;
   const childBlueprints = useMemo(
     () =>
@@ -272,65 +593,79 @@ export function ResearchTechTree({
     state.activeResearch && state.researchQueue.length >= maxResearchQueueSlots
   );
 
-  const focusSpoke = (typeId: EquipmentTypeId) => {
-    setSelectedType(typeId);
-    const spoke = spokeLabels.find((s) => s.typeId === typeId);
-    const first =
-      ALL_BLUEPRINTS.find((b) => b.typeId === typeId && !unlockedIdSet.has(b.id)) ??
-      ALL_BLUEPRINTS.find((b) => b.typeId === typeId);
-    if (first) setSelectedBpId(first.id);
-    if (spoke) {
-      const targetScale = 0.62;
-      const midR = 620;
-      setScale(targetScale);
-      setPan({
-        x: Math.round(-spoke.cos * midR * targetScale),
-        y: Math.round(-spoke.sin * midR * targetScale),
-      });
-    }
-  };
-
-  const focusNode = (bp: Blueprint) => {
+  const handleSelectNode = useCallback((bp: Blueprint) => {
     setSelectedType(bp.typeId);
     setSelectedBpId(bp.id);
-    const pos = nodeById.get(bp.id);
-    if (pos) {
-      const nextScale = Math.max(0.62, scale);
-      setScale(nextScale);
-      setPan({
-        x: Math.round(-pos.x * nextScale),
-        y: Math.round(-pos.y * nextScale),
-      });
-    }
-  };
+  }, []);
 
-  const fitAll = () => {
+  const focusSpoke = useCallback(
+    (typeId: EquipmentTypeId) => {
+      setSelectedType(typeId);
+      const spoke = spokeLabels.find((s) => s.typeId === typeId);
+      const first =
+        ALL_BLUEPRINTS.find((b) => b.typeId === typeId && !unlockedIdSet.has(b.id)) ??
+        ALL_BLUEPRINTS.find((b) => b.typeId === typeId);
+      if (first) setSelectedBpId(first.id);
+      if (spoke) {
+        const targetScale = 0.62;
+        const midR = 620;
+        setTransformImmediate(targetScale, {
+          x: Math.round(-spoke.cos * midR * targetScale),
+          y: Math.round(-spoke.sin * midR * targetScale),
+        });
+      }
+    },
+    [spokeLabels, unlockedIdSet, setTransformImmediate]
+  );
+
+  const focusNode = useCallback(
+    (bp: Blueprint) => {
+      setSelectedType(bp.typeId);
+      setSelectedBpId(bp.id);
+      const pos = nodeById.get(bp.id);
+      if (pos) {
+        const nextScale = Math.max(0.62, scaleRef.current);
+        setTransformImmediate(nextScale, {
+          x: Math.round(-pos.x * nextScale),
+          y: Math.round(-pos.y * nextScale),
+        });
+      }
+    },
+    [nodeById, setTransformImmediate]
+  );
+
+  const fitAll = useCallback(() => {
     const el = viewportRef.current;
     if (!el) {
-      setScale(0.32);
-      setPan({ x: 0, y: 0 });
+      setTransformImmediate(0.32, { x: 0, y: 0 });
       return;
     }
     const minDim = Math.min(el.clientWidth, el.clientHeight);
-    const next = Math.max(0.24, Math.min(0.55, (minDim - 24) / 2850));
-    setScale(Number(next.toFixed(2)));
-    setPan({ x: 0, y: 0 });
-  };
+    const next = Math.max(MIN_SCALE, Math.min(0.55, (minDim - 24) / 2850));
+    setTransformImmediate(Number(next.toFixed(2)), { x: 0, y: 0 });
+  }, [setTransformImmediate]);
 
-  const handleWheel: React.WheelEventHandler<HTMLDivElement> = (e) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    setScale((prev) => Math.max(0.24, Math.min(1.85, Number((prev * factor).toFixed(3)))));
-  };
+  const stepZoom = useCallback(
+    (delta: number) => {
+      const next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, scaleRef.current + delta));
+      const ratio = next / scaleRef.current;
+      setTransformImmediate(next, {
+        x: panRef.current.x * ratio,
+        y: panRef.current.y * ratio,
+      });
+    },
+    [setTransformImmediate]
+  );
 
   const handlePointerDown: React.PointerEventHandler<HTMLDivElement> = (e) => {
     if ((e.target as HTMLElement).closest('button')) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = {
       active: true,
       startX: e.clientX,
       startY: e.clientY,
-      originX: pan.x,
-      originY: pan.y,
+      originX: panRef.current.x,
+      originY: panRef.current.y,
     };
   };
 
@@ -338,11 +673,22 @@ export function ResearchTechTree({
     if (!dragRef.current.active) return;
     const dx = e.clientX - dragRef.current.startX;
     const dy = e.clientY - dragRef.current.startY;
-    setPan({ x: dragRef.current.originX + dx, y: dragRef.current.originY + dy });
+    panRef.current = {
+      x: dragRef.current.originX + dx,
+      y: dragRef.current.originY + dy,
+    };
+    scheduleTransform();
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp: React.PointerEventHandler<HTMLDivElement> = (e) => {
     dragRef.current.active = false;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
   };
 
   return (
@@ -522,24 +868,24 @@ export function ResearchTechTree({
         <div className="lg:col-span-8 relative rounded-xl border border-amber-500/20 bg-[#080B10] overflow-hidden min-h-[560px] lg:min-h-[640px]">
           <div
             ref={viewportRef}
-            onWheel={handleWheel}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
-            onPointerLeave={handlePointerUp}
-            className="w-full h-[560px] lg:h-[640px] relative overflow-hidden cursor-grab active:cursor-grabbing select-none"
+            onPointerCancel={handlePointerUp}
+            style={{ contain: 'layout style paint' }}
+            className="w-full h-[560px] lg:h-[640px] relative overflow-hidden cursor-grab active:cursor-grabbing select-none touch-none"
           >
             {/* Floating Zoom & Fit Controls */}
             <div className="absolute top-3 right-3 z-20 flex items-center gap-1 rounded-lg border border-slate-400/20 bg-[#12151C]/95 p-1 shadow-lg">
               <button
-                onClick={() => setScale((s) => Math.min(1.85, Number((s + 0.14).toFixed(2))))}
+                onClick={() => stepZoom(0.14)}
                 className="p-2 rounded hover:bg-[#1E2430] text-stone-200 cursor-pointer"
                 title="Zoom In"
               >
                 <ZoomIn className="w-4 h-4" />
               </button>
               <button
-                onClick={() => setScale((s) => Math.max(0.24, Number((s - 0.14).toFixed(2))))}
+                onClick={() => stepZoom(-0.14)}
                 className="p-2 rounded hover:bg-[#1E2430] text-stone-200 cursor-pointer"
                 title="Zoom Out"
               >
@@ -563,101 +909,37 @@ export function ResearchTechTree({
               <span>·</span>
               <span className="text-emerald-300">Emerald: Ready</span>
               <span>·</span>
-              <span className="text-stone-400">Drag to pan · {Math.round(scale * 100)}%</span>
+              <span className="text-stone-400">
+                Drag to pan · <span ref={zoomLabelRef}>{Math.round(INITIAL_SCALE * 100)}%</span>
+              </span>
             </div>
 
-            {/* World Plane */}
+            {/* GPU-Composited World Plane (mutated directly via rAF) */}
             <div
+              ref={worldPlaneRef}
+              data-labels-active="0"
               style={{
                 position: 'absolute',
                 left: '50%',
                 top: '50%',
                 width: `${CANVAS_SIZE}px`,
                 height: `${CANVAS_SIZE}px`,
-                transform: `translate(calc(-50% + ${pan.x}px), calc(-50% + ${pan.y}px)) scale(${scale})`,
+                transform: `translate3d(calc(-50% + 0px), calc(-50% + 0px), 0) scale(${INITIAL_SCALE})`,
                 transformOrigin: 'center center',
+                willChange: 'transform',
               }}
+              className="group/plane"
             >
-              {/* SVG Rings, Spokes & Prerequisite Edges */}
-              <svg
-                width={CANVAS_SIZE}
-                height={CANVAS_SIZE}
-                viewBox={`-${CANVAS_HALF} -${CANVAS_HALF} ${CANVAS_SIZE} ${CANVAS_SIZE}`}
-                className="absolute inset-0 pointer-events-none"
-              >
-                {/* Concentric Tier Rings */}
-                {TECH_TIERS.map((tier) => {
-                  const r = TIER_RING_RADIUS[tier];
-                  return (
-                    <circle
-                      key={tier}
-                      cx={0}
-                      cy={0}
-                      r={r}
-                      fill="none"
-                      stroke="rgba(148, 163, 184, 0.14)"
-                      strokeWidth={1.5}
-                      strokeDasharray={tier === 'Mythic' ? '8 8' : undefined}
-                    />
-                  );
-                })}
-
-                {/* 23 Equipment Spoke Guide Lines */}
-                {spokeLabels.map((spoke) => {
-                  const isFocused = spoke.typeId === selectedType;
-                  return (
-                    <line
-                      key={`spoke_${spoke.typeId}`}
-                      x1={spoke.cos * 110}
-                      y1={spoke.sin * 110}
-                      x2={spoke.cos * 1300}
-                      y2={spoke.sin * 1300}
-                      stroke={isFocused ? '#F59E0B' : 'rgba(148, 163, 184, 0.12)'}
-                      strokeWidth={isFocused ? 2.5 : 1}
-                    />
-                  );
-                })}
-
-                {/* Prerequisite -> Child Blueprint Edges */}
-                {positionedNodes.map((pos) => {
-                  const prereqName = pos.bp.researchCost.prerequisiteName;
-                  const parent = prereqName ? nodeByName.get(prereqName) : undefined;
-                  const x1 = parent ? parent.x : 0;
-                  const y1 = parent ? parent.y : 0;
-
-                  const isUnlocked = unlockedIdSet.has(pos.bp.id);
-                  const isActive =
-                    state.activeResearch?.blueprintId === pos.bp.id ||
-                    state.researchQueue.some((q) => q.blueprintId === pos.bp.id);
-                  const parentUnlocked = !parent || unlockedIdSet.has(parent.bp.id);
-                  const highlightSelected =
-                    pos.bp.id === selectedBp.id || parent?.bp.id === selectedBp.id;
-
-                  const stroke = isUnlocked
-                    ? '#F59E0B'
-                    : isActive
-                    ? '#38BDF8'
-                    : parentUnlocked
-                    ? '#10B981'
-                    : '#334155';
-
-                  return (
-                    <line
-                      key={`edge_${pos.bp.id}`}
-                      x1={x1}
-                      y1={y1}
-                      x2={pos.x}
-                      y2={pos.y}
-                      stroke={stroke}
-                      strokeWidth={highlightSelected ? 4.5 : isUnlocked ? 2.8 : 2}
-                      strokeOpacity={
-                        highlightSelected ? 0.95 : isUnlocked ? 0.72 : parentUnlocked ? 0.6 : 0.35
-                      }
-                      strokeDasharray={!isUnlocked && !parentUnlocked ? '5 5' : undefined}
-                    />
-                  );
-                })}
-              </svg>
+              {/* Memoized SVG Rings, Spokes & Prerequisite Edges */}
+              <ConstellationSvgLayer
+                spokeLabels={spokeLabels}
+                selectedType={selectedType}
+                positionedNodes={positionedNodes}
+                unlockedIdSet={unlockedIdSet}
+                activeBpId={state.activeResearch?.blueprintId ?? null}
+                queuedIdSet={queuedIdSet}
+                selectedBpId={selectedBp.id}
+              />
 
               {/* Central Master Anvil Hub */}
               <button
@@ -668,7 +950,7 @@ export function ResearchTechTree({
                   top: `${CANVAS_HALF}px`,
                   transform: 'translate(-50%, -50%)',
                 }}
-                className="w-40 h-40 rounded-full border-2 border-amber-400/75 bg-[#12151C] shadow-[0_0_50px_rgba(245,158,11,0.22)] flex flex-col items-center justify-center text-center p-3 cursor-pointer hover:border-amber-300"
+                className="w-40 h-40 rounded-full border-2 border-amber-400/75 bg-[#12151C] flex flex-col items-center justify-center text-center p-3 cursor-pointer hover:border-amber-300"
               >
                 <Anvil className="w-7 h-7 text-amber-400 mb-1" />
                 <div className="font-mono text-xs font-bold text-fuchsia-300 tabular-nums">
@@ -697,7 +979,7 @@ export function ResearchTechTree({
                       top: `${CANVAS_HALF + spoke.y}px`,
                       transform: 'translate(-50%, -50%)',
                     }}
-                    className={`px-3 py-1 rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                    className={`px-3 py-1 rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer ${
                       isFocused
                         ? 'border-amber-400 bg-amber-500 text-[#0B0D11]'
                         : 'border-slate-400/20 bg-[#12151C]/90 text-stone-200 hover:border-amber-400/60'
@@ -710,66 +992,25 @@ export function ResearchTechTree({
 
               {/* All Blueprint Nodes Around 360° */}
               {positionedNodes.map(({ bp, x, y }) => {
-                const st = getStatus(bp);
+                const st = statusByBpId.get(bp.id)!;
                 const isSelected = bp.id === selectedBp.id;
                 const isMatched = matchedIds ? matchedIds.has(bp.id) : false;
                 const isDimmed = Boolean(matchedIds && !isMatched);
 
-                const borderClass = isSelected
-                  ? 'border-amber-300 ring-2 ring-amber-400/70 bg-[#261E0E] scale-110'
-                  : st.isUnlocked
-                  ? 'border-amber-500/80 bg-[#1E1A11]'
-                  : st.isActive || st.isQueued
-                  ? 'border-sky-400 bg-[#122030]'
-                  : st.prereqMet
-                  ? 'border-emerald-400/75 bg-[#10211B]'
-                  : 'border-slate-600/50 bg-[#0E1117] opacity-70';
-
                 return (
-                  <div
+                  <BlueprintTechNode
                     key={bp.id}
-                    style={{
-                      position: 'absolute',
-                      left: `${CANVAS_HALF + x}px`,
-                      top: `${CANVAS_HALF + y}px`,
-                      transform: 'translate(-50%, -50%)',
-                    }}
-                    className={`flex flex-col items-center ${isDimmed ? 'opacity-20' : 'opacity-100'}`}
-                  >
-                    <button
-                      onClick={() => {
-                        setSelectedType(bp.typeId);
-                        setSelectedBpId(bp.id);
-                      }}
-                      title={`${bp.name} (${bp.tier} · ${bp.typeName})`}
-                      className={`w-14 h-14 rounded-xl border-2 flex items-center justify-center relative transition-transform cursor-pointer hover:scale-110 ${borderClass}`}
-                    >
-                      <EquipmentSvg
-                        typeId={bp.typeId}
-                        name={bp.name}
-                        silhouette={bp.silhouette}
-                        tier={bp.tier}
-                        className="w-10 h-10"
-                      />
-                      <span className="absolute -bottom-1.5 -right-1.5 rounded bg-[#0B0D11] border border-slate-500/40 p-0.5">
-                        {st.isUnlocked ? (
-                          <CheckCircle2 className="w-3.5 h-3.5 text-amber-400" />
-                        ) : st.isActive || st.isQueued ? (
-                          <Clock className="w-3.5 h-3.5 text-sky-400" />
-                        ) : st.prereqMet ? (
-                          <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-                        ) : (
-                          <Lock className="w-3.5 h-3.5 text-stone-500" />
-                        )}
-                      </span>
-                    </button>
-
-                    {(showNames || isSelected || isMatched) && (
-                      <div className="mt-1 px-1.5 py-0.5 rounded bg-[#080B10]/90 border border-slate-500/20 text-[10px] font-medium text-stone-100 whitespace-nowrap pointer-events-none">
-                        {bp.name}
-                      </div>
-                    )}
-                  </div>
+                    bp={bp}
+                    x={x}
+                    y={y}
+                    isUnlocked={st.isUnlocked}
+                    isActiveOrQueued={st.isActive || st.isQueued}
+                    prereqMet={st.prereqMet}
+                    isSelected={isSelected}
+                    isMatched={isMatched}
+                    isDimmed={isDimmed}
+                    onSelect={handleSelectNode}
+                  />
                 );
               })}
             </div>

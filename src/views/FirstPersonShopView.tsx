@@ -805,35 +805,41 @@ export function FirstPersonShopView({
     setCounterFeedback('Welcomed the next guild patron to your counter (1h stay timer reset).');
   };
 
-  const townNpcKey = activeTownNpc ? `${day}_${activeTownNpc.name}` : '';
-  const townChatsUsed = townNpcKey ? state.dailyNpcChats[townNpcKey] ?? 0 : 0;
-  const townGiftsUsed = townNpcKey ? state.dailyNpcGifts[townNpcKey] ?? 0 : 0;
-  const townNpcTrustScore = activeTownNpc
-    ? state.townNpcTrust[townNpcKey] ?? activeTownNpc.relationshipScore
+  const liveTownNpc = useMemo(() => {
+    if (!activeTownNpc) return null;
+    return state.townNpcs.find((n) => n.id === activeTownNpc.id) ?? activeTownNpc;
+  }, [activeTownNpc, state.townNpcs]);
+
+  const townDailyKey = liveTownNpc ? `${day}_${liveTownNpc.id}` : '';
+  const townChatsUsed = townDailyKey ? state.dailyNpcChats[townDailyKey] ?? 0 : 0;
+  const townGiftsUsed = townDailyKey ? state.dailyNpcGifts[townDailyKey] ?? 0 : 0;
+  const townNpcTrustScore = liveTownNpc
+    ? state.townNpcTrust[liveTownNpc.id] ?? liveTownNpc.relationshipScore
     : 0;
 
   const handleTownChat = () => {
-    if (!activeTownNpc) return;
+    if (!liveTownNpc) return;
     if (townChatsUsed >= 2) {
       setTownFeedback(
-        `${activeTownNpc.name} needs to return to town duties (2/2 daily chats reached).`
+        `${liveTownNpc.name} needs to return to town duties (2/2 daily chats reached).`
       );
       return;
     }
     dispatch({
       type: 'TOWN_NPC_CHAT',
-      npcKey: townNpcKey,
-      currentScore: activeTownNpc.relationshipScore,
+      npcKey: townDailyKey,
+      npcId: liveTownNpc.id,
+      currentScore: townNpcTrustScore,
     });
     setTownFeedback(
-      `${activeTownNpc.name} shared news from ${activeTownNpc.guildAffiliation} (+3 Trust · ${townChatsUsed + 1}/2 today).`
+      `${liveTownNpc.name} shared news from ${liveTownNpc.guildAffiliation} (+3 Trust · ${townChatsUsed + 1}/2 today).`
     );
   };
 
   const handleTownGift = () => {
-    if (!activeTownNpc) return;
+    if (!liveTownNpc) return;
     if (townGiftsUsed >= 1) {
-      setTownFeedback(`${activeTownNpc.name} already received a gift from you today (1/1 limit).`);
+      setTownFeedback(`${liveTownNpc.name} already received a gift from you today (1/1 limit).`);
       return;
     }
     if (gold < 30) {
@@ -842,11 +848,12 @@ export function FirstPersonShopView({
     }
     dispatch({
       type: 'TOWN_NPC_GIFT',
-      npcKey: townNpcKey,
-      currentScore: activeTownNpc.relationshipScore,
+      npcKey: townDailyKey,
+      npcId: liveTownNpc.id,
+      currentScore: townNpcTrustScore,
     });
     setTownFeedback(
-      `${activeTownNpc.name} warmly accepted your gift (+18 Trust, +5 Fame · 1/1 today).`
+      `${liveTownNpc.name} warmly accepted your gift (+18 Trust, +5 Fame · 1/1 today).`
     );
   };
 
@@ -924,6 +931,7 @@ export function FirstPersonShopView({
         onInteract={handleStationInteract}
         onHoldStandGear={handleHoldStandGear}
         npcTraits={activeCustomer.npc.traits}
+        townNpcs={state.townNpcs}
         furnaceActive={Boolean(state.activeForgeJob || state.activeSmeltJob)}
         furnaceOverlayRef={hasFurnaceStatus ? furnaceOverlayRef : undefined}
         furnaceFallbackRef={hasFurnaceStatus ? furnaceFallbackRef : undefined}
@@ -2540,7 +2548,7 @@ export function FirstPersonShopView({
       )}
 
       {/* IN-WORLD MODAL: WALKING TOWN NPC ENCOUNTER */}
-      {activeTownNpc && (
+      {liveTownNpc && (
         <div className="absolute inset-0 z-30 bg-[#07090D]/88 flex items-center justify-center p-2 sm:p-4">
           <div className="w-full max-w-xl max-h-[92dvh] rounded-xl border border-amber-500/35 bg-[#12151C] flex flex-col overflow-hidden shadow-2xl">
             <div className="px-4 py-3 border-b border-slate-400/15 flex items-center justify-between shrink-0">
@@ -2560,13 +2568,13 @@ export function FirstPersonShopView({
 
             <div className="p-4 sm:p-5 grid sm:grid-cols-12 gap-4 items-start overflow-y-auto">
               <div className="sm:col-span-5 flex sm:flex-col items-center gap-3 rounded-lg border border-slate-400/15 bg-[#0D1017] p-3">
-                <NpcPortraitSvg traits={activeTownNpc.traits} className="w-24 h-24 sm:w-32 sm:h-32 shrink-0" />
+                <NpcPortraitSvg traits={liveTownNpc.traits} className="w-24 h-24 sm:w-32 sm:h-32 shrink-0" />
                 <div className="sm:text-center space-y-1 min-w-0">
                   <div className="font-semibold text-sm text-[#F3EFE6] truncate">
-                    {activeTownNpc.name}
+                    {liveTownNpc.name}
                   </div>
                   <div className="text-xs text-stone-400">
-                    {activeTownNpc.role} · {activeTownNpc.guildAffiliation}
+                    {liveTownNpc.role} · {liveTownNpc.guildAffiliation}
                   </div>
                   <div className="text-xs font-mono text-amber-300 tabular-nums">
                     Trust: {townNpcTrustScore} ({getRelationshipTierLabel(townNpcTrustScore)})
@@ -2577,13 +2585,13 @@ export function FirstPersonShopView({
               <div className="sm:col-span-7 space-y-3">
                 <div className="rounded-lg border border-slate-400/15 bg-[#181C24] p-3 space-y-1.5 text-xs">
                   <div className="text-amber-400 font-mono uppercase tracking-wider">
-                    {activeTownNpc.personalities.join(' · ')}
+                    {liveTownNpc.personalities.join(' · ')}
                   </div>
                   <p className="text-stone-200 leading-relaxed">
-                    {activeTownNpc.storyChapters[0]}
+                    {liveTownNpc.storyChapters[0]}
                   </p>
                   <div className="text-stone-400 pt-1">
-                    Prefers: <span className="text-stone-200">{activeTownNpc.preferredGear}</span>
+                    Prefers: <span className="text-stone-200">{liveTownNpc.preferredGear}</span>
                   </div>
                 </div>
 

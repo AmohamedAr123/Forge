@@ -22,7 +22,14 @@ import {
   rollMobGemDrops,
 } from '../data/enchantmentGems';
 import { ALLOY_RECIPES, MATERIALS } from '../data/materials';
-import { generateRandomNpc, type GeneratedNpc, type NpcTraits } from '../data/npcParts';
+import {
+  createDefaultTownNpcs,
+  generateRandomNpc,
+  getRelationshipTierLabel,
+  TOWN_NPC_ROLES,
+  type GeneratedNpc,
+  type NpcTraits,
+} from '../data/npcParts';
 import {
   aggregateSkillBonuses,
   getSkillResetGoldCost,
@@ -421,6 +428,7 @@ export interface GameState {
   dailyNpcChats: Record<string, number>;
   dailyNpcGifts: Record<string, number>;
   townNpcTrust: Record<string, number>;
+  townNpcs: GeneratedNpc[];
   activeForgeJob: ActiveForgeJob | null;
   completedForgePickup: CompletedForgePickup | null;
   heldGearId: string | null;
@@ -1548,6 +1556,7 @@ export function createDefaultGameState(): GameState {
     dailyNpcChats: {},
     dailyNpcGifts: {},
     townNpcTrust: {},
+    townNpcs: createDefaultTownNpcs(),
     activeForgeJob: null,
     completedForgePickup: null,
     heldGearId: null,
@@ -1790,6 +1799,26 @@ export function hydrateGameState(parsed: Partial<GameState> | null | undefined):
       parsed.dailyNpcGifts && typeof parsed.dailyNpcGifts === 'object' ? parsed.dailyNpcGifts : {},
     townNpcTrust:
       parsed.townNpcTrust && typeof parsed.townNpcTrust === 'object' ? parsed.townNpcTrust : {},
+    townNpcs: (() => {
+      const defaults = createDefaultTownNpcs();
+      const rawList = Array.isArray(parsed.townNpcs) ? parsed.townNpcs : [];
+      const trustMap =
+        parsed.townNpcTrust && typeof parsed.townNpcTrust === 'object' ? parsed.townNpcTrust : {};
+      return TOWN_NPC_ROLES.map((role, idx) => {
+        const candidate = rawList[idx];
+        const npc =
+          candidate && typeof candidate === 'object' && typeof candidate.id === 'string' && candidate.traits
+            ? candidate
+            : defaults[idx] ?? generateRandomNpc(role);
+        const savedTrust = typeof trustMap[npc.id] === 'number' ? trustMap[npc.id] : npc.relationshipScore;
+        const clampedScore = Math.max(-100, Math.min(100, savedTrust));
+        return {
+          ...npc,
+          relationshipScore: clampedScore,
+          relationshipTier: getRelationshipTierLabel(clampedScore),
+        };
+      });
+    })(),
     activeForgeJob:
       parsed.activeForgeJob && typeof parsed.activeForgeJob.remainingSeconds === 'number'
         ? parsed.activeForgeJob
@@ -1938,8 +1967,9 @@ export type GameAction =
       fameGain: number;
       trustDelta: number;
     }
-  | { type: 'TOWN_NPC_CHAT'; npcKey: string; currentScore: number }
-  | { type: 'TOWN_NPC_GIFT'; npcKey: string; currentScore: number }
+  | { type: 'TOWN_NPC_CHAT'; npcKey: string; npcId?: string; currentScore: number }
+  | { type: 'TOWN_NPC_GIFT'; npcKey: string; npcId?: string; currentScore: number }
+  | { type: 'UPDATE_TOWN_NPC'; npcId: string; patch: Partial<GeneratedNpc> }
   | { type: 'MOVE_SHOP_OBJECT'; id: string; isCore: boolean; x: number; z: number; rotY?: number }
   | { type: 'BUY_SHOP_FURNITURE'; catalogId: string }
   | { type: 'UPGRADE_SHOP_EXPANSION'; targetLevel: 1 | 2 }
@@ -3855,7 +3885,9 @@ function gameReducer(state: GameState, action: GameAction): GameState {
     case 'TOWN_NPC_CHAT': {
       const used = state.dailyNpcChats[action.npcKey] ?? 0;
       if (used >= 2) return state;
-      const baseTrust = state.townNpcTrust[action.npcKey] ?? action.currentScore;
+      const trustKey = action.npcId ?? action.npcKey;
+      const baseTrust = state.townNpcTrust[trustKey] ?? action.currentScore;
+      const nextScore = Math.min(100, baseTrust + 3);
       return {
         ...state,
         dailyNpcChats: {
@@ -3864,15 +3896,28 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         },
         townNpcTrust: {
           ...state.townNpcTrust,
-          [action.npcKey]: Math.min(100, baseTrust + 3),
+          [trustKey]: nextScore,
         },
+        townNpcs: action.npcId
+          ? state.townNpcs.map((npc) =>
+              npc.id === action.npcId
+                ? {
+                    ...npc,
+                    relationshipScore: nextScore,
+                    relationshipTier: getRelationshipTierLabel(nextScore),
+                  }
+                : npc
+            )
+          : state.townNpcs,
       };
     }
 
     case 'TOWN_NPC_GIFT': {
       const used = state.dailyNpcGifts[action.npcKey] ?? 0;
       if (used >= 1 || state.gold < 30) return state;
-      const baseTrust = state.townNpcTrust[action.npcKey] ?? action.currentScore;
+      const trustKey = action.npcId ?? action.npcKey;
+      const baseTrust = state.townNpcTrust[trustKey] ?? action.currentScore;
+      const nextScore = Math.min(100, baseTrust + 18);
       return {
         ...state,
         gold: state.gold - 30,
@@ -3883,8 +3928,35 @@ function gameReducer(state: GameState, action: GameAction): GameState {
         },
         townNpcTrust: {
           ...state.townNpcTrust,
-          [action.npcKey]: Math.min(100, baseTrust + 18),
+          [trustKey]: nextScore,
         },
+        townNpcs: action.npcId
+          ? state.townNpcs.map((npc) =>
+              npc.id === action.npcId
+                ? {
+                    ...npc,
+                    relationshipScore: nextScore,
+                    relationshipTier: getRelationshipTierLabel(nextScore),
+                  }
+                : npc
+            )
+          : state.townNpcs,
+      };
+    }
+
+    case 'UPDATE_TOWN_NPC': {
+      return {
+        ...state,
+        townNpcs: state.townNpcs.map((npc) => {
+          if (npc.id !== action.npcId) return npc;
+          const merged = { ...npc, ...action.patch };
+          const score = Math.max(-100, Math.min(100, merged.relationshipScore));
+          return {
+            ...merged,
+            relationshipScore: score,
+            relationshipTier: getRelationshipTierLabel(score),
+          };
+        }),
       };
     }
 
@@ -4352,14 +4424,22 @@ interface GameStateContextValue {
   saveCurrentWorld: () => Promise<boolean>;
   unloadWorld: () => Promise<void>;
   updateActiveWorldMeta: (meta: WorldMeta) => void;
+  updateTownNpc: (npcId: string, patch: Partial<GeneratedNpc>) => void;
   startSmeltJob: (recipeId: string, totalSeconds: number) => { ok: boolean; message: string };
   dismissSmeltNotice: () => void;
 }
 
 const GameStateContext = createContext<GameStateContextValue | null>(null);
 
+const NON_CRITICAL_SAVE_ACTIONS = new Set<GameAction['type']>([
+  'HYDRATE_WORLD',
+  'TICK_TIME',
+  'TICK_CRAFT_JOBS',
+  'SET_TIME_SPEED',
+]);
+
 export function GameStateProvider({ children }: { children: ReactNode }) {
-  const [state, dispatch] = useReducer(gameReducer, undefined, createDefaultGameState);
+  const [state, rawDispatch] = useReducer(gameReducer, undefined, createDefaultGameState);
   const [activeWorldId, setActiveWorldId] = useState<string | null>(null);
   const [activeWorldMeta, setActiveWorldMeta] = useState<WorldMeta | null>(null);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
@@ -4373,8 +4453,17 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
   activeWorldMetaRef.current = activeWorldMeta;
 
   const autoSaveTimerRef = useRef<number | null>(null);
+  const immediateSaveRef = useRef(false);
+  const dirtyRef = useRef(false);
   const skipNextAutoSaveRef = useRef(false);
   const isSavingRef = useRef(false);
+
+  const dispatch = useCallback((action: GameAction) => {
+    if (!NON_CRITICAL_SAVE_ACTIONS.has(action.type)) {
+      immediateSaveRef.current = true;
+    }
+    rawDispatch(action);
+  }, []);
 
   const saveCurrentWorld = useCallback(async (): Promise<boolean> => {
     if (autoSaveTimerRef.current !== null) {
@@ -4388,6 +4477,7 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
 
     const currentState = latestStateRef.current;
     const nextMeta = buildWorldMeta(worldId, prevMeta.name, prevMeta.createdAt, currentState);
+    dirtyRef.current = false;
 
     setSaveStatus('saving');
     isSavingRef.current = true;
@@ -4401,6 +4491,7 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
       }
       return true;
     } catch {
+      dirtyRef.current = true;
       if (activeWorldIdRef.current === worldId) {
         setSaveStatus('error');
       }
@@ -4418,6 +4509,8 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
         window.clearTimeout(autoSaveTimerRef.current);
         autoSaveTimerRef.current = null;
       }
+      immediateSaveRef.current = false;
+      dirtyRef.current = false;
       try {
         const record = await saveStorage.loadWorld<Partial<GameState>>(worldId);
         const hydrated = hydrateGameState(record.save);
@@ -4428,7 +4521,7 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
         setActiveWorldMeta(record.meta);
         setSaveStatus('saved');
         setLastSavedAt(record.meta.lastPlayedAt);
-        dispatch({ type: 'HYDRATE_WORLD', state: hydrated });
+        rawDispatch({ type: 'HYDRATE_WORLD', state: hydrated });
         return { ok: true, restoredFromBackup: record.restoredFromBackup };
       } catch (err) {
         return {
@@ -4445,6 +4538,8 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
       window.clearTimeout(autoSaveTimerRef.current);
       autoSaveTimerRef.current = null;
     }
+    immediateSaveRef.current = false;
+    dirtyRef.current = false;
     const fresh = createDefaultGameState();
     const id = createWorldId(name);
     const meta = buildWorldMeta(id, name, new Date().toISOString(), fresh);
@@ -4457,7 +4552,7 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
     setActiveWorldMeta(savedMeta);
     setSaveStatus('saved');
     setLastSavedAt(savedMeta.lastPlayedAt);
-    dispatch({ type: 'HYDRATE_WORLD', state: fresh });
+    rawDispatch({ type: 'HYDRATE_WORLD', state: fresh });
     return savedMeta;
   }, []);
 
@@ -4480,6 +4575,8 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
       window.clearTimeout(autoSaveTimerRef.current);
       autoSaveTimerRef.current = null;
     }
+    immediateSaveRef.current = false;
+    dirtyRef.current = false;
     skipNextAutoSaveRef.current = true;
     activeWorldIdRef.current = null;
     activeWorldMetaRef.current = null;
@@ -4487,7 +4584,7 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
     setActiveWorldMeta(null);
     setSaveStatus('idle');
     setLastSavedAt(null);
-    dispatch({ type: 'HYDRATE_WORLD', state: createDefaultGameState() });
+    rawDispatch({ type: 'HYDRATE_WORLD', state: createDefaultGameState() });
   }, [saveCurrentWorld]);
 
   const updateActiveWorldMeta = useCallback((meta: WorldMeta) => {
@@ -4497,7 +4594,7 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // Debounced auto-save whenever state changes while a world is loaded
+  // Non-starving throttled auto-save + immediate flush for critical player actions
   useEffect(() => {
     if (!activeWorldId) return;
     if (skipNextAutoSaveRef.current) {
@@ -4505,28 +4602,52 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    if (autoSaveTimerRef.current !== null) {
-      window.clearTimeout(autoSaveTimerRef.current);
-    }
-    autoSaveTimerRef.current = window.setTimeout(() => {
-      autoSaveTimerRef.current = null;
-      void saveCurrentWorld();
-    }, 1500);
+    dirtyRef.current = true;
 
+    if (immediateSaveRef.current) {
+      immediateSaveRef.current = false;
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      autoSaveTimerRef.current = window.setTimeout(() => {
+        autoSaveTimerRef.current = null;
+        void saveCurrentWorld();
+      }, 60);
+      return;
+    }
+
+    // Never cancel/reset an active periodic timer during 1s TICK_TIME ticks
+    if (autoSaveTimerRef.current === null) {
+      autoSaveTimerRef.current = window.setTimeout(() => {
+        autoSaveTimerRef.current = null;
+        if (dirtyRef.current) {
+          void saveCurrentWorld();
+        }
+      }, 4500);
+    }
+  }, [state, activeWorldId, saveCurrentWorld]);
+
+  // Clear pending timer when world unloads or provider unmounts
+  useEffect(() => {
     return () => {
       if (autoSaveTimerRef.current !== null) {
         window.clearTimeout(autoSaveTimerRef.current);
         autoSaveTimerRef.current = null;
       }
     };
-  }, [state, activeWorldId, saveCurrentWorld]);
+  }, [activeWorldId]);
 
-  // Flush save immediately when closing/reloading tab
+  // Flush save synchronously with keepalive when closing/reloading tab
   useEffect(() => {
     const flushSave = () => {
-      if (activeWorldIdRef.current) {
-        void saveCurrentWorld();
-      }
+      const worldId = activeWorldIdRef.current;
+      const prevMeta = activeWorldMetaRef.current;
+      if (!worldId || !prevMeta) return;
+      const currentState = latestStateRef.current;
+      const nextMeta = buildWorldMeta(worldId, prevMeta.name, prevMeta.createdAt, currentState);
+      dirtyRef.current = false;
+      saveStorage.saveWorldKeepalive(worldId, nextMeta, currentState);
     };
     window.addEventListener('pagehide', flushSave);
     window.addEventListener('beforeunload', flushSave);
@@ -4534,7 +4655,7 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('pagehide', flushSave);
       window.removeEventListener('beforeunload', flushSave);
     };
-  }, [saveCurrentWorld]);
+  }, []);
 
   // Persistent real-time workshop clock (only ticks while inside an active world)
   useEffect(() => {
@@ -5040,6 +5161,7 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
       saveCurrentWorld,
       unloadWorld,
       updateActiveWorldMeta,
+      updateTownNpc: (npcId, patch) => dispatch({ type: 'UPDATE_TOWN_NPC', npcId, patch }),
       dismissSmeltNotice: () => dispatch({ type: 'DISMISS_SMELT_NOTICE' }),
     };
   }, [
@@ -5053,6 +5175,7 @@ export function GameStateProvider({ children }: { children: ReactNode }) {
     dailyWageTotal,
     dailyHearthUpkeep,
     guildTaxDiscountPct,
+    dispatch,
     activeWorldId,
     activeWorldMeta,
     saveStatus,

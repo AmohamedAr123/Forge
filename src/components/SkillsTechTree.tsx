@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import {
   Anvil,
@@ -58,6 +58,10 @@ interface SkillsTechTreeProps {
 const CANVAS_HALF = 1120;
 const CANVAS_SIZE = CANVAS_HALF * 2;
 const RING_RADII = [168, 272, 386, 500, 618, 734, 850, 970];
+const MIN_SCALE = 0.3;
+const MAX_SCALE = 1.85;
+const INITIAL_SCALE = 0.42;
+const LABEL_ZOOM_THRESHOLD = 0.6;
 
 const ICON_MAP: Record<string, LucideIcon> = {
   flame: Flame,
@@ -111,6 +115,214 @@ function describePieSector(
   return `M ${x1} ${y1} A ${outerR} ${outerR} 0 0 1 ${x2} ${y2} L ${x3} ${y3} A ${innerR} ${innerR} 0 0 0 ${x4} ${y4} Z`;
 }
 
+const SECTOR_PATHS = SKILL_BRANCHES.map((branch) => ({
+  id: branch.id,
+  d: describePieSector(0, 0, 96, 1060, branch.sectorStartDeg, branch.sectorEndDeg),
+  glowRgba: branch.glowRgba,
+  accentHex: branch.accentHex,
+}));
+
+const RING_1_ROOTS = SKILL_TREE_NODES.filter((n) => n.ring === 1);
+
+interface SkillEdge {
+  key: string;
+  from: SkillNodeSpec;
+  to: SkillNodeSpec;
+  branchId: SkillBranchId;
+  isLit: boolean;
+  isReady: boolean;
+}
+
+const SkillsSvgLayer = memo(function SkillsSvgLayer({
+  ranks,
+  edges,
+}: {
+  ranks: Record<string, number>;
+  edges: SkillEdge[];
+}) {
+  return (
+    <svg
+      width={CANVAS_SIZE}
+      height={CANVAS_SIZE}
+      viewBox={`-${CANVAS_HALF} -${CANVAS_HALF} ${CANVAS_SIZE} ${CANVAS_SIZE}`}
+      className="absolute inset-0 pointer-events-none"
+    >
+      {/* 4 Radial Sector Wedges */}
+      {SECTOR_PATHS.map((sec) => (
+        <path
+          key={sec.id}
+          d={sec.d}
+          fill={sec.glowRgba}
+          stroke={sec.accentHex}
+          strokeOpacity={0.18}
+          strokeWidth={1.5}
+        />
+      ))}
+
+      {/* Concentric Ring Guides */}
+      {RING_RADII.map((r) => (
+        <circle
+          key={r}
+          cx={0}
+          cy={0}
+          r={r}
+          fill="none"
+          stroke="rgba(148, 163, 184, 0.14)"
+          strokeWidth={1.2}
+          strokeDasharray={r === 618 || r === 970 ? '6 6' : undefined}
+        />
+      ))}
+
+      {/* Central Hub Links to Ring 1 Roots */}
+      {RING_1_ROOTS.map((root) => {
+        const br = SKILL_BRANCH_BY_ID[root.branchId];
+        const invested = (ranks[root.id] ?? 0) > 0;
+        return (
+          <line
+            key={`hub_${root.id}`}
+            x1={0}
+            y1={0}
+            x2={root.x}
+            y2={root.y}
+            stroke={br.accentHex}
+            strokeWidth={invested ? 4.5 : 2.5}
+            strokeOpacity={invested ? 0.9 : 0.45}
+          />
+        );
+      })}
+
+      {/* Parent -> Child Edge Connectors */}
+      {edges.map((edge) => {
+        const br = SKILL_BRANCH_BY_ID[edge.branchId];
+        const strokeColor = edge.isLit
+          ? br.accentHex
+          : edge.isReady
+          ? br.accentHex
+          : '#475569';
+        return (
+          <line
+            key={edge.key}
+            x1={edge.from.x}
+            y1={edge.from.y}
+            x2={edge.to.x}
+            y2={edge.to.y}
+            stroke={strokeColor}
+            strokeWidth={edge.isLit ? 4 : edge.isReady ? 2.6 : 1.8}
+            strokeOpacity={edge.isLit ? 0.92 : edge.isReady ? 0.55 : 0.28}
+            strokeDasharray={!edge.isLit && !edge.isReady ? '5 5' : undefined}
+          />
+        );
+      })}
+    </svg>
+  );
+});
+
+const SkillTreeNode = memo(function SkillTreeNode({
+  node,
+  rank,
+  unlocked,
+  isSelected,
+  isMatched,
+  isDimmed,
+  onSelect,
+  onUpgrade,
+}: {
+  node: SkillNodeSpec;
+  rank: number;
+  unlocked: boolean;
+  isSelected: boolean;
+  isMatched: boolean;
+  isDimmed: boolean;
+  onSelect: (id: string) => void;
+  onUpgrade: (id: string) => void;
+}) {
+  const br = SKILL_BRANCH_BY_ID[node.branchId];
+  const maxed = rank >= node.maxRank;
+  const invested = rank > 0;
+  const IconComp = ICON_MAP[node.iconKey] ?? Sparkles;
+
+  const sizeClass =
+    node.tierKind === 'keystone'
+      ? 'w-20 h-20 rounded-2xl'
+      : node.tierKind === 'major'
+      ? 'w-16 h-16 rounded-xl'
+      : 'w-13 h-13 rounded-full';
+
+  const iconSize =
+    node.tierKind === 'keystone'
+      ? 'w-7 h-7'
+      : node.tierKind === 'major'
+      ? 'w-6 h-6'
+      : 'w-5 h-5';
+
+  const forceLabel = isSelected || isMatched;
+
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        left: `${CANVAS_HALF + node.x}px`,
+        top: `${CANVAS_HALF + node.y}px`,
+        transform: 'translate(-50%, -50%)',
+      }}
+      className={`group/node flex flex-col items-center ${isDimmed ? 'opacity-25' : 'opacity-100'}`}
+    >
+      <button
+        onClick={() => onSelect(node.id)}
+        onDoubleClick={() => onUpgrade(node.id)}
+        style={{
+          borderColor: isSelected
+            ? '#FDE68A'
+            : isMatched
+            ? '#F59E0B'
+            : invested || unlocked
+            ? br.accentHex
+            : '#334155',
+        }}
+        className={`${sizeClass} border-2 flex flex-col items-center justify-center relative cursor-pointer ${
+          maxed
+            ? 'bg-[#1D241F]'
+            : invested
+            ? 'bg-[#171D28]'
+            : unlocked
+            ? 'bg-[#121620]'
+            : 'bg-[#0C0E14] opacity-75'
+        } ${isSelected ? 'ring-2 ring-amber-300/80' : isMatched ? 'ring-2 ring-amber-500/60' : ''}`}
+      >
+        <IconComp
+          className={iconSize}
+          style={{
+            color: invested || unlocked ? br.accentHex : '#64748B',
+          }}
+        />
+        <span
+          className={`font-mono text-[10px] font-bold tabular-nums leading-none mt-0.5 ${
+            maxed
+              ? 'text-emerald-300'
+              : invested
+              ? 'text-stone-100'
+              : unlocked
+              ? 'text-stone-300'
+              : 'text-stone-500'
+          }`}
+        >
+          {rank}/{node.maxRank}
+        </span>
+      </button>
+
+      <div
+        className={`mt-1 px-1.5 py-0.5 rounded bg-[#080A0F]/90 border border-slate-500/20 text-[11px] font-medium text-stone-200 whitespace-nowrap pointer-events-none ${
+          forceLabel
+            ? 'block'
+            : 'hidden group-hover/node:block group-data-[labels-active=1]/plane:block'
+        }`}
+      >
+        {node.name}
+      </div>
+    </div>
+  );
+});
+
 export function SkillsTechTree({ onClose }: SkillsTechTreeProps) {
   const {
     state,
@@ -121,22 +333,102 @@ export function SkillsTechTree({ onClose }: SkillsTechTreeProps) {
   } = useGameState();
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const worldPlaneRef = useRef<HTMLDivElement | null>(null);
+  const zoomLabelRef = useRef<HTMLSpanElement | null>(null);
+
+  const scaleRef = useRef<number>(INITIAL_SCALE);
+  const panRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const rafRef = useRef<number | null>(null);
   const dragRef = useRef<{
     active: boolean;
-    moved: boolean;
     startX: number;
     startY: number;
     originX: number;
     originY: number;
-  }>({ active: false, moved: false, startX: 0, startY: 0, originX: 0, originY: 0 });
+  }>({ active: false, startX: 0, startY: 0, originX: 0, originY: 0 });
 
-  const [scale, setScale] = useState<number>(0.42);
-  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [selectedNodeId, setSelectedNodeId] = useState<string>(SKILL_TREE_NODES[0].id);
   const [showLabels, setShowLabels] = useState<boolean>(true);
+  const showLabelsRef = useRef<boolean>(showLabels);
+  showLabelsRef.current = showLabels;
+
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [confirmReset, setConfirmReset] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const applyTransformImmediate = useCallback(() => {
+    const plane = worldPlaneRef.current;
+    const s = scaleRef.current;
+    const p = panRef.current;
+    if (plane) {
+      plane.style.transform = `translate3d(calc(-50% + ${p.x}px), calc(-50% + ${p.y}px), 0) scale(${s})`;
+      plane.dataset.labelsActive = showLabelsRef.current && s >= LABEL_ZOOM_THRESHOLD ? '1' : '0';
+    }
+    if (zoomLabelRef.current) {
+      zoomLabelRef.current.textContent = `${Math.round(s * 100)}%`;
+    }
+  }, []);
+
+  const scheduleTransform = useCallback(() => {
+    if (rafRef.current !== null) return;
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = null;
+      applyTransformImmediate();
+    });
+  }, [applyTransformImmediate]);
+
+  const setTransformImmediate = useCallback(
+    (nextScale: number, nextPan: { x: number; y: number }) => {
+      scaleRef.current = Math.max(MIN_SCALE, Math.min(MAX_SCALE, nextScale));
+      panRef.current = nextPan;
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      applyTransformImmediate();
+    },
+    [applyTransformImmediate]
+  );
+
+  useEffect(() => {
+    applyTransformImmediate();
+  }, [showLabels, applyTransformImmediate]);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      const prevScale = scaleRef.current;
+      const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, prevScale * factor));
+      if (nextScale === prevScale) return;
+
+      const rect = el.getBoundingClientRect();
+      const mx = e.clientX - (rect.left + rect.width / 2);
+      const my = e.clientY - (rect.top + rect.height / 2);
+      const wx = (mx - panRef.current.x) / prevScale;
+      const wy = (my - panRef.current.y) / prevScale;
+
+      scaleRef.current = nextScale;
+      panRef.current = {
+        x: mx - wx * nextScale,
+        y: my - wy * nextScale,
+      };
+      scheduleTransform();
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [scheduleTransform]);
 
   const ranks = state.playerSkillRanks;
   const availableSp = state.xp.researchPoints;
@@ -185,14 +477,7 @@ export function SkillsTechTree({ onClose }: SkillsTechTreeProps) {
   }, [searchQuery]);
 
   const edges = useMemo(() => {
-    const list: Array<{
-      key: string;
-      from: SkillNodeSpec;
-      to: SkillNodeSpec;
-      branchId: SkillBranchId;
-      isLit: boolean;
-      isReady: boolean;
-    }> = [];
+    const list: SkillEdge[] = [];
     for (const node of SKILL_TREE_NODES) {
       for (const pid of node.parentIds) {
         const parent = SKILL_NODE_BY_ID[pid];
@@ -212,52 +497,66 @@ export function SkillsTechTree({ onClose }: SkillsTechTreeProps) {
     return list;
   }, [ranks]);
 
-  const centerOnCoords = (worldX: number, worldY: number, targetScale = 0.78) => {
-    setScale(targetScale);
-    setPan({ x: -worldX * targetScale, y: -worldY * targetScale });
-  };
+  const nodeUnlockMap = useMemo(() => {
+    const map = new Map<string, boolean>();
+    for (const node of SKILL_TREE_NODES) {
+      map.set(node.id, isSkillNodeUnlocked(node, ranks));
+    }
+    return map;
+  }, [ranks]);
 
-  const focusBranch = (branchId: SkillBranchId) => {
-    const br = SKILL_BRANCH_BY_ID[branchId];
-    const dist = 540;
-    const wx = Math.cos(br.baseAngleRad) * dist;
-    const wy = Math.sin(br.baseAngleRad) * dist;
-    centerOnCoords(wx, wy, 0.58);
-    const first = SKILL_TREE_NODES.find((n) => n.branchId === branchId && n.ring === 1);
-    if (first) setSelectedNodeId(first.id);
-  };
+  const centerOnCoords = useCallback(
+    (worldX: number, worldY: number, targetScale = 0.78) => {
+      setTransformImmediate(targetScale, { x: -worldX * targetScale, y: -worldY * targetScale });
+    },
+    [setTransformImmediate]
+  );
 
-  const fitAll = () => {
+  const focusBranch = useCallback(
+    (branchId: SkillBranchId) => {
+      const br = SKILL_BRANCH_BY_ID[branchId];
+      const dist = 540;
+      const wx = Math.cos(br.baseAngleRad) * dist;
+      const wy = Math.sin(br.baseAngleRad) * dist;
+      centerOnCoords(wx, wy, 0.62);
+      const first = SKILL_TREE_NODES.find((n) => n.branchId === branchId && n.ring === 1);
+      if (first) setSelectedNodeId(first.id);
+    },
+    [centerOnCoords]
+  );
+
+  const fitAll = useCallback(() => {
     const el = viewportRef.current;
     if (!el) {
-      setScale(0.38);
-      setPan({ x: 0, y: 0 });
+      setTransformImmediate(0.38, { x: 0, y: 0 });
       return;
     }
     const minDim = Math.min(el.clientWidth, el.clientHeight);
     const nextScale = Math.max(0.32, Math.min(0.62, (minDim - 32) / 2100));
-    setScale(Number(nextScale.toFixed(2)));
-    setPan({ x: 0, y: 0 });
-  };
+    setTransformImmediate(Number(nextScale.toFixed(2)), { x: 0, y: 0 });
+  }, [setTransformImmediate]);
 
-  const handleWheel: React.WheelEventHandler<HTMLDivElement> = (e) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    setScale((prev) => {
-      const next = Math.max(0.3, Math.min(1.85, Number((prev * factor).toFixed(3))));
-      return next;
-    });
-  };
+  const stepZoom = useCallback(
+    (delta: number) => {
+      const next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, scaleRef.current + delta));
+      const ratio = next / scaleRef.current;
+      setTransformImmediate(next, {
+        x: panRef.current.x * ratio,
+        y: panRef.current.y * ratio,
+      });
+    },
+    [setTransformImmediate]
+  );
 
   const handlePointerDown: React.PointerEventHandler<HTMLDivElement> = (e) => {
     if ((e.target as HTMLElement).closest('button')) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = {
       active: true,
-      moved: false,
       startX: e.clientX,
       startY: e.clientY,
-      originX: pan.x,
-      originY: pan.y,
+      originX: panRef.current.x,
+      originY: panRef.current.y,
     };
   };
 
@@ -265,21 +564,44 @@ export function SkillsTechTree({ onClose }: SkillsTechTreeProps) {
     if (!dragRef.current.active) return;
     const dx = e.clientX - dragRef.current.startX;
     const dy = e.clientY - dragRef.current.startY;
-    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
-      dragRef.current.moved = true;
-    }
-    setPan({ x: dragRef.current.originX + dx, y: dragRef.current.originY + dy });
+    panRef.current = {
+      x: dragRef.current.originX + dx,
+      y: dragRef.current.originY + dy,
+    };
+    scheduleTransform();
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp: React.PointerEventHandler<HTMLDivElement> = (e) => {
     dragRef.current.active = false;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
   };
 
-  const handleUpgrade = (nodeId: string) => {
-    const res = allocateSkillPoint(nodeId);
-    setFeedback({ ok: res.ok, text: res.message });
-    setConfirmReset(false);
-  };
+  const handleUpgrade = useCallback(
+    (nodeId: string) => {
+      const res = allocateSkillPoint(nodeId);
+      setFeedback({ ok: res.ok, text: res.message });
+      setConfirmReset(false);
+    },
+    [allocateSkillPoint]
+  );
+
+  const handleUpgradeRef = useRef(handleUpgrade);
+  handleUpgradeRef.current = handleUpgrade;
+
+  const handleSelectNode = useCallback((nodeId: string) => {
+    setSelectedNodeId(nodeId);
+  }, []);
+
+  const handleDoubleClickUpgrade = useCallback((nodeId: string) => {
+    setSelectedNodeId(nodeId);
+    handleUpgradeRef.current(nodeId);
+  }, []);
 
   const handleConfirmReset = () => {
     const res = resetPlayerSkills(false);
@@ -430,24 +752,24 @@ export function SkillsTechTree({ onClose }: SkillsTechTreeProps) {
         <div className="lg:col-span-8 relative rounded-xl border border-amber-500/20 bg-[#080A0F] overflow-hidden min-h-[600px] lg:min-h-[680px]">
           <div
             ref={viewportRef}
-            onWheel={handleWheel}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
-            onPointerLeave={handlePointerUp}
-            className="w-full h-[600px] lg:h-[680px] relative overflow-hidden cursor-grab active:cursor-grabbing select-none"
+            onPointerCancel={handlePointerUp}
+            style={{ contain: 'layout style paint' }}
+            className="w-full h-[600px] lg:h-[680px] relative overflow-hidden cursor-grab active:cursor-grabbing select-none touch-none"
           >
             {/* Floating Zoom Controls */}
             <div className="absolute top-3 right-3 z-20 flex items-center gap-1 rounded-lg border border-slate-400/20 bg-[#12151C]/95 p-1 shadow-lg">
               <button
-                onClick={() => setScale((s) => Math.min(1.85, Number((s + 0.14).toFixed(2))))}
+                onClick={() => stepZoom(0.14)}
                 className="p-2 rounded hover:bg-[#1E2430] text-stone-200 cursor-pointer"
                 title="Zoom In"
               >
                 <ZoomIn className="w-4 h-4" />
               </button>
               <button
-                onClick={() => setScale((s) => Math.max(0.3, Number((s - 0.14).toFixed(2))))}
+                onClick={() => stepZoom(-0.14)}
                 className="p-2 rounded hover:bg-[#1E2430] text-stone-200 cursor-pointer"
                 title="Zoom Out"
               >
@@ -464,95 +786,27 @@ export function SkillsTechTree({ onClose }: SkillsTechTreeProps) {
             </div>
 
             <div className="absolute bottom-3 left-3 z-20 rounded-lg border border-slate-400/15 bg-[#12151C]/90 px-3 py-1.5 text-[11px] text-stone-400 pointer-events-none">
-              Drag to pan · Scroll to zoom · {Math.round(scale * 100)}%
+              Drag to pan · Scroll to zoom · <span ref={zoomLabelRef}>{Math.round(INITIAL_SCALE * 100)}%</span>
             </div>
 
-            {/* Transformed World Plane */}
+            {/* GPU-Composited World Plane (mutated directly via rAF) */}
             <div
+              ref={worldPlaneRef}
+              data-labels-active="0"
               style={{
                 position: 'absolute',
                 left: '50%',
                 top: '50%',
                 width: `${CANVAS_SIZE}px`,
                 height: `${CANVAS_SIZE}px`,
-                transform: `translate(calc(-50% + ${pan.x}px), calc(-50% + ${pan.y}px)) scale(${scale})`,
+                transform: `translate3d(calc(-50% + 0px), calc(-50% + 0px), 0) scale(${INITIAL_SCALE})`,
                 transformOrigin: 'center center',
+                willChange: 'transform',
               }}
+              className="group/plane"
             >
-              {/* Radial Background SVG: Pie Sectors, Concentric Rings & Node Connectors */}
-              <svg
-                width={CANVAS_SIZE}
-                height={CANVAS_SIZE}
-                viewBox={`-${CANVAS_HALF} -${CANVAS_HALF} ${CANVAS_SIZE} ${CANVAS_SIZE}`}
-                className="absolute inset-0 pointer-events-none"
-              >
-                {/* 4 Radial Sector Wedges */}
-                {SKILL_BRANCHES.map((branch) => (
-                  <path
-                    key={branch.id}
-                    d={describePieSector(0, 0, 96, 1060, branch.sectorStartDeg, branch.sectorEndDeg)}
-                    fill={branch.glowRgba}
-                    stroke={branch.accentHex}
-                    strokeOpacity={0.18}
-                    strokeWidth={1.5}
-                  />
-                ))}
-
-                {/* Concentric Ring Guides */}
-                {RING_RADII.map((r) => (
-                  <circle
-                    key={r}
-                    cx={0}
-                    cy={0}
-                    r={r}
-                    fill="none"
-                    stroke="rgba(148, 163, 184, 0.14)"
-                    strokeWidth={1.2}
-                    strokeDasharray={r === 618 || r === 970 ? '6 6' : undefined}
-                  />
-                ))}
-
-                {/* Central Hub Links to Ring 1 Roots */}
-                {SKILL_TREE_NODES.filter((n) => n.ring === 1).map((root) => {
-                  const br = SKILL_BRANCH_BY_ID[root.branchId];
-                  const invested = (ranks[root.id] ?? 0) > 0;
-                  return (
-                    <line
-                      key={`hub_${root.id}`}
-                      x1={0}
-                      y1={0}
-                      x2={root.x}
-                      y2={root.y}
-                      stroke={br.accentHex}
-                      strokeWidth={invested ? 4.5 : 2.5}
-                      strokeOpacity={invested ? 0.9 : 0.45}
-                    />
-                  );
-                })}
-
-                {/* Parent -> Child Edge Connectors */}
-                {edges.map((edge) => {
-                  const br = SKILL_BRANCH_BY_ID[edge.branchId];
-                  const strokeColor = edge.isLit
-                    ? br.accentHex
-                    : edge.isReady
-                    ? br.accentHex
-                    : '#475569';
-                  return (
-                    <line
-                      key={edge.key}
-                      x1={edge.from.x}
-                      y1={edge.from.y}
-                      x2={edge.to.x}
-                      y2={edge.to.y}
-                      stroke={strokeColor}
-                      strokeWidth={edge.isLit ? 4 : edge.isReady ? 2.6 : 1.8}
-                      strokeOpacity={edge.isLit ? 0.92 : edge.isReady ? 0.55 : 0.28}
-                      strokeDasharray={!edge.isLit && !edge.isReady ? '5 5' : undefined}
-                    />
-                  );
-                })}
-              </svg>
+              {/* Memoized Radial Background SVG: Pie Sectors, Concentric Rings & Node Connectors */}
+              <SkillsSvgLayer ranks={ranks} edges={edges} />
 
               {/* Central Ember & Anvil Hub */}
               <button
@@ -563,7 +817,7 @@ export function SkillsTechTree({ onClose }: SkillsTechTreeProps) {
                   top: `${CANVAS_HALF}px`,
                   transform: 'translate(-50%, -50%)',
                 }}
-                className="w-36 h-36 rounded-full border-2 border-amber-400/70 bg-[#12151C] shadow-[0_0_45px_rgba(245,158,11,0.25)] flex flex-col items-center justify-center text-center p-3 cursor-pointer hover:border-amber-300 transition-colors"
+                className="w-36 h-36 rounded-full border-2 border-amber-400/70 bg-[#12151C] flex flex-col items-center justify-center text-center p-3 cursor-pointer hover:border-amber-300"
               >
                 <Anvil className="w-7 h-7 text-amber-400 mb-1" />
                 <div className="font-mono text-sm font-bold text-fuchsia-300 tabular-nums">
@@ -575,100 +829,26 @@ export function SkillsTechTree({ onClose }: SkillsTechTreeProps) {
                 <div className="text-[10px] text-amber-300/80 font-mono">Lv {state.xp.mainXp}</div>
               </button>
 
-              {/* 88 Skill Nodes */}
+              {/* 88 Memoized Skill Nodes */}
               {SKILL_TREE_NODES.map((node) => {
-                const br = SKILL_BRANCH_BY_ID[node.branchId];
                 const rank = Math.min(node.maxRank, Math.max(0, Math.floor(ranks[node.id] ?? 0)));
-                const unlocked = isSkillNodeUnlocked(node, ranks);
-                const maxed = rank >= node.maxRank;
-                const invested = rank > 0;
+                const unlocked = nodeUnlockMap.get(node.id) ?? false;
                 const isSelected = node.id === selectedNode.id;
                 const isMatched = matchedIds ? matchedIds.has(node.id) : false;
                 const isDimmed = Boolean(matchedIds && !isMatched);
-                const IconComp = ICON_MAP[node.iconKey] ?? Sparkles;
-
-                const sizeClass =
-                  node.tierKind === 'keystone'
-                    ? 'w-20 h-20 rounded-2xl'
-                    : node.tierKind === 'major'
-                    ? 'w-16 h-16 rounded-xl'
-                    : 'w-13 h-13 rounded-full';
-
-                const iconSize =
-                  node.tierKind === 'keystone'
-                    ? 'w-7 h-7'
-                    : node.tierKind === 'major'
-                    ? 'w-6 h-6'
-                    : 'w-5 h-5';
 
                 return (
-                  <div
+                  <SkillTreeNode
                     key={node.id}
-                    style={{
-                      position: 'absolute',
-                      left: `${CANVAS_HALF + node.x}px`,
-                      top: `${CANVAS_HALF + node.y}px`,
-                      transform: 'translate(-50%, -50%)',
-                    }}
-                    className={`flex flex-col items-center ${isDimmed ? 'opacity-25' : 'opacity-100'}`}
-                  >
-                    <button
-                      onClick={() => setSelectedNodeId(node.id)}
-                      onDoubleClick={() => {
-                        setSelectedNodeId(node.id);
-                        handleUpgrade(node.id);
-                      }}
-                      style={{
-                        borderColor: isSelected
-                          ? '#FDE68A'
-                          : invested
-                          ? br.accentHex
-                          : unlocked
-                          ? br.accentHex
-                          : '#334155',
-                        boxShadow: invested
-                          ? `0 0 20px ${br.glowRgba}`
-                          : isMatched
-                          ? '0 0 18px rgba(245, 158, 11, 0.55)'
-                          : undefined,
-                      }}
-                      className={`${sizeClass} border-2 flex flex-col items-center justify-center relative transition-transform cursor-pointer hover:scale-105 ${
-                        maxed
-                          ? 'bg-[#1D241F]'
-                          : invested
-                          ? 'bg-[#171D28]'
-                          : unlocked
-                          ? 'bg-[#121620]'
-                          : 'bg-[#0C0E14] opacity-75'
-                      } ${isSelected ? 'ring-2 ring-amber-300/70 scale-110' : ''}`}
-                    >
-                      <IconComp
-                        className={iconSize}
-                        style={{
-                          color: invested || unlocked ? br.accentHex : '#64748B',
-                        }}
-                      />
-                      <span
-                        className={`font-mono text-[10px] font-bold tabular-nums leading-none mt-0.5 ${
-                          maxed
-                            ? 'text-emerald-300'
-                            : invested
-                            ? 'text-stone-100'
-                            : unlocked
-                            ? 'text-stone-300'
-                            : 'text-stone-500'
-                        }`}
-                      >
-                        {rank}/{node.maxRank}
-                      </span>
-                    </button>
-
-                    {showLabels && (
-                      <div className="mt-1 px-1.5 py-0.5 rounded bg-[#080A0F]/90 border border-slate-500/20 text-[11px] font-medium text-stone-200 whitespace-nowrap pointer-events-none">
-                        {node.name}
-                      </div>
-                    )}
-                  </div>
+                    node={node}
+                    rank={rank}
+                    unlocked={unlocked}
+                    isSelected={isSelected}
+                    isMatched={isMatched}
+                    isDimmed={isDimmed}
+                    onSelect={handleSelectNode}
+                    onUpgrade={handleDoubleClickUpgrade}
+                  />
                 );
               })}
             </div>
@@ -724,7 +904,7 @@ export function SkillsTechTree({ onClose }: SkillsTechTreeProps) {
                         key={pid}
                         onClick={() => {
                           setSelectedNodeId(parent.id);
-                          centerOnCoords(parent.x, parent.y, Math.max(0.65, scale));
+                          centerOnCoords(parent.x, parent.y, Math.max(0.65, scaleRef.current));
                         }}
                         className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border text-[11px] font-medium cursor-pointer ${
                           met
