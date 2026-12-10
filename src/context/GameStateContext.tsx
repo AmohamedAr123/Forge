@@ -30,6 +30,8 @@ export {
   emptyPurityBuckets,
   synthesizeRpgStatsForItem,
   checkBlueprintResearchPrereqs,
+  computeHearthFuelCost,
+  computeScaledBlueprintResearchCost,
   computeWorkshopSynergies,
   evaluateExpeditionForecast,
   formatShopClock,

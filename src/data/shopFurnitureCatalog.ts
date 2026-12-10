@@ -196,6 +196,15 @@ export const SHOP_FURNITURE_CATALOG: ShopFurnitureCatalogItem[] = [
   },
 ];
 
+export function getDynamicFurnitureCost(
+  spec: Pick<ShopFurnitureCatalogItem, 'id' | 'costGold'>,
+  shopFurniture: ReadonlyArray<{ catalogId: string }>
+): { effectiveCost: number; ownedCount: number } {
+  const ownedCount = shopFurniture.filter((f) => f.catalogId === spec.id).length;
+  const effectiveCost = Math.round(spec.costGold * Math.pow(1.85, ownedCount));
+  return { effectiveCost, ownedCount };
+}
+
 export type CoreStationId =
   | 'forge_anvil'
   | 'dictionary_tome'

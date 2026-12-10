@@ -16,6 +16,12 @@ import {
   type StationType,
 } from '../components/IsometricWorkshop3D';
 import { DEFAULT_WORKSHOP_STATIONS, useGameState } from '../context/GameStateContext';
+import { getDynamicFurnitureCost, SHOP_FURNITURE_CATALOG } from '../data/shopFurnitureCatalog';
+
+const STATION_TYPE_TO_CATALOG_ID: Partial<Record<StationType, string>> = {
+  shelf: 'oak_display_shelf',
+  pedestal: 'arcane_pedestal',
+};
 
 const CAMERA_LABELS = ['South-East', 'North-East', 'North-West', 'South-West'];
 
@@ -119,13 +125,6 @@ export function WorkshopPlannerView() {
     () => (selectedStation ? STATION_CATALOG.find((c) => c.type === selectedStation.type) : null),
     [selectedStation]
   );
-
-  const totalGoldCost = useMemo(() => {
-    return stations.reduce((acc, st) => {
-      const spec = STATION_CATALOG.find((c) => c.type === st.type);
-      return acc + (spec?.costGold ?? 0);
-    }, 0);
-  }, [stations]);
 
   const handleTileClick = (gx: number, gz: number) => {
     const occupant = stations.find((s) => s.gx === gx && s.gz === gz);
@@ -263,7 +262,7 @@ export function WorkshopPlannerView() {
             <div className="hidden sm:block">
               <span className="text-stone-400">Hearth:</span>{' '}
               <span className="font-mono font-semibold text-amber-400 tabular-nums">
-                ~{dailyHearthUpkeep.goldCost}g/d
+                ~{dailyHearthUpkeep.goldCost.toLocaleString()}g/d
               </span>
             </div>
             <span className="hidden md:inline text-stone-600">·</span>
@@ -392,6 +391,21 @@ export function WorkshopPlannerView() {
 
                 {STATION_CATALOG.map((item, idx) => {
                   const active = selectedTool === item.type;
+                  const preferredId = STATION_TYPE_TO_CATALOG_ID[item.type];
+                  const catalogSpec =
+                    (preferredId
+                      ? SHOP_FURNITURE_CATALOG.find((c) => c.id === preferredId)
+                      : undefined) ??
+                    SHOP_FURNITURE_CATALOG.find((c) => c.stationType === item.type);
+                  const dynamicCost = catalogSpec
+                    ? getDynamicFurnitureCost(catalogSpec, state.shopFurniture)
+                    : {
+                        effectiveCost: Math.round(
+                          item.costGold *
+                            Math.pow(1.85, stations.filter((s) => s.type === item.type).length)
+                        ),
+                        ownedCount: stations.filter((s) => s.type === item.type).length,
+                      };
                   return (
                     <button
                       key={item.type}
@@ -399,7 +413,7 @@ export function WorkshopPlannerView() {
                         setSelectedTool(item.type);
                         setMovingStationId(null);
                       }}
-                      title={item.synergyHint}
+                      title={`${item.synergyHint}${dynamicCost.ownedCount > 0 ? ` (Owned: ${dynamicCost.ownedCount})` : ''}`}
                       className={`px-3 py-1.5 min-h-[40px] rounded-lg border text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-2 ${
                         active
                           ? 'border-amber-500 bg-amber-500/15 text-amber-300 font-semibold'
@@ -408,8 +422,13 @@ export function WorkshopPlannerView() {
                     >
                       <span className="font-mono text-[10px] text-stone-400">[{idx + 1}]</span>
                       <span>{item.name}</span>
+                      {dynamicCost.ownedCount > 0 && (
+                        <span className="font-mono text-[10px] text-emerald-300">
+                          ×{dynamicCost.ownedCount}
+                        </span>
+                      )}
                       <span className="font-mono text-[11px] text-amber-400 tabular-nums">
-                        {item.costGold}g
+                        {dynamicCost.effectiveCost.toLocaleString()}g
                       </span>
                     </button>
                   );

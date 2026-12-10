@@ -18,6 +18,7 @@ import {
 } from '../data/npcParts';
 import {
   aggregateSkillBonuses,
+  type AggregatedSkillBonuses,
   SKILL_NODE_BY_ID,
 } from '../data/skillsTree';
 import {
@@ -1504,12 +1505,53 @@ export function computeResearchEffortPerDay(state: GameState, synergies: Worksho
   return Math.max(8, Math.round(rawTotal * (1 + sb.researchEffortPct / 100)));
 }
 
+export function computeScaledBlueprintResearchCost(
+  bp: Blueprint,
+  state: Pick<GameState, 'unlockedBlueprintIds' | 'playerSkillRanks'>,
+  synergies: Pick<WorkshopSynergies, 'researchBonusPct'>,
+  skillBonusesOverride?: AggregatedSkillBonuses
+): {
+  completedCount: number;
+  baseGoldCost: number;
+  baseEffort: number;
+  goldCost: number;
+  requiredEffort: number;
+} {
+  if (bp.isStarter) {
+    return {
+      completedCount: state.unlockedBlueprintIds.length,
+      baseGoldCost: 0,
+      baseEffort: 0,
+      goldCost: 0,
+      requiredEffort: 0,
+    };
+  }
+  const sb = skillBonusesOverride ?? aggregateSkillBonuses(state.playerSkillRanks);
+  const completedCount = state.unlockedBlueprintIds.length;
+  const focusScale = Math.max(0.65, Math.min(1.25, 1 - synergies.researchBonusPct / 150));
+  const goldSkillMult = Math.max(0.5, 1 - sb.researchGoldDiscountPct / 100);
+  const durationMult = Math.max(0.45, 1 - sb.researchDurationReductionPct / 100);
+
+  const baseResearchGold = Math.max(5, Math.round(bp.researchCost.gold * focusScale * goldSkillMult));
+  const baseEffort = Math.max(8, Math.round(bp.researchCost.effort * durationMult));
+  const goldCost = Math.round(baseResearchGold * Math.pow(1.22, completedCount));
+  const requiredEffort = Math.round(baseEffort * (1 + completedCount * 0.18));
+
+  return {
+    completedCount,
+    baseGoldCost: baseResearchGold,
+    baseEffort,
+    goldCost,
+    requiredEffort,
+  };
+}
+
 export function computeHearthFuelCost(state: GameState): { goldCost: number; charcoalPotential: number } {
   const sb = aggregateSkillBonuses(state.playerSkillRanks);
   const furnaceCount = state.workshopStations.filter(
     (s) => s.type === 'furnace' || s.type === 'crucible'
   ).length;
-  const base = 12 + Math.max(1, furnaceCount) * 6;
+  const base = Math.round(14 * Math.pow(Math.max(1, furnaceCount), 1.45));
   const goldCost = Math.max(4, Math.round(base * Math.max(0.45, 1 - sb.upkeepSavingsPct / 100)));
   return { goldCost, charcoalPotential: Math.min(2, Math.max(1, furnaceCount)) };
 }

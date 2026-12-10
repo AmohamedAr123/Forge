@@ -1,7 +1,11 @@
 import { CheckCircle2, Flame, FlaskConical, Lock, Sparkles, Waves } from 'lucide-react';
 import { EquipmentSvg } from '../../components/EquipmentSvg';
 import { MaterialIconSvg } from '../../components/MaterialIconSvg';
-import { useGameState, type BlueprintResearchPrereqStatus } from '../../context/GameStateContext';
+import {
+  computeScaledBlueprintResearchCost,
+  useGameState,
+  type BlueprintResearchPrereqStatus,
+} from '../../context/GameStateContext';
 import { EQUIPMENT_TYPES } from '../../data/blueprints';
 import { getMaxGemSlotsForTier } from '../../data/enchantmentGems';
 import { PURITY_TIERS, RISK_MODIFIERS } from '../../data/systemsAndLore';
@@ -146,7 +150,25 @@ export function SlotSelectorPanel({
   setSandboxLuck,
   toggleRisk,
 }: SlotSelectorPanelProps) {
-  const { state, synergies, skillBonuses } = useGameState();
+  const { state, synergies, skillBonuses, dailyResearchEffortPerDay } = useGameState();
+  const scaledResearch = computeScaledBlueprintResearchCost(
+    blueprint,
+    state,
+    synergies,
+    skillBonuses
+  );
+  const scaledSpCost = blueprint.isStarter
+    ? 0
+    : Math.max(
+        1,
+        Math.round(
+          prereqStatus.requiredResearchXp *
+            Math.max(0.55, 1 - skillBonuses.researchSpDiscountPct / 100)
+        )
+      );
+  const estimatedResearchDays = blueprint.isStarter
+    ? 0
+    : Math.max(1, Math.ceil(scaledResearch.requiredEffort / dailyResearchEffortPerDay));
 
   return (
     <div className="lg:col-span-7 space-y-6">
@@ -231,7 +253,7 @@ export function SlotSelectorPanel({
               <div className="text-stone-400">
                 {blueprint.isStarter
                   ? 'Starter Blueprint (Available Day 1 · 0g · 0 SP Research)'
-                  : `Research Cost: ${Math.max(5, Math.round(blueprint.researchCost.gold * Math.max(0.65, Math.min(1.25, 1 - synergies.researchBonusPct / 150)) * Math.max(0.55, 1 - skillBonuses.researchGoldDiscountPct / 100)))}g · ${Math.max(1, Math.round(prereqStatus.requiredResearchXp * Math.max(0.55, 1 - skillBonuses.researchSpDiscountPct / 100)))} SP · ${blueprint.researchCost.days}d${
+                  : `Research Cost: ${scaledResearch.goldCost.toLocaleString()}g · ${scaledSpCost} SP · ${scaledResearch.requiredEffort.toLocaleString()} Effort (~${estimatedResearchDays}d)${
                       blueprint.researchCost.prerequisiteName
                         ? ` · Prereq: ${blueprint.researchCost.prerequisiteName}${
                             blueprint.requiredParentQuality
@@ -255,7 +277,7 @@ export function SlotSelectorPanel({
                 ? 'Researching...'
                 : !prereqStatus.ok
                 ? 'Prereqs Unmet'
-                : `Queue Research (${Math.max(5, Math.round(blueprint.researchCost.gold * Math.max(0.65, 1 - synergies.researchBonusPct / 150) * Math.max(0.55, 1 - skillBonuses.researchGoldDiscountPct / 100)))}g + ${Math.max(1, Math.round(prereqStatus.requiredResearchXp * Math.max(0.55, 1 - skillBonuses.researchSpDiscountPct / 100)))} SP)`}
+                : `Queue Research (${scaledResearch.goldCost.toLocaleString()}g + ${scaledSpCost} SP)`}
             </button>
           )}
         </div>

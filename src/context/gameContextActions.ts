@@ -6,7 +6,11 @@ import {
   getMaxGemSlotsForTier,
 } from '../data/enchantmentGems';
 import { ALLOY_RECIPES, MATERIALS } from '../data/materials';
-import { SHOP_EXPANSION_TIERS, SHOP_FURNITURE_CATALOG } from '../data/shopFurnitureCatalog';
+import {
+  getDynamicFurnitureCost,
+  SHOP_EXPANSION_TIERS,
+  SHOP_FURNITURE_CATALOG,
+} from '../data/shopFurnitureCatalog';
 import {
   getSkillResetGoldCost,
   getSkillSpentSp,
@@ -18,7 +22,10 @@ import {
   estimateSmeltInheritedPurity,
   PURITY_GRADE_SPECS,
 } from '../utils/materialPurity';
-import { checkBlueprintResearchPrereqs } from './gameHydration';
+import {
+  checkBlueprintResearchPrereqs,
+  computeScaledBlueprintResearchCost,
+} from './gameHydration';
 import type {
   GameAction,
   GameState,
@@ -111,14 +118,14 @@ export function buildGameContextActions({
       if (!prereqs.ok && prereqs.reason) {
         return { ok: false, message: prereqs.reason };
       }
-      const focusScale = Math.max(0.65, Math.min(1.25, 1 - synergies.researchBonusPct / 150));
-      const goldSkillMult = Math.max(0.5, 1 - skillBonuses.researchGoldDiscountPct / 100);
-      const goldCost = bp.isStarter
-        ? 0
-        : Math.max(5, Math.round(bp.researchCost.gold * focusScale * goldSkillMult));
+      const scaled = computeScaledBlueprintResearchCost(bp, state, synergies, skillBonuses);
+      const goldCost = scaled.goldCost;
       const spCost = prereqs.requiredResearchXp;
       if (state.gold < goldCost) {
-        return { ok: false, message: `Need ${goldCost}g to fund research for ${bp.name}.` };
+        return {
+          ok: false,
+          message: `Need ${goldCost.toLocaleString()}g to fund research for ${bp.name}.`,
+        };
       }
       if (state.xp.researchPoints < spCost) {
         return {
@@ -126,13 +133,7 @@ export function buildGameContextActions({
           message: `Need ${spCost} Skill Points (SP) to research ${bp.name} (you have ${state.xp.researchPoints} SP).`,
         };
       }
-      const effRequiredEffort = Math.max(
-        8,
-        Math.round(
-          bp.researchCost.effort *
-            Math.max(0.45, 1 - skillBonuses.researchDurationReductionPct / 100)
-        )
-      );
+      const effRequiredEffort = bp.isStarter ? 0 : Math.max(8, scaled.requiredEffort);
       dispatch({
         type: 'START_RESEARCH',
         blueprintId: bp.id,
@@ -142,7 +143,8 @@ export function buildGameContextActions({
         researchXpCost: spCost,
       });
       const estDays = Math.max(1, Math.ceil(effRequiredEffort / dailyResearchEffortPerDay));
-      const costNote = spCost > 0 ? `${goldCost}g + ${spCost} SP` : `${goldCost}g`;
+      const costNote =
+        spCost > 0 ? `${goldCost.toLocaleString()}g + ${spCost} SP` : `${goldCost.toLocaleString()}g`;
       return {
         ok: true,
         message: state.activeResearch
@@ -286,13 +288,17 @@ export function buildGameContextActions({
     buyShopFurniture: (catalogId) => {
       const spec = SHOP_FURNITURE_CATALOG.find((c) => c.id === catalogId);
       if (!spec) return { ok: false, message: 'Catalog item not found.' };
-      if (state.gold < spec.costGold) {
-        return { ok: false, message: `Need ${spec.costGold}g to buy ${spec.name}.` };
+      const { effectiveCost } = getDynamicFurnitureCost(spec, state.shopFurniture);
+      if (state.gold < effectiveCost) {
+        return {
+          ok: false,
+          message: `Need ${effectiveCost.toLocaleString()}g to buy ${spec.name}.`,
+        };
       }
       dispatch({ type: 'BUY_SHOP_FURNITURE', catalogId });
       return {
         ok: true,
-        message: `Purchased ${spec.name} (-${spec.costGold}g) and placed it inside your shop! Toggle Move Mode [M] to reposition anytime.`,
+        message: `Purchased ${spec.name} (-${effectiveCost.toLocaleString()}g) and placed it inside your shop! Toggle Move Mode [M] to reposition anytime.`,
       };
     },
     upgradeShopExpansion: (targetLevel) => {

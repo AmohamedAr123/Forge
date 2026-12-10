@@ -1,5 +1,6 @@
 import { getRelationshipTierLabel } from '../../data/npcParts';
 import {
+  getDynamicFurnitureCost,
   getShopInteriorBounds,
   SHOP_EXPANSION_TIERS,
   SHOP_FURNITURE_CATALOG,
@@ -368,7 +369,9 @@ export function handleShopAction(state: GameState, action: GameAction): GameStat
 
     case 'BUY_SHOP_FURNITURE': {
       const spec = SHOP_FURNITURE_CATALOG.find((c) => c.id === action.catalogId);
-      if (!spec || state.gold < spec.costGold) return state;
+      if (!spec) return state;
+      const { effectiveCost } = getDynamicFurnitureCost(spec, state.shopFurniture);
+      if (state.gold < effectiveCost) return state;
 
       const bounds = getShopInteriorBounds(state.shopExpansionLevel);
       const occupied = [
@@ -456,7 +459,7 @@ export function handleShopAction(state: GameState, action: GameAction): GameStat
 
       return {
         ...state,
-        gold: state.gold - spec.costGold,
+        gold: state.gold - effectiveCost,
         shopFurniture: [...state.shopFurniture, newFurniture],
         workshopStations: nextStations,
       };

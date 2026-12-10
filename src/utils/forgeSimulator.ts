@@ -239,16 +239,45 @@ export const QUALITY_CEILING_BREAKTHROUGH: Record<QualityClassId, number> = {
 };
 
 export const QUALITY_VALUE_MULT: Record<QualityClassId, number> = {
-  Ruined: 0.25,
-  Common: 1.0,
-  Uncommon: 1.55,
-  Rare: 2.5,
-  'Very Rare': 4.2,
-  Epic: 11.0,
-  Unique: 26.0,
-  Legendary: 70.0,
-  Mysterious: 175.0,
+  Ruined: 0.15,
+  Common: 0.40,
+  Uncommon: 0.65,
+  Rare: 1.00,
+  'Very Rare': 1.85,
+  Epic: 3.00,
+  Unique: 4.00,
+  Legendary: 5.20,
+  Mysterious: 7.20,
 };
+
+const MATERIAL_TIER_STAT_MULT: Record<number, number> = {
+  1: 1.0,
+  2: 1.05,
+  3: 1.12,
+  4: 1.20,
+  5: 1.28,
+  6: 1.36,
+  7: 1.52,
+};
+
+export function computeMaterialTierStatMult(
+  slots: SlotSelection[],
+  blueprint: Blueprint
+): number {
+  if (slots.length === 0) return 1.0;
+  let weightedSum = 0;
+  let totalQty = 0;
+  slots.forEach((slot, idx) => {
+    const qty = blueprint.slotQuantities[idx] ?? 1;
+    let mult = MATERIAL_TIER_STAT_MULT[slot.material.tier] ?? 1.0;
+    if (slot.material.id === 'star_iron') mult = 1.38;
+    else if (slot.material.id === 'celestial_iridium') mult = 1.42;
+    else if (slot.material.id === 'chrono_void_alloy') mult = 1.52;
+    weightedSum += mult * qty;
+    totalQty += qty;
+  });
+  return Number((weightedSum / Math.max(1, totalQty)).toFixed(3));
+}
 
 const RUNIC_COMPATIBLE_IDS = new Set([
   'cinder_heart',
@@ -882,7 +911,7 @@ export function computeRpgBaseValue(
   rogueBonusPct: number;
   mageBonusPct: number;
 } {
-  let combatOutput = 18;
+  let coreCombatScore = 18;
   const elemVal = stats.elementalDamage ? stats.elementalDamage.amount * 1.45 : 0;
   const affixVal =
     elemVal +
@@ -894,58 +923,75 @@ export function computeRpgBaseValue(
     const dps = (stats.attackPower ?? 10) * (stats.attackSpeed ?? 1.0);
     const critMult = 1 + ((stats.critChance ?? 5) / 100) * ((stats.critDamage ?? 150) / 100 - 1);
     const penFactor = 1 + (stats.armorPen ?? 0) / 120;
-    combatOutput = dps * critMult * penFactor * 2.2 + affixVal;
+    coreCombatScore = dps * critMult * penFactor * 2.2;
   } else if (stats.category === 'magic') {
     const castFactor = 1 + (stats.castSpeed ?? 0) / 110;
-    combatOutput =
+    coreCombatScore =
       (stats.magicPower ?? 15) * castFactor * 2.0 +
       (stats.manaCapacity ?? 20) * 0.45 +
-      (stats.manaRegen ?? 2) * 3.5 +
-      affixVal;
+      (stats.manaRegen ?? 2) * 3.5;
   } else if (stats.category === 'armor' || stats.category === 'shield') {
-    const toughness =
+    coreCombatScore =
       (stats.defense ?? 10) * 1.8 +
       (stats.magicResist ?? 8) * 1.4 +
       (stats.maxHealth ?? 20) * 0.5 +
       (stats.blockPower ?? 0) * 0.9 +
       Math.max(0, stats.dodgeMoveSpeed ?? 0) * 1.6;
-    combatOutput = toughness + affixVal;
   } else if (stats.category === 'pickaxe') {
-    combatOutput =
+    coreCombatScore =
       (stats.miningPower ?? 15) * 2.3 +
       (stats.gatherYieldPct ?? 10) * 1.4 +
       (stats.rareDropChancePct ?? 2) * 3.5;
   } else if (stats.category === 'hammer') {
-    combatOutput =
+    coreCombatScore =
       (stats.craftingSpeedPct ?? 10) * 2.1 +
       (stats.qualityBonusPct ?? 5) * 3.2;
   }
+
+  const qcBreak = QUALITY_CEILING_BREAKTHROUGH[qualityClass] ?? 1.0;
+  const effectiveCombatScore = Math.max(1, coreCombatScore / Math.max(0.5, qcBreak));
+  const statBaseValue = 0.65 * Math.pow(effectiveCombatScore, 1.65);
+  const effectiveAffixScore = affixVal / Math.max(0.5, qcBreak);
+  const activeAffixValue =
+    effectiveAffixScore > 0
+      ? effectiveAffixScore * Math.max(6, Math.pow(effectiveCombatScore, 0.58))
+      : 0;
 
   const qualMult = QUALITY_VALUE_MULT[qualityClass] ?? 1.0;
   const durRatio = maxDurability > 0 ? Math.max(0.25, Math.min(1, durability / maxDurability)) : 1;
   const marketMult = marketEvent?.sellTypeMultipliers[typeId] ?? 1.0;
 
-  const baseValue = Math.max(8, Math.round(combatOutput * qualMult * (0.45 + 0.55 * durRatio) * marketMult));
+  const baseValue = Math.max(
+    8,
+    Math.round((statBaseValue + activeAffixValue) * qualMult * (0.45 + 0.55 * durRatio) * marketMult)
+  );
 
-  const isWarriorFit =
-    (stats.attackPower ?? 0) >= 24 ||
-    (stats.defense ?? 0) >= 20 ||
-    (stats.blockPower ?? 0) >= 15 ||
-    (stats.stunChance ?? 0) >= 6;
-  const isRogueFit =
-    (stats.attackSpeed ?? 0) >= 1.25 ||
-    (stats.critChance ?? 0) >= 14 ||
-    (stats.dodgeMoveSpeed ?? 0) >= 8 ||
-    (stats.bleedDamage ?? 0) > 0;
-  const isMageFit =
-    (stats.magicPower ?? 0) >= 18 ||
-    (stats.castSpeed ?? 0) >= 12 ||
-    (stats.manaCapacity ?? 0) >= 25 ||
-    Boolean(stats.elementalDamage);
+  const warriorSignals = [
+    (stats.attackPower ?? 0) >= 24,
+    (stats.defense ?? 0) >= 20,
+    (stats.blockPower ?? 0) >= 15,
+    (stats.stunChance ?? 0) >= 6,
+    (stats.armorPen ?? 0) >= 18,
+    (stats.maxHealth ?? 0) >= 160,
+  ].filter(Boolean).length;
+  const rogueSignals = [
+    (stats.attackSpeed ?? 0) >= 1.25,
+    (stats.critChance ?? 0) >= 14,
+    (stats.dodgeMoveSpeed ?? 0) >= 8,
+    (stats.bleedDamage ?? 0) > 0,
+    (stats.critDamage ?? 0) >= 175,
+  ].filter(Boolean).length;
+  const mageSignals = [
+    (stats.magicPower ?? 0) >= 18,
+    (stats.castSpeed ?? 0) >= 12,
+    (stats.manaCapacity ?? 0) >= 25,
+    Boolean(stats.elementalDamage),
+    (stats.magicResist ?? 0) >= 120,
+  ].filter(Boolean).length;
 
-  const warriorBonusPct = isWarriorFit ? 28 : (stats.defense ?? 0) > 10 ? 15 : -10;
-  const rogueBonusPct = isRogueFit ? 32 : (stats.critChance ?? 0) >= 8 ? 16 : -12;
-  const mageBonusPct = isMageFit ? 36 : stats.elementalDamage ? 18 : -15;
+  const warriorBonusPct = warriorSignals > 0 ? Math.min(45, 25 + (warriorSignals - 1) * 5) : 0;
+  const rogueBonusPct = rogueSignals > 0 ? Math.min(45, 25 + (rogueSignals - 1) * 5) : 0;
+  const mageBonusPct = mageSignals > 0 ? Math.min(45, 25 + (mageSignals - 1) * 5) : 0;
 
   return {
     baseValue,
@@ -1187,15 +1233,27 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
 
   const slagRiskPercent = Math.max(2, Math.min(92, Math.round(rawSlagRisk)));
 
-  // Apply statProfile & hard Stat Ceilings (Branch I Anvil & Temper power & weight skills)
-  const statCeilingValue = blueprint.statCeilings.primaryStatMax;
+  // Apply statProfile & Material Tier Stat Multiplier (Tier 6-7 metals push past normal ceilings)
+  const matTierStatMult = computeMaterialTierStatMult(slots, blueprint);
+  const statCeilingValue = Math.round(blueprint.statCeilings.primaryStatMax * matTierStatMult);
   const spatialPowerBoost = heatSyn * 0.004 + temperSyn * 0.004;
   const skillPowerMult = 1 + (sb?.forgePowerPct ?? 0) / 100;
   const rawPowerMin = Math.round(
-    blueprint.basePowerMin * normalizedStatFactor * 0.86 * bandPowerMult * skillPowerMult * (1 + spatialPowerBoost * 0.5)
+    blueprint.basePowerMin *
+      normalizedStatFactor *
+      Math.sqrt(matTierStatMult) *
+      0.86 *
+      bandPowerMult *
+      skillPowerMult *
+      (1 + spatialPowerBoost * 0.5)
   );
   const rawPowerMax = Math.round(
-    blueprint.basePowerMax * normalizedStatFactor * bandPowerMult * skillPowerMult * (1.35 + hammerTier * 0.04 + riskCeiling / 160)
+    blueprint.basePowerMax *
+      normalizedStatFactor *
+      matTierStatMult *
+      bandPowerMult *
+      skillPowerMult *
+      (1.35 + hammerTier * 0.04 + riskCeiling / 160)
   );
 
   const projectedPowerMin = Math.max(4, Math.min(statCeilingValue, rawPowerMin));
@@ -1571,9 +1629,47 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
       Math.min(qcCap, Math.round(trueMax * (1 + err * 0.75)))
     );
 
-    const valMult = QUALITY_VALUE_MULT[qc];
-    const baseEstMin = Math.max(6, Math.round((minPower * 3.1 + materialCost * 0.32) * valMult * 0.85));
-    const baseEstMax = Math.max(baseEstMin + 4, Math.round((maxPower * 3.4 + materialCost * 0.45) * valMult * 1.12));
+    const lowSnap = buildRpgStatsSnapshot({
+      blueprint,
+      slots,
+      qualityClass: qc,
+      execScale: execMin,
+      rolledPower: Math.max(2, Math.round(midPower * 0.88 * execMin)),
+      rolledWeight: projectedWeightMax,
+      matTierStatMult,
+    });
+    const highSnap = buildRpgStatsSnapshot({
+      blueprint,
+      slots,
+      qualityClass: qc,
+      execScale: execMax,
+      rolledPower: Math.max(2, Math.round(midPower * 1.06 * execMax)),
+      rolledWeight: projectedWeightMin,
+      matTierStatMult,
+    });
+    const lowVal = computeRpgBaseValue(
+      lowSnap.rpgStats,
+      qc,
+      lowSnap.maxDurability,
+      lowSnap.maxDurability,
+      blueprint.typeId,
+      input.marketEvent
+    );
+    const highVal = computeRpgBaseValue(
+      highSnap.rpgStats,
+      qc,
+      highSnap.maxDurability,
+      highSnap.maxDurability,
+      blueprint.typeId,
+      input.marketEvent
+    );
+    const baseEstMin = Math.max(6, Math.round(lowVal.baseValue * (1 - err * 0.25)));
+    const baseEstMax = Math.max(
+      baseEstMin + 4,
+      Math.round(
+        Math.max(highVal.warriorOffer, highVal.rogueOffer, highVal.mageOffer) * (1 + err * 0.25)
+      )
+    );
 
     const isHazy =
       !isCapped &&
@@ -1631,7 +1727,7 @@ export function computeForgeProjection(input: ForgeSimInputs): ForgeProjection {
     const qcCeilingMult = QUALITY_CEILING_BREAKTHROUGH[qc] ?? 1.0;
     const effectivePrimaryCeiling = Math.max(
       4,
-      Math.round(blueprint.statCeilings.primaryStatMax * qcCeilingMult)
+      Math.round(statCeilingValue * qcCeilingMult)
     );
     return Math.max(
       3,
@@ -1788,8 +1884,18 @@ function buildRpgStatsSnapshot(params: {
   rolledPower: number;
   rolledWeight: number;
   durabilityBonusPct?: number;
+  matTierStatMult?: number;
 }): { maxDurability: number; rpgStats: RpgItemStats } {
-  const { blueprint, slots, qualityClass, execScale, rolledPower, rolledWeight, durabilityBonusPct = 0 } = params;
+  const {
+    blueprint,
+    slots,
+    qualityClass,
+    execScale,
+    rolledPower,
+    rolledWeight,
+    durabilityBonusPct = 0,
+    matTierStatMult = computeMaterialTierStatMult(slots, blueprint),
+  } = params;
   const classSpec = QUALITY_CLASSES.find((q) => q.id === qualityClass)!;
   const qcCeilingMult = QUALITY_CEILING_BREAKTHROUGH[qualityClass] ?? 1.0;
   const derived = deriveElementAndStatusFromSlots(slots, blueprint, rolledPower, execScale);
@@ -1837,7 +1943,11 @@ function buildRpgStatsSnapshot(params: {
       Math.round(baseSpec.basePen + (prof.armorPenBonus ?? 0) + derived.penBonus + classSpec.tierOrder * 3)
     );
     const cappedAttack = Math.min(
-      Math.round((blueprint.statCeilings.attackPowerMax ?? blueprint.statCeilings.primaryStatMax) * qcCeilingMult),
+      Math.round(
+        (blueprint.statCeilings.attackPowerMax ?? blueprint.statCeilings.primaryStatMax) *
+          matTierStatMult *
+          qcCeilingMult
+      ),
       rolledPower
     );
 
@@ -1858,7 +1968,11 @@ function buildRpgStatsSnapshot(params: {
     if (isGemVesselAccessory(blueprint.typeId)) {
       const vesselCeiling = Math.max(
         4,
-        Math.round((blueprint.statCeilings.magicPowerMax ?? blueprint.statCeilings.primaryStatMax) * Math.min(1.5, qcCeilingMult))
+        Math.round(
+          (blueprint.statCeilings.magicPowerMax ?? blueprint.statCeilings.primaryStatMax) *
+            matTierStatMult *
+            Math.min(1.5, qcCeilingMult)
+        )
       );
       const magicPower = Math.max(
         3,
@@ -1881,7 +1995,11 @@ function buildRpgStatsSnapshot(params: {
       const magicPower = Math.max(
         6,
         Math.min(
-          Math.round((blueprint.statCeilings.magicPowerMax ?? blueprint.statCeilings.primaryStatMax) * qcCeilingMult),
+          Math.round(
+            (blueprint.statCeilings.magicPowerMax ?? blueprint.statCeilings.primaryStatMax) *
+              matTierStatMult *
+              qcCeilingMult
+          ),
           rawMagic
         )
       );
@@ -1922,7 +2040,11 @@ function buildRpgStatsSnapshot(params: {
       ? prof.dodgeBonus
       : Math.round(-Math.max(0, rolledWeight - 2.5) * 2.5);
     const cappedDef = Math.min(
-      Math.round((blueprint.statCeilings.defenseMax ?? blueprint.statCeilings.primaryStatMax) * qcCeilingMult),
+      Math.round(
+        (blueprint.statCeilings.defenseMax ?? blueprint.statCeilings.primaryStatMax) *
+          matTierStatMult *
+          qcCeilingMult
+      ),
       Math.round(rolledPower * 0.94)
     );
     rpgStats = {
@@ -1945,7 +2067,11 @@ function buildRpgStatsSnapshot(params: {
       ? Math.round(prof.dodgeBonus)
       : Math.round(Math.min(4, (4.2 - rolledWeight) * 2.2));
     const cappedDef = Math.min(
-      Math.round((blueprint.statCeilings.defenseMax ?? blueprint.statCeilings.primaryStatMax) * qcCeilingMult),
+      Math.round(
+        (blueprint.statCeilings.defenseMax ?? blueprint.statCeilings.primaryStatMax) *
+          matTierStatMult *
+          qcCeilingMult
+      ),
       rolledPower
     );
     rpgStats = {
@@ -1966,7 +2092,11 @@ function buildRpgStatsSnapshot(params: {
       Math.round(rolledPower * (prof.miningPowerMult ?? 1.0) * (blueprint.isStarter ? 0.95 : 1.04))
     );
     const miningPower = Math.min(
-      Math.round((blueprint.statCeilings.miningPowerMax ?? blueprint.statCeilings.primaryStatMax) * qcCeilingMult),
+      Math.round(
+        (blueprint.statCeilings.miningPowerMax ?? blueprint.statCeilings.primaryStatMax) *
+          matTierStatMult *
+          qcCeilingMult
+      ),
       rawMining
     );
     const gatherYieldPct = Math.round(
@@ -1994,7 +2124,11 @@ function buildRpgStatsSnapshot(params: {
       6 + (prof.craftSpeedBonus ?? 0) + blueprint.difficulty * 0.32 + Math.pow(classSpec.tierOrder, 1.45) * 5 + Math.max(0, derived.speedMod * 16)
     );
     const craftingSpeedPct = Math.min(
-      Math.round((blueprint.statCeilings.craftingSpeedMax ?? blueprint.statCeilings.primaryStatMax) * qcCeilingMult),
+      Math.round(
+        (blueprint.statCeilings.craftingSpeedMax ?? blueprint.statCeilings.primaryStatMax) *
+          matTierStatMult *
+          qcCeilingMult
+      ),
       rawCraftSpeed
     );
     const qualityBonusPct = Math.round(
@@ -2047,10 +2181,11 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
     ).toFixed(2)
   );
 
+  const matTierStatMult = computeMaterialTierStatMult(slots, blueprint);
   const qcCeilingMult = QUALITY_CEILING_BREAKTHROUGH[qualityClass] ?? 1.0;
   const effectivePrimaryCeiling = Math.max(
     4,
-    Math.round(blueprint.statCeilings.primaryStatMax * qcCeilingMult)
+    Math.round(proj.statCeilingValue * qcCeilingMult)
   );
   const midPower = (proj.projectedPowerMin + proj.projectedPowerMax) / 2;
   const rawRolledPower = Math.round(
@@ -2069,6 +2204,7 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
     rolledPower,
     rolledWeight,
     durabilityBonusPct: input.skillBonuses?.durabilityBonusPct ?? 0,
+    matTierStatMult,
   });
   const rolledDurability = maxDurability;
 
@@ -2120,36 +2256,36 @@ export function executeSimulatedForge(input: ForgeSimInputs): SimulatedForgeOutc
   const buyerValuations: BuyerValuation[] = [
     {
       buyerName: 'Commander Garrick',
-      buyerRole: `Iron Vanguard Warrior (${val.warriorBonusPct >= 0 ? `+${val.warriorBonusPct}%` : `${val.warriorBonusPct}%`})`,
+      buyerRole: `Iron Vanguard Warrior (+${val.warriorBonusPct}%)`,
       buyerArchetype: 'Warrior',
       offerGold: Math.round(val.warriorOffer * offerMult),
       bonusPct: val.warriorBonusPct,
       reason:
         val.warriorBonusPct > 0
-          ? 'Pays premium for high Attack Power, Defense, Block & Stun endurance.'
-          : 'Prefers heavier frontline durability and raw physical stopping power.',
+          ? 'Pays premium for high Attack Power, Defense, Block, Armor Pen & Stun endurance.'
+          : 'Standard Guild appraisal (0%): prefers frontline durability and raw stopping power.',
     },
     {
       buyerName: 'Vespera Vance',
-      buyerRole: `Shadow Syndicate Rogue (${val.rogueBonusPct >= 0 ? `+${val.rogueBonusPct}%` : `${val.rogueBonusPct}%`})`,
+      buyerRole: `Shadow Syndicate Rogue (+${val.rogueBonusPct}%)`,
       buyerArchetype: 'Rogue',
       offerGold: Math.round(val.rogueOffer * offerMult),
       bonusPct: val.rogueBonusPct,
       reason:
         val.rogueBonusPct > 0
-          ? 'Pays high bonus for fast Attack Speed, Crit Chance, Bleed & low Weight.'
-          : 'Penalizes heavy bulk; looks for nimble speed and lethal criticals.',
+          ? 'Pays high bonus for fast Attack Speed, Crit, Dodge & Bleed synergy.'
+          : 'Standard Guild appraisal (0%): seeks nimble speed, criticals & mobility.',
     },
     {
       buyerName: 'Magister Lyra',
-      buyerRole: `Crimson Arcanum Mage (${val.mageBonusPct >= 0 ? `+${val.mageBonusPct}%` : `${val.mageBonusPct}%`})`,
+      buyerRole: `Crimson Arcanum Mage (+${val.mageBonusPct}%)`,
       buyerArchetype: 'Mage',
       offerGold: Math.round(val.mageOffer * offerMult),
       bonusPct: val.mageBonusPct,
       reason:
         val.mageBonusPct > 0
-          ? 'Seeks Magic Power, Cast Speed, Mana Flow & Elemental conduits.'
-          : 'Offers less for mundane steel lacking arcane or elemental affixes.',
+          ? 'Pays premium for Magic Power, Cast Speed, Mana Flow & Elemental conduits.'
+          : 'Standard Arcanum appraisal (0%): rewards arcane power and elemental conduits.',
     },
   ];
 

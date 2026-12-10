@@ -18,6 +18,7 @@ import { ResearchTechTree } from '../components/ResearchTechTree';
 import { SkillsTechTree } from '../components/SkillsTechTree';
 import {
   checkBlueprintResearchPrereqs,
+  computeScaledBlueprintResearchCost,
   useGameState,
 } from '../context/GameStateContext';
 import { ALL_BLUEPRINTS, EQUIPMENT_TYPES } from '../data/blueprints';
@@ -130,16 +131,14 @@ export function BlueprintsView({
     ? EQUIPMENT_SETS.find((s) => s.id === selectedBlueprint.setId) ?? null
     : null;
 
-  // Spatial synergy modifier from quiet Drafting Desks + Scholar skill discounts
-  const focusScale = Math.max(0.65, Math.min(1.25, 1 - synergies.researchBonusPct / 150));
-  const goldSkillMult = Math.max(0.5, 1 - skillBonuses.researchGoldDiscountPct / 100);
-  const durationMult = Math.max(0.45, 1 - skillBonuses.researchDurationReductionPct / 100);
-  const adjustedResearchGold = selectedBlueprint.isStarter
-    ? 0
-    : Math.max(5, Math.round(selectedBlueprint.researchCost.gold * focusScale * goldSkillMult));
-  const effRequiredEffort = selectedBlueprint.isStarter
-    ? 0
-    : Math.max(8, Math.round(selectedBlueprint.researchCost.effort * durationMult));
+  const scaledResearchCost = computeScaledBlueprintResearchCost(
+    selectedBlueprint,
+    state,
+    synergies,
+    skillBonuses
+  );
+  const adjustedResearchGold = scaledResearchCost.goldCost;
+  const effRequiredEffort = scaledResearchCost.requiredEffort;
   const estimatedResearchDays = selectedBlueprint.isStarter
     ? 0
     : Math.max(1, Math.ceil(effRequiredEffort / dailyResearchEffortPerDay));
@@ -711,7 +710,8 @@ export function BlueprintsView({
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-stone-200">Research &amp; Unlock Rules</span>
               <span className="font-mono text-amber-300 tabular-nums">
-                {state.gold}g · <span className="text-fuchsia-300">{state.xp.researchPoints} SP</span>
+                {state.gold.toLocaleString()}g ·{' '}
+                <span className="text-fuchsia-300">{state.xp.researchPoints} SP</span>
               </span>
             </div>
             {selectedBlueprint.isStarter ? (
@@ -723,12 +723,17 @@ export function BlueprintsView({
             ) : (
               <div className="space-y-1.5 text-xs text-stone-300">
                 <div className="flex justify-between">
-                  <span className="text-stone-400">Research Effort</span>
+                  <span className="text-stone-400">
+                    Research Effort
+                    {scaledResearchCost.completedCount > 0
+                      ? ` (+${scaledResearchCost.completedCount * 18}%)`
+                      : ''}
+                  </span>
                   <span className="font-mono tabular-nums">
-                    {effRequiredEffort} pts
-                    {effRequiredEffort !== selectedBlueprint.researchCost.effort && (
+                    {effRequiredEffort.toLocaleString()} pts
+                    {effRequiredEffort !== scaledResearchCost.baseEffort && (
                       <span className="text-stone-500 line-through ml-1">
-                        {selectedBlueprint.researchCost.effort}
+                        {scaledResearchCost.baseEffort.toLocaleString()}
                       </span>
                     )}
                   </span>
@@ -740,12 +745,17 @@ export function BlueprintsView({
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-stone-400">Research Gold</span>
+                  <span className="text-stone-400">
+                    Research Gold
+                    {scaledResearchCost.completedCount > 0
+                      ? ` (×1.22^${scaledResearchCost.completedCount})`
+                      : ''}
+                  </span>
                   <span className="font-mono tabular-nums text-amber-400">
-                    {adjustedResearchGold}g
-                    {adjustedResearchGold !== selectedBlueprint.researchCost.gold && (
+                    {adjustedResearchGold.toLocaleString()}g
+                    {adjustedResearchGold !== scaledResearchCost.baseGoldCost && (
                       <span className="text-stone-500 line-through ml-1">
-                        {selectedBlueprint.researchCost.gold}g
+                        {scaledResearchCost.baseGoldCost.toLocaleString()}g
                       </span>
                     )}
                   </span>
@@ -832,7 +842,7 @@ export function BlueprintsView({
                     ? `Queue Full (${state.researchQueue.length}/${maxResearchQueueSlots})`
                     : !prereqMet
                     ? 'Prerequisites Unmet'
-                    : `${state.activeResearch ? 'Queue Research' : 'Start Research'} (${adjustedResearchGold}g + ${prereqStatus.requiredResearchXp} SP · ~${estimatedResearchDays}d)`}
+                    : `${state.activeResearch ? 'Queue Research' : 'Start Research'} (${adjustedResearchGold.toLocaleString()}g + ${prereqStatus.requiredResearchXp} SP · ~${estimatedResearchDays}d)`}
                 </span>
               </button>
             )}

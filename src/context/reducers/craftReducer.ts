@@ -12,6 +12,8 @@ import {
   addMaterialUnits,
   applyGuildXpWithSp,
   checkBlueprintResearchPrereqs,
+  computeScaledBlueprintResearchCost,
+  computeWorkshopSynergies,
   consumeMaterialUnits,
   emptyPurityBuckets,
 } from '../gameHydration';
@@ -69,22 +71,31 @@ export function handleCraftAction(state: GameState, action: GameAction): GameSta
       }
       const prereqs = checkBlueprintResearchPrereqs(bp, state);
       if (!prereqs.ok) return state;
+      const synergies = computeWorkshopSynergies(
+        state.workshopStations,
+        state.shopFurniture,
+        state.shopExpansionLevel,
+        state.gearVault
+      );
+      const scaled = computeScaledBlueprintResearchCost(bp, state, synergies, sb);
+      const effectiveGoldCost = scaled.goldCost;
+      const effectiveRequiredEffort = Math.max(8, scaled.requiredEffort);
       const rpCost = action.researchXpCost ?? prereqs.requiredResearchXp;
-      if (state.gold < action.goldCost || state.xp.researchPoints < rpCost) return state;
+      if (state.gold < effectiveGoldCost || state.xp.researchPoints < rpCost) return state;
 
       const project: ActiveResearchProject = {
         blueprintId: action.blueprintId,
         name: action.name,
-        requiredEffort: Math.max(8, action.requiredEffort),
+        requiredEffort: effectiveRequiredEffort,
         accumulatedEffort: 0,
-        goldPaid: action.goldCost,
+        goldPaid: effectiveGoldCost,
         researchXpPaid: rpCost,
         startedDay: state.day,
       };
 
       return {
         ...state,
-        gold: Math.max(0, state.gold - action.goldCost),
+        gold: Math.max(0, state.gold - effectiveGoldCost),
         xp: {
           ...state.xp,
           researchPoints: Math.max(0, state.xp.researchPoints - rpCost),

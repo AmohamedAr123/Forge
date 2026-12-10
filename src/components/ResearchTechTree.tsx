@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import {
   checkBlueprintResearchPrereqs,
+  computeScaledBlueprintResearchCost,
   type BlueprintResearchPrereqStatus,
   useGameState,
 } from '../context/GameStateContext';
@@ -78,7 +79,11 @@ interface ComputedNodeStatus {
   prereqMet: boolean;
   prereqStatus: BlueprintResearchPrereqStatus;
   goldCost: number;
+  baseGoldCost: number;
   spCost: number;
+  effEffort: number;
+  baseEffort: number;
+  completedCount: number;
   estDays: number;
 }
 
@@ -484,10 +489,7 @@ export function ResearchTechTree({
     [selectedBpId]
   );
 
-  const focusScale = Math.max(0.65, Math.min(1.25, 1 - synergies.researchBonusPct / 150));
-  const goldDiscountMult = Math.max(0.55, 1 - skillBonuses.researchGoldDiscountPct / 100);
   const spDiscountMult = Math.max(0.55, 1 - skillBonuses.researchSpDiscountPct / 100);
-  const durationMult = Math.max(0.45, 1 - skillBonuses.researchDurationReductionPct / 100);
 
   // Precompute status map once per relevant state change (never recomputed on pan/zoom/clock ticks)
   const statusByBpId = useMemo(() => {
@@ -511,18 +513,13 @@ export function ResearchTechTree({
       const prereqStatus = checkBlueprintResearchPrereqs(bp, prereqState);
       const prereqName = bp.researchCost.prerequisiteName;
       const prereqMet = prereqStatus.ok;
-      const goldCost = bp.isStarter
-        ? 0
-        : Math.max(5, Math.round(bp.researchCost.gold * focusScale * goldDiscountMult));
+      const scaled = computeScaledBlueprintResearchCost(bp, prereqState, synergies, skillBonuses);
       const spCost = bp.isStarter
         ? 0
         : Math.max(1, Math.round(prereqStatus.requiredResearchXp * spDiscountMult));
-      const effEffort = bp.isStarter
-        ? 0
-        : Math.max(8, Math.round(bp.researchCost.effort * durationMult));
       const estDays = bp.isStarter
         ? 0
-        : Math.max(1, Math.ceil(effEffort / dailyResearchEffortPerDay));
+        : Math.max(1, Math.ceil(scaled.requiredEffort / dailyResearchEffortPerDay));
 
       map.set(bp.id, {
         isUnlocked,
@@ -532,8 +529,12 @@ export function ResearchTechTree({
         prereqName,
         prereqMet,
         prereqStatus,
-        goldCost,
+        goldCost: scaled.goldCost,
+        baseGoldCost: scaled.baseGoldCost,
         spCost,
+        effEffort: scaled.requiredEffort,
+        baseEffort: scaled.baseEffort,
+        completedCount: scaled.completedCount,
         estDays,
       });
     }
@@ -546,10 +547,9 @@ export function ResearchTechTree({
     state.playerSkillRanks,
     state.activeResearch?.blueprintId,
     state.researchQueue,
-    focusScale,
-    goldDiscountMult,
+    synergies,
+    skillBonuses,
     spDiscountMult,
-    durationMult,
     dailyResearchEffortPerDay,
   ]);
 
@@ -1115,6 +1115,36 @@ export function ResearchTechTree({
                   >
                     Skill Points: {selectedStatus.spCost} SP (Have {state.xp.researchPoints} SP)
                   </div>
+                  <div
+                    className={`px-2 py-1.5 rounded border col-span-2 flex items-center justify-between gap-2 ${
+                      state.gold >= selectedStatus.goldCost
+                        ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
+                        : 'border-rose-500/35 bg-rose-500/10 text-rose-300'
+                    }`}
+                  >
+                    <span>
+                      Gold: {selectedStatus.goldCost.toLocaleString()}g
+                      {selectedStatus.goldCost !== selectedStatus.baseGoldCost && (
+                        <span className="text-stone-500 line-through ml-1.5">
+                          {selectedStatus.baseGoldCost.toLocaleString()}g
+                        </span>
+                      )}
+                    </span>
+                    <span className="text-[10px] text-stone-400">
+                      ×1.22^{selectedStatus.completedCount}
+                    </span>
+                  </div>
+                  <div className="px-2 py-1.5 rounded border border-sky-500/30 bg-sky-500/10 text-sky-300 col-span-2 flex items-center justify-between gap-2">
+                    <span>
+                      Effort: {selectedStatus.effEffort.toLocaleString()} pts (~
+                      {selectedStatus.estDays}d @ {dailyResearchEffortPerDay}/d)
+                    </span>
+                    {selectedStatus.completedCount > 0 && (
+                      <span className="text-[10px] text-stone-400">
+                        +{selectedStatus.completedCount * 18}%
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {prereqBlueprint && (
@@ -1203,8 +1233,8 @@ export function ResearchTechTree({
                     : queueFull
                     ? `Queue Full (${state.researchQueue.length}/${maxResearchQueueSlots})`
                     : state.activeResearch
-                    ? `Queue (${selectedStatus.goldCost}g + ${selectedStatus.spCost} SP · ~${selectedStatus.estDays}d)`
-                    : `Research (${selectedStatus.goldCost}g + ${selectedStatus.spCost} SP · ~${selectedStatus.estDays}d)`}
+                    ? `Queue (${selectedStatus.goldCost.toLocaleString()}g + ${selectedStatus.spCost} SP · ~${selectedStatus.estDays}d)`
+                    : `Research (${selectedStatus.goldCost.toLocaleString()}g + ${selectedStatus.spCost} SP · ~${selectedStatus.estDays}d)`}
                 </span>
               </button>
             )}

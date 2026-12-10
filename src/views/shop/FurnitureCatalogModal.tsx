@@ -5,7 +5,11 @@ import {
   type PlacedShopFurniture,
   type VaultGearItem,
 } from '../../context/GameStateContext';
-import { SHOP_EXPANSION_TIERS, SHOP_FURNITURE_CATALOG } from '../../data/shopFurnitureCatalog';
+import {
+  getDynamicFurnitureCost,
+  SHOP_EXPANSION_TIERS,
+  SHOP_FURNITURE_CATALOG,
+} from '../../data/shopFurnitureCatalog';
 
 interface FurnitureCatalogModalProps {
   gold: number;
@@ -60,7 +64,9 @@ export function FurnitureCatalogModal({
                   </h2>
                   <p className="text-[11px] text-stone-400 truncate">
                     Buy 3D Display Shelves, Weapon Racks, Workstations &amp; Store Expansions · Gold:{' '}
-                    <span className="font-mono text-amber-300 font-semibold">{gold}g</span>
+                    <span className="font-mono text-amber-300 font-semibold">
+                      {gold.toLocaleString()}g
+                    </span>
                   </p>
                 </div>
               </div>
@@ -117,7 +123,10 @@ export function FurnitureCatalogModal({
                       ? c.category === 'Display & Showcase'
                       : c.category === 'Workstations'
                   ).map((item) => {
-                    const ownedCount = state.shopFurniture.filter((f) => f.catalogId === item.id).length;
+                    const { effectiveCost, ownedCount } = getDynamicFurnitureCost(
+                      item,
+                      state.shopFurniture
+                    );
                     return (
                       <div
                         key={item.id}
@@ -126,15 +135,20 @@ export function FurnitureCatalogModal({
                         <div className="space-y-1">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-sm font-semibold text-[#F3EFE6]">{item.name}</span>
-                            <span className="font-mono text-xs text-amber-300 font-semibold">
-                              {item.costGold}g
+                            <span className="font-mono text-xs text-amber-300 font-semibold tabular-nums">
+                              {effectiveCost.toLocaleString()}g
+                              {ownedCount > 0 && (
+                                <span className="text-stone-500 line-through ml-1.5">
+                                  {item.costGold.toLocaleString()}g
+                                </span>
+                              )}
                             </span>
                           </div>
                           <div className="text-[11px] font-mono text-emerald-300">
                             {item.slotCapacity > 0
                               ? `${item.slotCapacity} 3D Display Slot(s) · +${item.trafficBonusPct}% Traffic`
                               : 'Live 3D Workstation · Synced with Isometric Layout'}
-                            {ownedCount > 0 ? ` · Owned: ${ownedCount}` : ''}
+                            {ownedCount > 0 ? ` · Owned: ${ownedCount} (×1.85^${ownedCount})` : ''}
                           </div>
                           <p className="text-xs text-stone-300 leading-relaxed">{item.description}</p>
                         </div>
@@ -144,10 +158,10 @@ export function FurnitureCatalogModal({
                               const res = buyShopFurniture(item.id);
                               setFurnitureFeedback(res.message);
                             }}
-                            disabled={gold < item.costGold}
+                            disabled={gold < effectiveCost}
                             className="w-full min-h-[36px] rounded-md bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#0B0D11] text-xs font-semibold cursor-pointer"
                           >
-                            Buy &amp; Place in Shop ({item.costGold}g)
+                            Buy &amp; Place in Shop ({effectiveCost.toLocaleString()}g)
                           </button>
                           {item.stationType === 'gem_altar' && ownedCount > 0 && (
                             <button
@@ -210,7 +224,9 @@ export function FurnitureCatalogModal({
                             }}
                             className="px-4 min-h-[40px] rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-[#0B0D11] text-xs font-semibold cursor-pointer shrink-0"
                           >
-                            {lockedPrev ? 'Requires Tier 1' : `Construct Wing (${tier.costGold}g)`}
+                            {lockedPrev
+                              ? 'Requires Tier 1'
+                              : `Construct Wing (${tier.costGold.toLocaleString()}g)`}
                           </button>
                         )}
                       </div>
