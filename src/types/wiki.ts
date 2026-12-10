@@ -399,6 +399,13 @@ export interface GuildContractSpec {
 export type BiomeTierRoman = 'I' | 'II' | 'III' | 'IV';
 export type BiomeEncounterRarity = 'common' | 'uncommon' | 'elite' | 'boss';
 export type ExpeditionFocus = 'hunting' | 'mining' | 'combined';
+export type ExpeditionDispatchMode = 'own_guild' | 'external_charter';
+export type ExternalGuildId =
+  | 'iron_vanguard'
+  | 'crimson_arcanum'
+  | 'gilded_cartel'
+  | 'crown_garrison'
+  | 'shadow_syndicate';
 export type EmployeeRankId = 'rookie' | 'seasoned' | 'veteran' | 'guild_master';
 export type ProvisionTierId = 'light_scout' | 'standard_kit' | 'extended_caravan' | 'grand_siege';
 export type ExpeditionOutcomeTier =
@@ -459,6 +466,8 @@ export interface WorldBiomeSpec {
   recommendedGearLabel: string;
   requiredGuildLevel: number;
   recommendedMemberLevel: number;
+  travelHoursRoundTrip: number;
+  biomeCostMultiplier: number;
   hazard: BiomeHazardSpec;
   statThresholds: BiomeStatThresholds;
   huntingPool: BiomeEncounterNode[];
@@ -517,17 +526,29 @@ export interface ExpeditionMemberDiagnostic {
 export interface ExpeditionSquadForecast {
   biomeId: string;
   focus: ExpeditionFocus;
+  dispatchMode: ExpeditionDispatchMode;
+  externalGuildId?: ExternalGuildId;
+  externalGuildName?: string;
   provisionTierId: ProvisionTierId;
   withHazardSupplies: boolean;
   failureRiskPercent: number;
   injuryRiskPercent: number;
   successChancePercent: number;
+  travelHoursRoundTrip: number;
+  onSiteDurationHours: number;
   expectedDurationHours: number;
   totalCycles: number;
   squadWageGold: number;
+  travelLogisticsGold: number;
   provisionGold: number;
   hazardSupplyGold: number;
+  ownGuildEquivalentGold: number;
+  charterMultiplier: number;
+  standingDiscountPct: number;
+  charterRawGold: number;
+  charterDiscountGold: number;
   totalGoldCost: number;
+  costPerExpectedDropGold: number;
   estimatedExpectedValueGold: number;
   economicWarning: string | null;
   levelDeficitPenaltyPct: number;
@@ -583,6 +604,9 @@ export interface DetailedExpeditionReport {
   biomeName: string;
   tier: BiomeTierRoman;
   focus: ExpeditionFocus;
+  dispatchMode?: ExpeditionDispatchMode;
+  externalGuildId?: ExternalGuildId;
+  externalGuildName?: string;
   provisionName: string;
   withHazardSupplies: boolean;
   outcomeTier: ExpeditionOutcomeTier;
@@ -592,6 +616,8 @@ export interface DetailedExpeditionReport {
   netProfitGold: number;
   cyclesCompleted: number;
   totalPlannedCycles: number;
+  travelHoursRoundTrip?: number;
+  onSiteDurationHours?: number;
   durationHoursSpent: number;
   durabilityLost: number;
   guildXpGained: number;

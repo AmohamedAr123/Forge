@@ -1,5 +1,9 @@
 import { useMemo } from 'react';
-import type { BiomeEncounterRarity, BiomeTierRoman } from '../types/wiki';
+import type {
+  BiomeEncounterRarity,
+  BiomeTierRoman,
+  ExternalGuildId,
+} from '../types/wiki';
 
 export type EncounterIconKind = 'mob' | 'boss' | 'ore_vein' | 'harvest_node';
 
@@ -563,5 +567,165 @@ export function EncounterIconSvg({
       className={`${className} rounded-lg object-contain shrink-0 select-none`}
       draggable={false}
     />
+  );
+}
+
+export function BiomeTierIconSvg({
+  tier,
+  className = 'w-5 h-5',
+}: {
+  tier: BiomeTierRoman;
+  className?: string;
+}) {
+  if (tier === 'I') {
+    return (
+      <svg viewBox="0 0 24 24" className={`${className} shrink-0`} fill="none" aria-hidden="true">
+        <path
+          d="M12 2.5L19.5 6.5V12.2C19.5 16.8 16.2 20.4 12 21.8C7.8 20.4 4.5 16.8 4.5 12.2V6.5L12 2.5Z"
+          fill="#163020"
+          stroke="#4ADE80"
+          strokeWidth="1.6"
+        />
+        <path d="M12 6.5V17.2M12 10.5L15 8.5M12 13.5L9 11.5" stroke="#86EFAC" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (tier === 'II') {
+    return (
+      <svg viewBox="0 0 24 24" className={`${className} shrink-0`} fill="none" aria-hidden="true">
+        <path
+          d="M12 2.5L20 7V12.5C20 17.1 16.5 20.6 12 22C7.5 20.6 4 17.1 4 12.5V7L12 2.5Z"
+          fill="#10253A"
+          stroke="#38BDF8"
+          strokeWidth="1.6"
+        />
+        <path d="M6.8 16L10.3 10.2L12.7 13.5L14.8 9.2L17.4 16H6.8Z" fill="#7DD3FC" fillOpacity="0.28" stroke="#BAE6FD" strokeWidth="1.4" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  if (tier === 'III') {
+    return (
+      <svg viewBox="0 0 24 24" className={`${className} shrink-0`} fill="none" aria-hidden="true">
+        <path
+          d="M12 2L20.5 6.8V12.6C20.5 17.4 16.8 20.9 12 22.2C7.2 20.9 3.5 17.4 3.5 12.6V6.8L12 2Z"
+          fill="#2D1510"
+          stroke="#F97316"
+          strokeWidth="1.6"
+        />
+        <path d="M12.2 6C13.6 8.2 15.8 9.6 15.8 12.4C15.8 14.8 14.1 16.8 12 16.8C9.9 16.8 8.2 14.9 8.2 12.5C8.2 10.8 9.2 9.4 10.2 8.4L10.8 10.8L12.2 6Z" fill="#FB923C" stroke="#FED7AA" strokeWidth="1.2" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 24" className={`${className} shrink-0`} fill="none" aria-hidden="true">
+      <path
+        d="M12 1.8L20.8 6.5V12.8C20.8 17.7 16.9 21.1 12 22.4C7.1 21.1 3.2 17.7 3.2 12.8V6.5L12 1.8Z"
+        fill="#241136"
+        stroke="#C084FC"
+        strokeWidth="1.6"
+      />
+      <path d="M12 5.2L14 9.5L18.4 11.4L14 13.3L12 17.6L10 13.3L5.6 11.4L10 9.5L12 5.2Z" fill="#E9D5FF" stroke="#FDE047" strokeWidth="1.1" />
+    </svg>
+  );
+}
+
+export function TravelDistanceIconSvg({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={`${className} shrink-0`} fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="9.2" fill="#0F172A" stroke="#38BDF8" strokeWidth="1.6" />
+      <circle cx="12" cy="12" r="6.2" stroke="#38BDF8" strokeOpacity="0.3" strokeDasharray="2 2" strokeWidth="1.2" />
+      <path d="M12 6.8V12L15.4 14" stroke="#FBBF24" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M12 2.2V4M12 20V21.8M2.2 12H4M20 12H21.8" stroke="#7DD3FC" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function SupplyCostIconSvg({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={`${className} shrink-0`} fill="none" aria-hidden="true">
+      <rect x="3" y="6.5" width="13.5" height="12.5" rx="2.2" fill="#2A1E12" stroke="#D97706" strokeWidth="1.5" />
+      <path d="M3 10.5H16.5M8.2 6.5V19" stroke="#F59E0B" strokeWidth="1.3" />
+      <circle cx="17.2" cy="15.8" r="4.8" fill="#422006" stroke="#FBBF24" strokeWidth="1.5" />
+      <path d="M17.2 13.5V18.1M15.8 14.8H18.4" stroke="#FEF08A" strokeWidth="1.3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function GuildCrestSvg({
+  guildId,
+  className = 'w-6 h-6',
+}: {
+  guildId: ExternalGuildId | string;
+  className?: string;
+}) {
+  if (guildId === 'crimson_arcanum') {
+    return (
+      <svg viewBox="0 0 24 24" className={`${className} shrink-0`} fill="none" aria-hidden="true">
+        <path d="M12 2L20 6.5V13C20 17.5 16.4 20.8 12 22C7.6 20.8 4 17.5 4 13V6.5L12 2Z" fill="#2B0E1E" stroke="#F43F5E" strokeWidth="1.6" />
+        <circle cx="12" cy="11.5" r="3.2" fill="#FB7185" fillOpacity="0.3" stroke="#FDA4AF" strokeWidth="1.4" />
+        <path d="M12 6.2V8.2M12 14.8V16.8M6.8 11.5H8.8M15.2 11.5H17.2" stroke="#FDE047" strokeWidth="1.3" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (guildId === 'gilded_cartel') {
+    return (
+      <svg viewBox="0 0 24 24" className={`${className} shrink-0`} fill="none" aria-hidden="true">
+        <path d="M12 2L20 6.5V13C20 17.5 16.4 20.8 12 22C7.6 20.8 4 17.5 4 13V6.5L12 2Z" fill="#291E0B" stroke="#F59E0B" strokeWidth="1.6" />
+        <path d="M12 6.8L16.5 12L12 17.2L7.5 12L12 6.8Z" fill="#FBBF24" fillOpacity="0.28" stroke="#FDE68A" strokeWidth="1.4" />
+        <circle cx="12" cy="12" r="1.4" fill="#FEF08A" />
+      </svg>
+    );
+  }
+  if (guildId === 'crown_garrison') {
+    return (
+      <svg viewBox="0 0 24 24" className={`${className} shrink-0`} fill="none" aria-hidden="true">
+        <path d="M12 2L20 6.5V13C20 17.5 16.4 20.8 12 22C7.6 20.8 4 17.5 4 13V6.5L12 2Z" fill="#0F213B" stroke="#60A5FA" strokeWidth="1.6" />
+        <path d="M7.5 14.8L8.3 9.2L10.8 11.4L12 8.2L13.2 11.4L15.7 9.2L16.5 14.8H7.5Z" fill="#FBBF24" stroke="#FEF3C7" strokeWidth="1.1" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  if (guildId === 'shadow_syndicate') {
+    return (
+      <svg viewBox="0 0 24 24" className={`${className} shrink-0`} fill="none" aria-hidden="true">
+        <path d="M12 2L20 6.5V13C20 17.5 16.4 20.8 12 22C7.6 20.8 4 17.5 4 13V6.5L12 2Z" fill="#1B102B" stroke="#A855F7" strokeWidth="1.6" />
+        <path d="M14.2 6.6C11.1 7.2 8.8 9.8 8.8 12.8C8.8 15.2 10.4 17.2 12.6 17.8C10.9 16.5 10.6 14 11.8 12C12.7 10.4 14.3 9.7 16 9.8C15.6 8.3 15 7.3 14.2 6.6Z" fill="#E9D5FF" />
+        <path d="M13 13L17 9" stroke="#C084FC" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  // iron_vanguard default
+  return (
+    <svg viewBox="0 0 24 24" className={`${className} shrink-0`} fill="none" aria-hidden="true">
+      <path d="M12 2L20 6.5V13C20 17.5 16.4 20.8 12 22C7.6 20.8 4 17.5 4 13V6.5L12 2Z" fill="#1E242E" stroke="#94A3B8" strokeWidth="1.6" />
+      <path d="M8.5 15.8L15.5 8.8M15.5 15.8L8.5 8.8" stroke="#E2E8F0" strokeWidth="1.8" strokeLinecap="round" />
+      <circle cx="12" cy="12.3" r="1.8" fill="#F59E0B" />
+    </svg>
+  );
+}
+
+export function HazardWarningIconSvg({
+  variant = 'hazard',
+  className = 'w-4 h-4',
+}: {
+  variant?: 'hazard' | 'boss';
+  className?: string;
+}) {
+  if (variant === 'boss') {
+    return (
+      <svg viewBox="0 0 24 24" className={`${className} shrink-0`} fill="none" aria-hidden="true">
+        <path d="M12 2.5L21 12L12 21.5L3 12L12 2.5Z" fill="#3B0D18" stroke="#FB7185" strokeWidth="1.6" />
+        <path d="M8.8 13.5C8.8 11.4 10.2 9.8 12 9.8C13.8 9.8 15.2 11.4 15.2 13.5V15.5H8.8V13.5Z" fill="#FECDD3" />
+        <circle cx="10.7" cy="13.1" r="0.9" fill="#3B0D18" />
+        <circle cx="13.3" cy="13.1" r="0.9" fill="#3B0D18" />
+        <path d="M9.4 8.2L10.6 6.2L12 7.5L13.4 6.2L14.6 8.2" stroke="#FBBF24" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 24" className={`${className} shrink-0`} fill="none" aria-hidden="true">
+      <path d="M12 2.8L21.2 19H2.8L12 2.8Z" fill="#331A09" stroke="#F97316" strokeWidth="1.6" strokeLinejoin="round" />
+      <path d="M12 8.8V13.4" stroke="#FDE047" strokeWidth="1.9" strokeLinecap="round" />
+      <circle cx="12" cy="16.2" r="1" fill="#FDE047" />
+    </svg>
   );
 }

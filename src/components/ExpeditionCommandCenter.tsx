@@ -6,14 +6,13 @@ import {
   Clock,
   Compass,
   Coins,
-  Flame,
   HeartPulse,
   Lock,
   Mountain,
   Package,
   Pickaxe,
   ScrollText,
-  Shield,
+  ShieldCheck,
   Skull,
   Sparkles,
   Swords,
@@ -29,26 +28,38 @@ import {
 } from '../data/enchantmentGems';
 import {
   evaluateSquadExpeditionForecast,
+  EXTERNAL_GUILD_CHARTERS,
   getEmployeeRank,
+  getExternalGuildCharterSpec,
+  getExternalGuildStandingDiscountPct,
   getGuildXpProgress,
 } from '../engine/expeditionEngine';
 import type {
   BiomeEncounterRarity,
   BiomeTierRoman,
   DetailedExpeditionReport,
+  ExpeditionDispatchMode,
   ExpeditionFocus,
+  ExternalGuildId,
   ProvisionTierId,
 } from '../types/wiki';
-import { EncounterIconSvg } from './EncounterIconSvg';
+import {
+  BiomeTierIconSvg,
+  EncounterIconSvg,
+  GuildCrestSvg,
+  HazardWarningIconSvg,
+  SupplyCostIconSvg,
+  TravelDistanceIconSvg,
+} from './EncounterIconSvg';
 import { GemIconSvg } from './GemIconSvg';
 import { ALL_PURITY_IDS, PURITY_GRADE_SPECS } from '../utils/materialPurity';
 
-const TIER_FILTERS: Array<{ id: 'all' | BiomeTierRoman; label: string }> = [
-  { id: 'all', label: 'All 16 Biomes' },
-  { id: 'I', label: 'Tier I · Borderlands (Lv 1–8)' },
-  { id: 'II', label: 'Tier II · Deep Wilds (Lv 9–18)' },
-  { id: 'III', label: 'Tier III · Frontiers (Lv 19–30)' },
-  { id: 'IV', label: 'Tier IV · Mythic Realms (Lv 31–45+)' },
+const TIER_FILTERS: Array<{ id: 'all' | BiomeTierRoman; label: string; shortLabel: string }> = [
+  { id: 'all', label: 'All 16 Biomes', shortLabel: 'All 16' },
+  { id: 'I', label: 'Tier I · Borderlands', shortLabel: 'Tier I' },
+  { id: 'II', label: 'Tier II · Deep Wilds', shortLabel: 'Tier II' },
+  { id: 'III', label: 'Tier III · Frontiers', shortLabel: 'Tier III' },
+  { id: 'IV', label: 'Tier IV · Abyss & Rift', shortLabel: 'Tier IV' },
 ];
 
 function rarityBadgeStyle(rarity: BiomeEncounterRarity): string {
@@ -65,6 +76,13 @@ function outcomeStyle(tier: DetailedExpeditionReport['outcomeTier']): string {
   return 'border-rose-500/50 bg-rose-500/10 text-rose-300';
 }
 
+function formatDurationCompact(hours: number): string {
+  if (hours >= 24 && hours % 24 === 0) {
+    return `${hours}h (${hours / 24}d)`;
+  }
+  return `${hours}h`;
+}
+
 export function ExpeditionCommandCenter() {
   const { state, skillBonuses, activeMarketEventSpec, dispatch } = useGameState();
 
@@ -76,6 +94,8 @@ export function ExpeditionCommandCenter() {
   const [tierFilter, setTierFilter] = useState<'all' | BiomeTierRoman>('all');
   const [selectedBiomeId, setSelectedBiomeId] = useState<string>(WORLD_BIOMES[0].id);
   const [focus, setFocus] = useState<ExpeditionFocus>('hunting');
+  const [dispatchMode, setDispatchMode] = useState<ExpeditionDispatchMode>('own_guild');
+  const [externalGuildId, setExternalGuildId] = useState<ExternalGuildId>('iron_vanguard');
   const [provisionTierId, setProvisionTierId] = useState<ProvisionTierId>('standard_kit');
   const [withHazardSupplies, setWithHazardSupplies] = useState<boolean>(true);
   const [selectedWorkerIds, setSelectedWorkerIds] = useState<string[]>(() => {
@@ -110,7 +130,6 @@ export function ExpeditionCommandCenter() {
     return state.workers.filter((w) => w.role === 'miner' || w.role === 'hunter');
   }, [state.workers]);
 
-  // Keep selected worker list valid (strip dismissed, busy, or injured workers)
   const activeSquad = useMemo(() => {
     const valid = eligibleRoster.filter(
       (w) =>
@@ -121,7 +140,9 @@ export function ExpeditionCommandCenter() {
     return valid.slice(0, guildProgress.maxPartySize);
   }, [eligibleRoster, selectedWorkerIds, busyWorkerIds, guildProgress.maxPartySize]);
 
-  const forecast = useMemo(() => {
+  const selectedCharterStanding = state.guildStandings[externalGuildId] ?? 0;
+
+  const ownGuildForecast = useMemo(() => {
     return evaluateSquadExpeditionForecast({
       biomeId: activeBiome.id,
       squad: activeSquad,
@@ -132,6 +153,7 @@ export function ExpeditionCommandCenter() {
       guildLevel: guildProgress.level,
       marketRiskDelta: activeMarketEventSpec.minerRiskDelta,
       skillBonuses,
+      dispatchMode: 'own_guild',
     });
   }, [
     activeBiome.id,
@@ -143,6 +165,69 @@ export function ExpeditionCommandCenter() {
     guildProgress.level,
     activeMarketEventSpec.minerRiskDelta,
     skillBonuses,
+  ]);
+
+  const externalForecast = useMemo(() => {
+    return evaluateSquadExpeditionForecast({
+      biomeId: activeBiome.id,
+      squad: activeSquad,
+      gearVault: state.gearVault,
+      focus: effectiveFocus,
+      provisionTierId,
+      withHazardSupplies,
+      guildLevel: guildProgress.level,
+      marketRiskDelta: activeMarketEventSpec.minerRiskDelta,
+      skillBonuses,
+      dispatchMode: 'external_charter',
+      externalGuildId,
+      guildStanding: selectedCharterStanding,
+    });
+  }, [
+    activeBiome.id,
+    activeSquad,
+    state.gearVault,
+    effectiveFocus,
+    provisionTierId,
+    withHazardSupplies,
+    guildProgress.level,
+    activeMarketEventSpec.minerRiskDelta,
+    skillBonuses,
+    externalGuildId,
+    selectedCharterStanding,
+  ]);
+
+  const forecast =
+    dispatchMode === 'external_charter' ? externalForecast : ownGuildForecast;
+
+  // Baseline Light Scout supply-per-drop for efficiency comparisons across provision tiers
+  const lightScoutSupplyPerDrop = useMemo(() => {
+    const ls = evaluateSquadExpeditionForecast({
+      biomeId: activeBiome.id,
+      squad: activeSquad,
+      gearVault: state.gearVault,
+      focus: effectiveFocus,
+      provisionTierId: 'light_scout',
+      withHazardSupplies,
+      guildLevel: guildProgress.level,
+      marketRiskDelta: activeMarketEventSpec.minerRiskDelta,
+      skillBonuses,
+      dispatchMode,
+      externalGuildId,
+      guildStanding: selectedCharterStanding,
+    });
+    return Math.max(0.01, ls.costPerExpectedDropGold);
+  }, [
+    activeBiome.id,
+    activeSquad,
+    state.gearVault,
+    effectiveFocus,
+    withHazardSupplies,
+    guildProgress.level,
+    activeMarketEventSpec.minerRiskDelta,
+    skillBonuses,
+    dispatchMode,
+    externalGuildId,
+    selectedCharterStanding,
   ]);
 
   const toggleWorkerInSquad = (workerId: string) => {
@@ -171,31 +256,37 @@ export function ExpeditionCommandCenter() {
 
   const canAfford = state.gold >= forecast.totalGoldCost;
   const hasSquad = activeSquad.length > 0;
+  const canDispatch = dispatchMode === 'external_charter' ? canAfford : hasSquad && canAfford;
   const hasConcurrentSlot =
     state.activeExpeditions.length < guildProgress.maxConcurrentExpeditions;
 
+  const travelPct = Math.round(
+    (forecast.travelHoursRoundTrip / Math.max(1, forecast.expectedDurationHours)) * 100
+  );
+  const onSitePct = Math.max(0, 100 - travelPct);
+
   return (
     <div className="rounded-xl border border-amber-500/25 bg-[#12151C] p-5 lg:p-6 space-y-6">
-      {/* 1. Guild Rank & Squad Scaling Header */}
+      {/* 1. Raid Portal Header & Guild Capacity */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-400/15">
         <div className="space-y-1.5">
           <div className="inline-flex items-center gap-2 text-xs font-mono text-amber-400">
             <Compass className="w-4 h-4" />
             <span>
-              16-Biome Expedition Command · {guildProgress.rankTitle} (Guild Lv {guildProgress.level})
+              Guild &amp; Raid Portal · {guildProgress.rankTitle} (Guild Lv {guildProgress.level})
             </span>
           </div>
           <h3 className="font-display text-2xl font-bold text-[#F3EFE6]">
-            World Biome Hunting &amp; Mining Expeditions
+            16-Biome Expedition &amp; Charter Command
           </h3>
           <p className="text-xs text-stone-400 max-w-3xl">
-            Assemble a Hunting, Mining, or Combined squad up to your Guild capacity, outfit them with
-            forged gear and provisions, pack Biome Hazard counter-supplies, and run stochastic
-            cycle-by-cycle expeditions.
+            Every realm carries fixed round-trip travel time and exponential logistics scaling.
+            Send your own Guild Squad or charter an External Guild (2.2×–2.5× gold, standing discount
+            up to -30%, 100% loot kept, zero crew injury or gear wear).
           </p>
         </div>
 
-        <div className="rounded-xl bg-[#0B0D11] border border-amber-500/25 p-3.5 min-w-[280px] space-y-2 text-xs">
+        <div className="rounded-xl bg-[#0B0D11] border border-amber-500/25 p-3.5 min-w-[290px] space-y-2 text-xs">
           <div className="flex items-center justify-between font-mono">
             <span className="text-amber-300 font-semibold">
               Guild Lv {guildProgress.level} · {guildProgress.rankTitle}
@@ -215,7 +306,7 @@ export function ExpeditionCommandCenter() {
               Max Party: <strong className="text-amber-300">{guildProgress.maxPartySize}</strong>
             </div>
             <div className="text-stone-300">
-              Squads:{' '}
+              Slots:{' '}
               <strong className="text-sky-300">
                 {state.activeExpeditions.length}/{guildProgress.maxConcurrentExpeditions}
               </strong>
@@ -227,40 +318,65 @@ export function ExpeditionCommandCenter() {
         </div>
       </div>
 
-      {/* 2. Concurrent Active Expeditions Tracker */}
+      {/* 2. Active Concurrent Raids & Charters */}
       {state.activeExpeditions.length > 0 && (
         <div className="rounded-xl border border-sky-500/30 bg-[#0F1722] p-4 space-y-3">
           <div className="flex items-center justify-between text-xs">
             <span className="font-mono uppercase tracking-wider text-sky-300 font-semibold flex items-center gap-2">
               <Clock className="w-4 h-4" />
-              Active Concurrent Expeditions ({state.activeExpeditions.length}/
+              Active Concurrent Raids ({state.activeExpeditions.length}/
               {guildProgress.maxConcurrentExpeditions})
             </span>
             <span className="text-stone-400">
-              Advances automatically in real-time &amp; at Day End, or settle anytime
+              Advances in real-time &amp; +14h on Day End, or settle anytime
             </span>
           </div>
           <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-3">
             {state.activeExpeditions.map((exp) => {
+              const isExternal = exp.dispatchMode === 'external_charter';
+              const charter = isExternal
+                ? getExternalGuildCharterSpec(exp.externalGuildId)
+                : null;
               const members = state.workers.filter((w) => exp.workerIds.includes(w.id));
+              const biomeSpec = getWorldBiomeById(exp.biomeId);
+              const travelHrs = exp.travelHoursRoundTrip ?? biomeSpec.travelHoursRoundTrip;
+              const huntHrs = exp.onSiteDurationHours ?? Math.max(4, exp.durationHours - travelHrs);
               return (
                 <div
                   key={exp.id}
-                  className="rounded-lg border border-slate-400/20 bg-[#12151C] p-3 space-y-2 text-xs"
+                  className={`rounded-lg border p-3 space-y-2 text-xs ${
+                    isExternal
+                      ? 'border-purple-500/35 bg-[#151221]'
+                      : 'border-slate-400/20 bg-[#12151C]'
+                  }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="font-semibold text-[#F3EFE6]">{exp.biomeName}</div>
-                      <div className="text-[11px] text-amber-300 capitalize font-mono">
-                        {exp.focus} · {exp.provisionName}
+                    <div className="flex items-center gap-2 min-w-0">
+                      {isExternal && charter ? (
+                        <GuildCrestSvg guildId={charter.id} className="w-6 h-6" />
+                      ) : (
+                        <BiomeTierIconSvg tier={biomeSpec.tier} className="w-6 h-6" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="font-semibold text-[#F3EFE6] truncate">{exp.biomeName}</div>
+                        <div className="text-[11px] text-amber-300 capitalize font-mono truncate">
+                          {exp.focus} · {exp.provisionName}
+                        </div>
                       </div>
                     </div>
-                    <span className="px-2 py-0.5 rounded bg-[#0B0D11] border border-sky-500/30 font-mono text-[11px] text-sky-300">
+                    <span className="px-2 py-0.5 rounded bg-[#0B0D11] border border-sky-500/30 font-mono text-[11px] text-sky-300 shrink-0">
                       {exp.hoursRemaining <= 0 ? 'Ready!' : `${exp.hoursRemaining.toFixed(1)}h left`}
                     </span>
                   </div>
-                  <div className="text-[11px] text-stone-400 truncate">
-                    Squad ({members.length}): {members.map((m) => m.name).join(', ')}
+                  <div className="flex items-center justify-between text-[10px] font-mono text-stone-400">
+                    <span>
+                      {isExternal && charter
+                        ? `Charter: ${charter.name}`
+                        : `Own Squad (${members.length}): ${members.map((m) => m.name).join(', ')}`}
+                    </span>
+                    <span className="text-sky-300">
+                      {travelHrs}h trv + {huntHrs}h site
+                    </span>
                   </div>
                   <button
                     onClick={() => {
@@ -269,7 +385,7 @@ export function ExpeditionCommandCenter() {
                     }}
                     className="w-full py-1.5 rounded bg-sky-500 hover:bg-sky-400 text-[#0B0D11] font-semibold cursor-pointer transition-colors"
                   >
-                    {exp.hoursRemaining <= 0 ? 'Collect Expedition Haul' : 'Settle & Resolve Now'}
+                    {exp.hoursRemaining <= 0 ? 'Collect Raid Haul' : 'Settle & Resolve Now'}
                   </button>
                 </div>
               );
@@ -278,7 +394,7 @@ export function ExpeditionCommandCenter() {
         </div>
       )}
 
-      {/* 3. 16-Biome Tier Filter & Selector + Encounter / Drop Table Inspector */}
+      {/* 3. 16-Biome Atlas Selector & Encounter / Drop Inspector */}
       <div className="grid lg:grid-cols-12 gap-5 items-start">
         <div className="lg:col-span-7 space-y-3">
           <div className="flex flex-wrap gap-1.5">
@@ -286,18 +402,19 @@ export function ExpeditionCommandCenter() {
               <button
                 key={tf.id}
                 onClick={() => setTierFilter(tf.id)}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium cursor-pointer transition-colors ${
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                   tierFilter === tf.id
                     ? 'bg-amber-500 text-[#0B0D11] font-semibold'
                     : 'bg-[#181C24] border border-slate-400/15 text-stone-300 hover:text-white'
                 }`}
               >
-                {tf.label}
+                {tf.id !== 'all' && <BiomeTierIconSvg tier={tf.id} className="w-4 h-4" />}
+                <span>{tf.label}</span>
               </button>
             ))}
           </div>
 
-          <div className="grid sm:grid-cols-2 gap-2.5 max-h-[380px] overflow-y-auto pr-1">
+          <div className="grid sm:grid-cols-2 gap-2.5 max-h-[395px] overflow-y-auto pr-1">
             {visibleBiomes.map((b) => {
               const selected = b.id === activeBiome.id;
               const locked = guildProgress.level < b.requiredGuildLevel;
@@ -312,11 +429,16 @@ export function ExpeditionCommandCenter() {
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="text-[10px] font-mono uppercase text-amber-400">
-                        Tier {b.tier} · {b.tierName}
+                    <div className="flex items-start gap-2 min-w-0">
+                      <BiomeTierIconSvg tier={b.tier} className="w-6 h-6 mt-0.5" />
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-mono uppercase text-amber-400 truncate">
+                          Tier {b.tier} · {b.tierName}
+                        </div>
+                        <div className="font-semibold text-sm text-[#F3EFE6] truncate">
+                          {b.name}
+                        </div>
                       </div>
-                      <div className="font-semibold text-sm text-[#F3EFE6]">{b.name}</div>
                     </div>
                     <span
                       className={`px-1.5 py-0.5 rounded text-[10px] font-mono shrink-0 border ${
@@ -325,12 +447,28 @@ export function ExpeditionCommandCenter() {
                           : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
                       }`}
                     >
-                      {locked ? `Req Guild Lv ${b.requiredGuildLevel}` : `Lv ${b.requiredGuildLevel}+`}
+                      {locked ? `Req Lv ${b.requiredGuildLevel}` : `Lv ${b.requiredGuildLevel}+`}
                     </span>
                   </div>
-                  <div className="text-[11px] text-stone-400">
-                    Hazard: <span className="text-amber-200">{b.hazard.name}</span> · Rec. Crew Lv{' '}
-                    {b.recommendedMemberLevel}+
+
+                  {/* Travel Distance & Cost Tier Badges */}
+                  <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono">
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#0B0D11] border border-sky-500/25 text-sky-300">
+                      <TravelDistanceIconSvg className="w-3.5 h-3.5" />
+                      {formatDurationCompact(b.travelHoursRoundTrip)} travel
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#0B0D11] border border-amber-500/25 text-amber-300">
+                      <SupplyCostIconSvg className="w-3.5 h-3.5" />
+                      {b.biomeCostMultiplier}× scale
+                    </span>
+                  </div>
+
+                  <div className="text-[11px] text-stone-400 flex items-center gap-1.5">
+                    <HazardWarningIconSvg variant="hazard" className="w-3.5 h-3.5" />
+                    <span className="truncate">
+                      <span className="text-amber-200">{b.hazard.name}</span> · Crew Lv{' '}
+                      {b.recommendedMemberLevel}+
+                    </span>
                   </div>
                   <div className="flex flex-wrap gap-1.5 text-[10px] font-mono text-stone-300">
                     <span>Mine {b.statThresholds.miningPower}+</span>
@@ -358,11 +496,16 @@ export function ExpeditionCommandCenter() {
         {/* Selected Biome Encounter & Drop Rate Inspector */}
         <div className="lg:col-span-5 rounded-xl border border-slate-400/15 bg-[#181C24] p-4 space-y-3 text-xs">
           <div className="flex items-start justify-between gap-2 border-b border-slate-400/10 pb-2.5">
-            <div>
-              <div className="text-[10px] font-mono uppercase text-amber-400">
-                Tier {activeBiome.tier} · {activeBiome.recommendedGearLabel}
+            <div className="flex items-center gap-2.5">
+              <BiomeTierIconSvg tier={activeBiome.tier} className="w-8 h-8" />
+              <div>
+                <div className="text-[10px] font-mono uppercase text-amber-400">
+                  Tier {activeBiome.tier} · {activeBiome.recommendedGearLabel}
+                </div>
+                <h4 className="font-display text-lg font-bold text-[#F3EFE6]">
+                  {activeBiome.name}
+                </h4>
               </div>
-              <h4 className="font-display text-lg font-bold text-[#F3EFE6]">{activeBiome.name}</h4>
             </div>
             {guildProgress.level < activeBiome.requiredGuildLevel && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/40 text-rose-300 font-mono text-[10px]">
@@ -373,10 +516,32 @@ export function ExpeditionCommandCenter() {
 
           <p className="text-stone-300 leading-relaxed">{activeBiome.flavorNote}</p>
 
+          <div className="grid grid-cols-2 gap-2 text-[11px] font-mono">
+            <div className="rounded-lg bg-[#0B0D11] border border-sky-500/25 px-2.5 py-2 flex items-center gap-2">
+              <TravelDistanceIconSvg className="w-4 h-4" />
+              <div>
+                <div className="text-[9px] uppercase text-stone-400">Round-Trip Travel</div>
+                <div className="text-sky-300 font-semibold">
+                  {formatDurationCompact(activeBiome.travelHoursRoundTrip)} (0 Loot)
+                </div>
+              </div>
+            </div>
+            <div className="rounded-lg bg-[#0B0D11] border border-amber-500/25 px-2.5 py-2 flex items-center gap-2">
+              <SupplyCostIconSvg className="w-4 h-4" />
+              <div>
+                <div className="text-[9px] uppercase text-stone-400">Logistics Scale</div>
+                <div className="text-amber-300 font-semibold">
+                  {activeBiome.biomeCostMultiplier}× Biome Cost
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div className="rounded-lg bg-[#0B0D11] border border-amber-500/20 p-2.5 space-y-1">
             <div className="flex items-center justify-between text-[11px]">
               <span className="font-semibold text-amber-300 flex items-center gap-1.5">
-                <Flame className="w-3.5 h-3.5" /> Hazard: {activeBiome.hazard.name}
+                <HazardWarningIconSvg variant="hazard" className="w-4 h-4" />
+                Hazard: {activeBiome.hazard.name}
               </span>
               <span className="font-mono text-stone-400">
                 Counter: {activeBiome.hazard.consumableName}
@@ -409,7 +574,7 @@ export function ExpeditionCommandCenter() {
             </button>
           </div>
 
-          <div className="space-y-2 max-h-[225px] overflow-y-auto pr-1">
+          <div className="space-y-2 max-h-[210px] overflow-y-auto pr-1">
             {(inspectPoolTab === 'hunting' ? activeBiome.huntingPool : activeBiome.miningPool).map(
               (node) => (
                 <div
@@ -438,6 +603,9 @@ export function ExpeditionCommandCenter() {
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
+                      {node.kind === 'boss' && (
+                        <HazardWarningIconSvg variant="boss" className="w-4 h-4" />
+                      )}
                       <span
                         className={`px-1.5 py-0.5 rounded border text-[10px] font-mono uppercase ${rarityBadgeStyle(
                           node.rarity
@@ -446,7 +614,7 @@ export function ExpeditionCommandCenter() {
                         {node.rarity}
                       </span>
                       <span className="text-[10px] font-mono text-stone-400">
-                        {node.spawnWeightPercent}% spawn · Cyc {node.minDepthCycle}+
+                        {node.spawnWeightPercent}% · Cyc {node.minDepthCycle}+
                       </span>
                     </div>
                   </div>
@@ -481,14 +649,14 @@ export function ExpeditionCommandCenter() {
         </div>
       </div>
 
-      {/* 4. Squad Assembler, Provisions & Pre-Departure Forecast */}
+      {/* 4. Focus, Dispatch Mode (Own Guild vs External Guild Charter), Provisions & Tactical Forecast */}
       <div className="grid lg:grid-cols-12 gap-5 items-start pt-2 border-t border-slate-400/10">
-        {/* Left: Focus + Squad Selection + Provisions */}
+        {/* Left: Focus + Force Mode + Squad/Guild Selector + Provisions */}
         <div className="lg:col-span-7 space-y-4 text-xs">
           {/* Focus Selection */}
           <div className="space-y-1.5">
             <label className="text-stone-400 font-medium block">
-              1. Expedition Focus (Combined Unlocks at Guild Lv 21)
+              1. Raid Focus (Combined Unlocks at Guild Lv 21)
             </label>
             <div className="grid grid-cols-3 gap-2">
               {(
@@ -519,112 +687,290 @@ export function ExpeditionCommandCenter() {
             </div>
           </div>
 
-          {/* Squad Selection */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
+          {/* 2. Dispatch Force Toggle: Own Guild vs External Guild Charter */}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="text-stone-400 font-medium flex items-center gap-1.5">
                 <Users className="w-3.5 h-3.5 text-amber-400" />
-                2. Select Expedition Squad ({activeSquad.length}/{guildProgress.maxPartySize} Slots)
+                2. Deployment Force: Own Guild Squad vs External Guild Charter
               </label>
-              <span className="text-[11px] font-mono text-stone-400">
-                4 Employee Ranks: Rookie (1×) · Seasoned (2.2×) · Veteran (4.5×) · Master (9×)
+              <span className="text-[11px] font-mono text-emerald-300">
+                Both modes keep 100% of loot!
               </span>
             </div>
 
-            {eligibleRoster.length === 0 ? (
-              <div className="rounded-lg bg-[#181C24] p-3 text-stone-400">
-                Hire at least one Miner or Hunter above to assemble a squad.
-              </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={() => setDispatchMode('own_guild')}
+                className={`text-left rounded-lg border p-3 transition-all cursor-pointer ${
+                  dispatchMode === 'own_guild'
+                    ? 'border-amber-500 bg-[#1B160D]'
+                    : 'border-slate-400/20 bg-[#181C24] hover:border-amber-500/40'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[#F3EFE6] flex items-center gap-1.5">
+                    <Users className="w-4 h-4 text-amber-400" />
+                    Own Guild Squad
+                  </span>
+                  <span className="font-mono text-[11px] text-amber-300">
+                    {ownGuildForecast.totalGoldCost.toLocaleString()}g
+                  </span>
+                </div>
+                <div className="text-[10px] text-stone-400 mt-1">
+                  Standard wages + supplies · Crew XP · Injury &amp; gear durability risk
+                </div>
+              </button>
+
+              <button
+                onClick={() => setDispatchMode('external_charter')}
+                className={`text-left rounded-lg border p-3 transition-all cursor-pointer ${
+                  dispatchMode === 'external_charter'
+                    ? 'border-purple-500 bg-[#191326]'
+                    : 'border-slate-400/20 bg-[#181C24] hover:border-purple-500/40'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[#F3EFE6] flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-purple-400" />
+                    External Guild Charter
+                  </span>
+                  <span className="font-mono text-[11px] text-purple-300">
+                    {externalForecast.totalGoldCost.toLocaleString()}g
+                  </span>
+                </div>
+                <div className="text-[10px] text-stone-400 mt-1">
+                  2.2×–2.5× gold (-{externalForecast.standingDiscountPct}% standing) · 0% Injury · 0 Gear Wear · 100% Loot
+                </div>
+              </button>
+            </div>
+
+            {/* Own Guild Roster OR External Guild Faction Picker */}
+            {dispatchMode === 'own_guild' ? (
+              eligibleRoster.length === 0 ? (
+                <div className="rounded-lg bg-[#181C24] p-3 text-stone-400">
+                  No Miners or Hunters hired yet. Hire crew in Staff &amp; Guilds or switch to an{' '}
+                  <button
+                    onClick={() => setDispatchMode('external_charter')}
+                    className="text-purple-300 underline cursor-pointer"
+                  >
+                    External Guild Charter
+                  </button>
+                  .
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-mono text-stone-400">
+                    <span>
+                      Selected Crew ({activeSquad.length}/{guildProgress.maxPartySize} Slots)
+                    </span>
+                    <span>Rookie (1×) · Seasoned (2.2×) · Veteran (4.5×) · Master (9×)</span>
+                  </div>
+                  <div className="grid sm:grid-cols-2 gap-2">
+                    {eligibleRoster.map((w) => {
+                      const isBusy = busyWorkerIds.has(w.id);
+                      const injuredDays = w.injuredDaysLeft ?? 0;
+                      const isSelected = activeSquad.some((m) => m.id === w.id);
+                      const rank = getEmployeeRank(w.level);
+                      const diag = ownGuildForecast.memberDiagnostics.find(
+                        (d) => d.workerId === w.id
+                      );
+                      const healCost = Math.max(25, injuredDays * 30);
+
+                      return (
+                        <div
+                          key={w.id}
+                          onClick={() => toggleWorkerInSquad(w.id)}
+                          className={`rounded-lg border p-2.5 transition-all ${
+                            isBusy || injuredDays > 0
+                              ? 'border-slate-400/15 bg-[#0B0D11] opacity-75'
+                              : isSelected
+                              ? 'border-amber-500 bg-[#1B160D] cursor-pointer'
+                              : 'border-slate-400/20 bg-[#181C24] hover:border-amber-500/40 cursor-pointer'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <div className="font-semibold text-[#F3EFE6] flex items-center gap-1.5">
+                                <span>{w.name}</span>
+                                {isSelected && <CheckCircle2 className="w-3.5 h-3.5 text-amber-400" />}
+                              </div>
+                              <div className="text-[11px] font-mono text-amber-300 capitalize">
+                                {w.role} · Lv {w.level} · {rank.label} ({rank.wageMultiplier}× Wage)
+                              </div>
+                            </div>
+                            {isBusy ? (
+                              <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 font-mono text-[10px]">
+                                Deployed
+                              </span>
+                            ) : injuredDays > 0 ? (
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  dispatch({
+                                    type: 'HEAL_WORKER',
+                                    workerId: w.id,
+                                    costGold: healCost,
+                                  });
+                                }}
+                                disabled={state.gold < healCost}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-200 hover:bg-rose-500/30 disabled:opacity-40 text-[10px] font-mono cursor-pointer"
+                              >
+                                <HeartPulse className="w-3 h-3" /> Injured {injuredDays}d · Heal{' '}
+                                {healCost}g
+                              </button>
+                            ) : (
+                              <span className="text-[10px] font-mono text-stone-400">
+                                Burn {rank.supplyBurnMultiplier}×
+                              </span>
+                            )}
+                          </div>
+                          {diag?.gearTierNote && (
+                            <div className="mt-1 text-[10px] font-mono text-rose-300">
+                              {diag.gearTierNote}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )
             ) : (
               <div className="grid sm:grid-cols-2 gap-2">
-                {eligibleRoster.map((w) => {
-                  const isBusy = busyWorkerIds.has(w.id);
-                  const injuredDays = w.injuredDaysLeft ?? 0;
-                  const isSelected = activeSquad.some((m) => m.id === w.id);
-                  const rank = getEmployeeRank(w.level);
-                  const diag = forecast.memberDiagnostics.find((d) => d.workerId === w.id);
-                  const healCost = Math.max(25, injuredDays * 30);
-
+                {EXTERNAL_GUILD_CHARTERS.map((g) => {
+                  const standing = state.guildStandings[g.id] ?? 0;
+                  const discountPct = getExternalGuildStandingDiscountPct(standing);
+                  const active = g.id === externalGuildId;
                   return (
-                    <div
-                      key={w.id}
-                      onClick={() => toggleWorkerInSquad(w.id)}
-                      className={`rounded-lg border p-2.5 transition-all ${
-                        isBusy || injuredDays > 0
-                          ? 'border-slate-400/15 bg-[#0B0D11] opacity-75'
-                          : isSelected
-                          ? 'border-amber-500 bg-[#1B160D] cursor-pointer'
-                          : 'border-slate-400/20 bg-[#181C24] hover:border-amber-500/40 cursor-pointer'
+                    <button
+                      key={g.id}
+                      onClick={() => setExternalGuildId(g.id)}
+                      className={`text-left rounded-lg border p-2.5 space-y-1.5 transition-all cursor-pointer ${
+                        active
+                          ? 'border-purple-400 bg-[#1D152E]'
+                          : 'border-slate-400/20 bg-[#181C24] hover:border-purple-400/45'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="font-semibold text-[#F3EFE6] flex items-center gap-1.5">
-                            <span>{w.name}</span>
-                            {isSelected && <CheckCircle2 className="w-3.5 h-3.5 text-amber-400" />}
-                          </div>
-                          <div className="text-[11px] font-mono text-amber-300 capitalize">
-                            {w.role} · Lv {w.level} · {rank.label} ({rank.wageMultiplier}× Wage)
+                        <div className="flex items-center gap-2 min-w-0">
+                          <GuildCrestSvg guildId={g.id} className="w-7 h-7" />
+                          <div className="min-w-0">
+                            <div className="font-semibold text-[#F3EFE6] truncate">{g.name}</div>
+                            <div className="text-[10px] font-mono text-purple-300">
+                              {g.shortTag} · {g.charterCostMultiplier.toFixed(2)}× Rate
+                            </div>
                           </div>
                         </div>
-                        {isBusy ? (
-                          <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 font-mono text-[10px]">
-                            Deployed
-                          </span>
-                        ) : injuredDays > 0 ? (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              dispatch({ type: 'HEAL_WORKER', workerId: w.id, costGold: healCost });
-                            }}
-                            disabled={state.gold < healCost}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-200 hover:bg-rose-500/30 disabled:opacity-40 text-[10px] font-mono cursor-pointer"
-                          >
-                            <HeartPulse className="w-3 h-3" /> Injured {injuredDays}d · Heal {healCost}g
-                          </button>
-                        ) : (
-                          <span className="text-[10px] font-mono text-stone-400">
-                            Burn {rank.supplyBurnMultiplier}×
-                          </span>
-                        )}
+                        <div className="text-right font-mono shrink-0">
+                          <div className="text-[10px] text-amber-300">Rep {standing}</div>
+                          <div className="text-[10px] text-emerald-300">-{discountPct}% Fee</div>
+                        </div>
                       </div>
-                      {diag?.gearTierNote && (
-                        <div className="mt-1 text-[10px] font-mono text-rose-300">
-                          {diag.gearTierNote}
-                        </div>
-                      )}
-                    </div>
+                      <p className="text-[10px] text-stone-400 leading-snug">{g.specialtySummary}</p>
+                    </button>
                   );
                 })}
               </div>
             )}
           </div>
 
-          {/* Provision Tiers + Counter-Supplies */}
+          {/* 3. Provision Tiers (Time-on-Site vs Supply Efficiency) + Hazard Counter-Supplies */}
           <div className="space-y-2">
-            <label className="text-stone-400 font-medium block">
-              3. Provision Tier &amp; Biome Hazard Counter-Supplies
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-stone-400 font-medium block">
+                3. Provision Tier &amp; Time-on-Site Efficiency Trade-Off
+              </label>
+              <span className="text-[10px] font-mono text-sky-300">
+                1 Grand Siege = 12× Scout cycles in 1 trip (saves {activeBiome.travelHoursRoundTrip * 11}h travel!)
+              </span>
+            </div>
             <div className="grid sm:grid-cols-2 gap-2">
               {PROVISION_TIERS.map((p) => {
                 const active = p.id === provisionTierId;
+                const tierPreview = evaluateSquadExpeditionForecast({
+                  biomeId: activeBiome.id,
+                  squad: activeSquad,
+                  gearVault: state.gearVault,
+                  focus: effectiveFocus,
+                  provisionTierId: p.id,
+                  withHazardSupplies,
+                  guildLevel: guildProgress.level,
+                  marketRiskDelta: activeMarketEventSpec.minerRiskDelta,
+                  skillBonuses,
+                  dispatchMode,
+                  externalGuildId,
+                  guildStanding: selectedCharterStanding,
+                });
+                const supplyRatio = Number(
+                  (tierPreview.costPerExpectedDropGold / lightScoutSupplyPerDrop).toFixed(2)
+                );
+                const trvPct = Math.round(
+                  (tierPreview.travelHoursRoundTrip /
+                    Math.max(1, tierPreview.expectedDurationHours)) *
+                    100
+                );
+                const equivalentScouts = p.cyclesCount / 4;
+                const travelHoursSaved = Math.max(
+                  0,
+                  (equivalentScouts - 1) * activeBiome.travelHoursRoundTrip
+                );
+
                 return (
                   <button
                     key={p.id}
                     onClick={() => setProvisionTierId(p.id)}
-                    className={`text-left rounded-lg border p-2.5 space-y-1 cursor-pointer transition-colors ${
+                    className={`text-left rounded-lg border p-2.5 space-y-1.5 cursor-pointer transition-colors ${
                       active
                         ? 'border-amber-500 bg-[#1B160D]'
                         : 'border-slate-400/20 bg-[#181C24] hover:border-amber-500/40'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-[#F3EFE6]">{p.name}</span>
-                      <span className="font-mono text-[11px] text-amber-300">
-                        {p.durationHours}h · {p.cyclesCount} cyc
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-semibold text-[#F3EFE6] truncate">{p.name}</span>
+                      <span className="font-mono text-[11px] text-amber-300 shrink-0">
+                        {tierPreview.totalGoldCost.toLocaleString()}g
                       </span>
                     </div>
-                    <p className="text-[10px] text-stone-400 leading-snug">{p.description}</p>
+
+                    <div className="flex items-center justify-between text-[10px] font-mono">
+                      <span className="text-sky-300">
+                        {tierPreview.travelHoursRoundTrip}h trv + {p.durationHours}h site ={' '}
+                        {tierPreview.expectedDurationHours}h
+                      </span>
+                      <span className="text-emerald-300">{p.cyclesCount} cyc</span>
+                    </div>
+
+                    {/* Travel vs On-Site Share Bar */}
+                    <div className="h-1.5 rounded-full bg-[#0B0D11] overflow-hidden flex">
+                      <div
+                        className="h-full bg-sky-500/80"
+                        style={{ width: `${trvPct}%` }}
+                        title="Round-trip travel (0 loot)"
+                      />
+                      <div
+                        className="h-full bg-amber-400"
+                        style={{ width: `${Math.max(0, 100 - trvPct)}%` }}
+                        title="On-site hunt/mine cycles"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between text-[10px] font-mono">
+                      <span
+                        className={
+                          supplyRatio > 1.2 ? 'text-amber-300' : 'text-stone-300'
+                        }
+                      >
+                        Supply/Drop: {supplyRatio.toFixed(2)}×
+                      </span>
+                      <span className="text-stone-400">
+                        {travelHoursSaved > 0
+                          ? `Saves ${travelHoursSaved}h travel`
+                          : p.canReachBosses
+                          ? 'Bosses Open'
+                          : 'No Bosses'}
+                      </span>
+                    </div>
                   </button>
                 );
               })}
@@ -639,208 +985,356 @@ export function ExpeditionCommandCenter() {
                   className="accent-amber-500 w-4 h-4"
                 />
                 <div>
-                  <div className="font-semibold text-[#F3EFE6]">
-                    Pack {activeBiome.hazard.consumableName}
+                  <div className="font-semibold text-[#F3EFE6] flex items-center gap-1.5">
+                    <HazardWarningIconSvg variant="hazard" className="w-4 h-4" />
+                    <span>Pack {activeBiome.hazard.consumableName}</span>
                   </div>
                   <div className="text-[11px] text-stone-400">
-                    Mitigates {activeBiome.hazard.name} (-{activeBiome.hazard.unmitigatedFailurePenaltyPct}% Fail / -
+                    Mitigates {activeBiome.hazard.name} (-
+                    {activeBiome.hazard.unmitigatedFailurePenaltyPct}% Fail / -
                     {activeBiome.hazard.unmitigatedInjuryPenaltyPct}% Injury risk)
                   </div>
                 </div>
               </div>
               <span className="font-mono text-amber-300 font-semibold">
                 {withHazardSupplies
-                  ? `+${forecast.hazardSupplyGold || Math.round(activeBiome.hazard.consumableCostGold * 0.9)}g`
+                  ? `+${forecast.hazardSupplyGold.toLocaleString()}g`
                   : '0g (Risky)'}
               </span>
             </label>
           </div>
         </div>
 
-        {/* Right: Live Forecast, Risk Breakdown & Dispatch Buttons */}
-        <div className="lg:col-span-5 rounded-xl border border-slate-400/20 bg-[#181C24] p-4 space-y-3.5 text-xs">
-          <div className="flex items-center justify-between border-b border-slate-400/15 pb-2">
-            <span className="font-mono uppercase tracking-wider text-amber-400 font-semibold">
-              Pre-Departure Tactical Forecast
-            </span>
-            <span className="font-mono text-stone-300">
-              {forecast.expectedDurationHours}h ({forecast.totalCycles} Cycles)
-            </span>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2">
-            <div className="rounded-lg bg-[#0B0D11] p-2.5">
-              <div className="text-[10px] text-stone-400">Failure Risk</div>
+        {/* Right: Side-by-Side Comparison + Travel/Site Timeline + Live Tactical Forecast */}
+        <div className="lg:col-span-5 space-y-3.5 text-xs">
+          {/* Side-by-Side Mode Comparison */}
+          <div className="rounded-xl border border-slate-400/20 bg-[#181C24] p-3.5 space-y-2.5">
+            <div className="text-[10px] font-mono uppercase tracking-wider text-stone-400 flex items-center justify-between">
+              <span>Own Squad vs External Charter Comparison</span>
+              <span className="text-emerald-300">0% Material Cut</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-[11px]">
               <div
-                className={`font-mono text-base font-bold ${
-                  forecast.failureRiskPercent >= 50
-                    ? 'text-rose-400'
-                    : forecast.failureRiskPercent >= 25
-                    ? 'text-amber-300'
-                    : 'text-emerald-300'
+                className={`rounded-lg border p-2.5 space-y-1 ${
+                  dispatchMode === 'own_guild'
+                    ? 'border-amber-500/60 bg-[#1B160D]'
+                    : 'border-slate-400/15 bg-[#0B0D11] opacity-80'
                 }`}
               >
-                {forecast.failureRiskPercent}%
+                <div className="font-semibold text-amber-300 flex items-center justify-between">
+                  <span>Own Guild</span>
+                  <span className="font-mono">
+                    {ownGuildForecast.totalGoldCost.toLocaleString()}g
+                  </span>
+                </div>
+                <div className="font-mono text-[10px] text-stone-300">
+                  Fail {ownGuildForecast.failureRiskPercent}% · Inj {ownGuildForecast.injuryRiskPercent}%
+                </div>
+                <div className="font-mono text-[10px] text-stone-400">
+                  Gear Wear + Crew XP · 100% Loot
+                </div>
               </div>
-            </div>
-            <div className="rounded-lg bg-[#0B0D11] p-2.5">
-              <div className="text-[10px] text-stone-400">Injury Risk</div>
+
               <div
-                className={`font-mono text-base font-bold ${
-                  forecast.injuryRiskPercent >= 45 ? 'text-rose-300' : 'text-sky-300'
+                className={`rounded-lg border p-2.5 space-y-1 ${
+                  dispatchMode === 'external_charter'
+                    ? 'border-purple-400/70 bg-[#191326]'
+                    : 'border-slate-400/15 bg-[#0B0D11] opacity-80'
                 }`}
               >
-                {forecast.injuryRiskPercent}%
-              </div>
-            </div>
-            <div className="rounded-lg bg-[#0B0D11] p-2.5">
-              <div className="text-[10px] text-stone-400">Upfront Cost</div>
-              <div className="font-mono text-base font-bold text-amber-300">
-                {forecast.totalGoldCost.toLocaleString()}g
+                <div className="font-semibold text-purple-300 flex items-center justify-between">
+                  <span className="truncate">{externalForecast.externalGuildName}</span>
+                  <span className="font-mono">
+                    {externalForecast.totalGoldCost.toLocaleString()}g
+                  </span>
+                </div>
+                <div className="font-mono text-[10px] text-emerald-300">
+                  Fail {externalForecast.failureRiskPercent}% · 0% Injury
+                </div>
+                <div className="font-mono text-[10px] text-stone-300">
+                  0 Gear Wear · 100% Loot Kept
+                </div>
               </div>
             </div>
           </div>
 
-          {/* Cost & Stat Breakdown */}
-          <div className="rounded-lg bg-[#0B0D11] p-3 space-y-1.5 text-[11px] font-mono">
-            <div className="flex justify-between text-stone-300">
-              <span>Squad Wages + Provisions + Supplies</span>
-              <span>
-                {forecast.squadWageGold}g + {forecast.provisionGold}g + {forecast.hazardSupplyGold}g
+          {/* Pre-Departure Forecast Card */}
+          <div className="rounded-xl border border-slate-400/20 bg-[#181C24] p-4 space-y-3.5">
+            <div className="flex items-center justify-between border-b border-slate-400/15 pb-2">
+              <span className="font-mono uppercase tracking-wider text-amber-400 font-semibold">
+                {dispatchMode === 'external_charter'
+                  ? 'External Charter Forecast'
+                  : 'Squad Tactical Forecast'}
+              </span>
+              <span className="font-mono text-stone-300">
+                {forecast.expectedDurationHours}h ({forecast.totalCycles} Cycles)
               </span>
             </div>
-            <div className="flex justify-between text-emerald-300">
-              <span>Estimated Haul Value</span>
-              <span>~{forecast.estimatedExpectedValueGold.toLocaleString()}g</span>
-            </div>
-            <div className="pt-1 border-t border-slate-400/10 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-stone-400">
-              <span>Avg Lv: {forecast.combinedStats.avgMemberLevel}</span>
-              <span>Mine: {forecast.combinedStats.miningPower}</span>
-              <span>Atk: {forecast.combinedStats.attackPower}</span>
-              <span>Pen: {forecast.combinedStats.armorPenetration}%</span>
-              <span>Def: {forecast.combinedStats.defense}</span>
-              <span>Yield: +{forecast.combinedStats.gatherYieldPct}%</span>
-            </div>
-          </div>
 
-          {/* Guild + Tools -> Material Quality Harvest Forecast */}
-          <div className="rounded-lg bg-[#0B0D11] border border-emerald-500/20 p-2.5 space-y-1.5">
-            <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
-              <span className="text-emerald-300 font-semibold uppercase tracking-wider">
-                Harvest Purity Odds (Guild + Squad Tools)
-              </span>
-              <span className="text-stone-400 truncate">{forecast.guildToolPuritySummary}</span>
+            {/* Travel Time vs On-Site Hunt Timeline Bar */}
+            <div className="rounded-lg bg-[#0B0D11] border border-slate-400/15 p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between text-[10px] font-mono">
+                <span className="text-sky-300 flex items-center gap-1">
+                  <TravelDistanceIconSvg className="w-3.5 h-3.5" />
+                  Travel {forecast.travelHoursRoundTrip}h ({forecast.travelHoursRoundTrip / 2}h each way · 0 loot)
+                </span>
+                <span className="text-amber-300">
+                  On-Site {forecast.onSiteDurationHours}h ({forecast.totalCycles} cyc)
+                </span>
+              </div>
+              <div className="h-2.5 rounded-full bg-[#181C24] overflow-hidden flex">
+                <div
+                  className="h-full bg-sky-500/80"
+                  style={{ width: `${Math.round(travelPct / 2)}%` }}
+                  title="Outbound travel"
+                />
+                <div
+                  className="h-full bg-gradient-to-r from-amber-500 to-emerald-400"
+                  style={{ width: `${onSitePct}%` }}
+                  title="On-site hunt & mining cycles"
+                />
+                <div
+                  className="h-full bg-sky-500/80"
+                  style={{ width: `${Math.max(0, 100 - Math.round(travelPct / 2) - onSitePct)}%` }}
+                  title="Return travel"
+                />
+              </div>
             </div>
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-1">
-              {ALL_PURITY_IDS.map((pId) => {
-                const spec = PURITY_GRADE_SPECS[pId];
-                return (
-                  <div
-                    key={pId}
-                    className={`rounded border px-1.5 py-1 text-center font-mono ${spec.badgeClass}`}
-                  >
-                    <div className="text-[9px] truncate">{spec.shortLabel}</div>
-                    <div className="text-[11px] font-bold">
-                      {forecast.expectedPurityOdds[pId]}%
-                    </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-lg bg-[#0B0D11] p-2.5">
+                <div className="text-[10px] text-stone-400">Failure Risk</div>
+                <div
+                  className={`font-mono text-base font-bold ${
+                    forecast.failureRiskPercent >= 50
+                      ? 'text-rose-400'
+                      : forecast.failureRiskPercent >= 25
+                      ? 'text-amber-300'
+                      : 'text-emerald-300'
+                  }`}
+                >
+                  {forecast.failureRiskPercent}%
+                </div>
+              </div>
+              <div className="rounded-lg bg-[#0B0D11] p-2.5">
+                <div className="text-[10px] text-stone-400">Crew Injury</div>
+                <div
+                  className={`font-mono text-base font-bold ${
+                    forecast.injuryRiskPercent === 0
+                      ? 'text-emerald-300'
+                      : forecast.injuryRiskPercent >= 45
+                      ? 'text-rose-300'
+                      : 'text-sky-300'
+                  }`}
+                >
+                  {forecast.injuryRiskPercent}%
+                </div>
+              </div>
+              <div className="rounded-lg bg-[#0B0D11] p-2.5">
+                <div className="text-[10px] text-stone-400">Upfront Cost</div>
+                <div className="font-mono text-base font-bold text-amber-300">
+                  {forecast.totalGoldCost.toLocaleString()}g
+                </div>
+              </div>
+            </div>
+
+            {/* Cost & Stat Breakdown */}
+            <div className="rounded-lg bg-[#0B0D11] p-3 space-y-1.5 text-[11px] font-mono">
+              {dispatchMode === 'own_guild' ? (
+                <>
+                  <div className="flex justify-between text-stone-300">
+                    <span>Travel Logistics + Provisions</span>
+                    <span>
+                      {forecast.travelLogisticsGold.toLocaleString()}g +{' '}
+                      {forecast.provisionGold.toLocaleString()}g
+                    </span>
                   </div>
-                );
-              })}
+                  <div className="flex justify-between text-stone-400">
+                    <span>Wages + Hazard Counter-Supplies</span>
+                    <span>
+                      {forecast.squadWageGold.toLocaleString()}g +{' '}
+                      {forecast.hazardSupplyGold.toLocaleString()}g
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex justify-between text-stone-300">
+                    <span>
+                      Charter ({forecast.charterMultiplier.toFixed(2)}× of{' '}
+                      {forecast.ownGuildEquivalentGold.toLocaleString()}g base)
+                    </span>
+                    <span>{forecast.charterRawGold.toLocaleString()}g</span>
+                  </div>
+                  <div className="flex justify-between text-purple-300">
+                    <span>
+                      Standing Discount (-{forecast.standingDiscountPct}% · Rep{' '}
+                      {selectedCharterStanding})
+                    </span>
+                    <span>-{forecast.charterDiscountGold.toLocaleString()}g</span>
+                  </div>
+                </>
+              )}
+              <div className="flex justify-between text-emerald-300">
+                <span>Estimated Haul Value (100% Kept)</span>
+                <span>~{forecast.estimatedExpectedValueGold.toLocaleString()}g</span>
+              </div>
+              <div className="pt-1 border-t border-slate-400/10 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-stone-400">
+                <span>Avg Lv: {forecast.combinedStats.avgMemberLevel}</span>
+                <span>Mine: {forecast.combinedStats.miningPower}</span>
+                <span>Atk: {forecast.combinedStats.attackPower}</span>
+                <span>Pen: {forecast.combinedStats.armorPenetration}%</span>
+                <span>Def: {forecast.combinedStats.defense}</span>
+                <span>Yield: +{forecast.combinedStats.gatherYieldPct}%</span>
+              </div>
             </div>
-          </div>
 
-          {/* Risk Factor Pills */}
-          <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
-            {forecast.levelDeficitPenaltyPct > 0 && (
-              <span className="px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-300">
-                Level Deficit +{forecast.levelDeficitPenaltyPct}% Risk
-              </span>
-            )}
-            {forecast.gearDeficitPenaltyPct > 0 && (
-              <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300">
-                Gear Deficit +{forecast.gearDeficitPenaltyPct}% Risk
-              </span>
-            )}
-            {forecast.unmitigatedHazardPenaltyPct > 0 && (
-              <span className="px-2 py-0.5 rounded bg-orange-500/15 border border-orange-500/35 text-orange-300">
-                Unmitigated Hazard +{forecast.unmitigatedHazardPenaltyPct}% Risk
-              </span>
-            )}
-            {forecast.underStaffedPenaltyPct > 0 && (
-              <span className="px-2 py-0.5 rounded bg-rose-500/10 border border-rose-500/30 text-rose-200">
-                Under-Staffed +{forecast.underStaffedPenaltyPct}% Risk
-              </span>
-            )}
-            {forecast.vanguardProtectionBonusPct > 0 && (
-              <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300">
-                Vanguard Cover -{forecast.vanguardProtectionBonusPct}% Injury
-              </span>
-            )}
-          </div>
-
-          {forecast.unmetThresholds.length > 0 && (
-            <div className="rounded-lg border border-amber-500/40 bg-[#1B160D] p-2.5 text-[11px] text-amber-200">
-              <strong className="text-amber-400">Unmet Biome Thresholds:</strong>{' '}
-              {forecast.unmetThresholds.join(' · ')}
+            {/* Guild + Tools -> Material Quality Harvest Forecast */}
+            <div className="rounded-lg bg-[#0B0D11] border border-emerald-500/20 p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+                <span className="text-emerald-300 font-semibold uppercase tracking-wider">
+                  Harvest Purity Odds
+                </span>
+                <span className="text-stone-400 truncate">{forecast.guildToolPuritySummary}</span>
+              </div>
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1">
+                {ALL_PURITY_IDS.map((pId) => {
+                  const spec = PURITY_GRADE_SPECS[pId];
+                  return (
+                    <div
+                      key={pId}
+                      className={`rounded border px-1.5 py-1 text-center font-mono ${spec.badgeClass}`}
+                    >
+                      <div className="text-[9px] truncate">{spec.shortLabel}</div>
+                      <div className="text-[11px] font-bold">
+                        {forecast.expectedPurityOdds[pId]}%
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          )}
 
-          {forecast.economicWarning && (
-            <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 flex items-start gap-2 text-rose-200 text-[11px]">
-              <Coins className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
-              <span>{forecast.economicWarning}</span>
+            {/* Risk Factor Pills */}
+            <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
+              {dispatchMode === 'external_charter' && (
+                <span className="px-2 py-0.5 rounded bg-purple-500/15 border border-purple-500/35 text-purple-200">
+                  0% Injury · 0 Gear Wear · 100% Loot
+                </span>
+              )}
+              {forecast.levelDeficitPenaltyPct > 0 && (
+                <span className="px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-300">
+                  Level Deficit +{forecast.levelDeficitPenaltyPct}% Risk
+                </span>
+              )}
+              {forecast.gearDeficitPenaltyPct > 0 && (
+                <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300">
+                  Gear Deficit +{forecast.gearDeficitPenaltyPct}% Risk
+                </span>
+              )}
+              {forecast.unmitigatedHazardPenaltyPct > 0 && (
+                <span className="px-2 py-0.5 rounded bg-orange-500/15 border border-orange-500/35 text-orange-300">
+                  Unmitigated Hazard +{forecast.unmitigatedHazardPenaltyPct}% Risk
+                </span>
+              )}
+              {forecast.underStaffedPenaltyPct > 0 && (
+                <span className="px-2 py-0.5 rounded bg-rose-500/10 border border-rose-500/30 text-rose-200">
+                  Under-Staffed +{forecast.underStaffedPenaltyPct}% Risk
+                </span>
+              )}
+              {forecast.vanguardProtectionBonusPct > 0 && (
+                <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300">
+                  {dispatchMode === 'external_charter'
+                    ? `Charter Guard -${forecast.vanguardProtectionBonusPct}% Fail`
+                    : `Vanguard Cover -${forecast.vanguardProtectionBonusPct}% Injury`}
+                </span>
+              )}
             </div>
-          )}
 
-          {!hasSquad && (
-            <div className="rounded-lg border border-slate-400/20 bg-[#0B0D11] p-2.5 text-stone-400 flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-400" />
-              <span>Select at least 1 uninjured available crew member on the left.</span>
+            {forecast.unmetThresholds.length > 0 && (
+              <div className="rounded-lg border border-amber-500/40 bg-[#1B160D] p-2.5 text-[11px] text-amber-200">
+                <strong className="text-amber-400">Unmet Biome Thresholds:</strong>{' '}
+                {forecast.unmetThresholds.join(' · ')}
+              </div>
+            )}
+
+            {forecast.economicWarning && (
+              <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 flex items-start gap-2 text-rose-200 text-[11px]">
+                <Coins className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+                <span>{forecast.economicWarning}</span>
+              </div>
+            )}
+
+            {dispatchMode === 'own_guild' && !hasSquad && (
+              <div className="rounded-lg border border-slate-400/20 bg-[#0B0D11] p-2.5 text-stone-400 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-400" />
+                <span>Select at least 1 uninjured available crew member or charter an External Guild.</span>
+              </div>
+            )}
+
+            {!canAfford && (
+              <div className="rounded-lg border border-rose-500/35 bg-rose-500/10 p-2.5 text-rose-200 font-mono text-[11px]">
+                Insufficient treasury: need {forecast.totalGoldCost.toLocaleString()}g (have{' '}
+                {state.gold.toLocaleString()}g).
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+              <button
+                disabled={!canDispatch}
+                onClick={() => {
+                  dispatch({
+                    type: 'DISPATCH_SQUAD_EXPEDITION',
+                    biomeId: activeBiome.id,
+                    workerIds:
+                      dispatchMode === 'external_charter' ? [] : activeSquad.map((w) => w.id),
+                    focus: effectiveFocus,
+                    dispatchMode,
+                    externalGuildId:
+                      dispatchMode === 'external_charter' ? externalGuildId : undefined,
+                    provisionTierId,
+                    withHazardSupplies,
+                    totalGoldCost: forecast.totalGoldCost,
+                    durationHours: forecast.expectedDurationHours,
+                    resolveImmediately: true,
+                  });
+                  setSelectedReportId(null);
+                }}
+                className={`py-2.5 px-3 rounded-lg disabled:opacity-40 font-semibold cursor-pointer transition-colors ${
+                  dispatchMode === 'external_charter'
+                    ? 'bg-purple-500 hover:bg-purple-400 text-[#0B0D11]'
+                    : 'bg-amber-500 hover:bg-amber-400 text-[#0B0D11]'
+                }`}
+              >
+                {dispatchMode === 'external_charter' ? 'Charter & Settle' : 'Run & Settle Now'} (
+                {forecast.totalGoldCost.toLocaleString()}g)
+              </button>
+
+              <button
+                disabled={!canDispatch || !hasConcurrentSlot}
+                onClick={() => {
+                  dispatch({
+                    type: 'DISPATCH_SQUAD_EXPEDITION',
+                    biomeId: activeBiome.id,
+                    workerIds:
+                      dispatchMode === 'external_charter' ? [] : activeSquad.map((w) => w.id),
+                    focus: effectiveFocus,
+                    dispatchMode,
+                    externalGuildId:
+                      dispatchMode === 'external_charter' ? externalGuildId : undefined,
+                    provisionTierId,
+                    withHazardSupplies,
+                    totalGoldCost: forecast.totalGoldCost,
+                    durationHours: forecast.expectedDurationHours,
+                    resolveImmediately: false,
+                  });
+                }}
+                className="py-2.5 px-3 rounded-lg bg-[#0B0D11] border border-sky-500/40 hover:bg-sky-500/15 disabled:opacity-40 text-sky-300 font-semibold cursor-pointer transition-colors"
+              >
+                Dispatch Concurrent ({state.activeExpeditions.length}/
+                {guildProgress.maxConcurrentExpeditions})
+              </button>
             </div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-            <button
-              disabled={!hasSquad || !canAfford}
-              onClick={() => {
-                dispatch({
-                  type: 'DISPATCH_SQUAD_EXPEDITION',
-                  biomeId: activeBiome.id,
-                  workerIds: activeSquad.map((w) => w.id),
-                  focus: effectiveFocus,
-                  provisionTierId,
-                  withHazardSupplies,
-                  totalGoldCost: forecast.totalGoldCost,
-                  durationHours: forecast.expectedDurationHours,
-                  resolveImmediately: true,
-                });
-                setSelectedReportId(null);
-              }}
-              className="py-2.5 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-[#0B0D11] font-semibold cursor-pointer transition-colors"
-            >
-              Run &amp; Settle Now ({forecast.totalGoldCost}g)
-            </button>
-
-            <button
-              disabled={!hasSquad || !canAfford || !hasConcurrentSlot}
-              onClick={() => {
-                dispatch({
-                  type: 'DISPATCH_SQUAD_EXPEDITION',
-                  biomeId: activeBiome.id,
-                  workerIds: activeSquad.map((w) => w.id),
-                  focus: effectiveFocus,
-                  provisionTierId,
-                  withHazardSupplies,
-                  totalGoldCost: forecast.totalGoldCost,
-                  durationHours: forecast.expectedDurationHours,
-                  resolveImmediately: false,
-                });
-              }}
-              className="py-2.5 px-3 rounded-lg bg-[#0B0D11] border border-sky-500/40 hover:bg-sky-500/15 disabled:opacity-40 text-sky-300 font-semibold cursor-pointer transition-colors"
-            >
-              Dispatch Concurrent ({state.activeExpeditions.length}/
-              {guildProgress.maxConcurrentExpeditions})
-            </button>
           </div>
         </div>
       </div>
@@ -850,7 +1344,9 @@ export function ExpeditionCommandCenter() {
         <div className="rounded-xl border border-amber-500/30 bg-[#0B0D11] p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-400/15">
             <div className="flex items-center gap-2.5">
-              {activeReport.outcomeTier === 'critical_failure' ? (
+              {activeReport.dispatchMode === 'external_charter' && activeReport.externalGuildId ? (
+                <GuildCrestSvg guildId={activeReport.externalGuildId} className="w-7 h-7" />
+              ) : activeReport.outcomeTier === 'critical_failure' ? (
                 <Skull className="w-5 h-5 text-rose-400" />
               ) : activeReport.outcomeTier === 'triumphant' ? (
                 <Award className="w-5 h-5 text-emerald-400" />
@@ -858,10 +1354,16 @@ export function ExpeditionCommandCenter() {
                 <ScrollText className="w-5 h-5 text-amber-400" />
               )}
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="font-display text-lg font-bold text-[#F3EFE6]">
                     {activeReport.biomeName} (Tier {activeReport.tier})
                   </span>
+                  {activeReport.dispatchMode === 'external_charter' &&
+                    activeReport.externalGuildName && (
+                      <span className="px-2 py-0.5 rounded border border-purple-500/40 bg-purple-500/15 text-[10px] font-mono text-purple-200">
+                        Charter: {activeReport.externalGuildName}
+                      </span>
+                    )}
                   <span
                     className={`px-2 py-0.5 rounded border text-[10px] font-mono uppercase ${outcomeStyle(
                       activeReport.outcomeTier
@@ -873,27 +1375,38 @@ export function ExpeditionCommandCenter() {
                 <div className="text-[11px] font-mono text-stone-400">
                   Day {activeReport.day} · {activeReport.focus} · {activeReport.provisionName} ·{' '}
                   {activeReport.cyclesCompleted}/{activeReport.totalPlannedCycles} Cycles (
-                  {activeReport.durationHoursSpent}h)
+                  {activeReport.travelHoursRoundTrip !== undefined
+                    ? `${activeReport.travelHoursRoundTrip}h travel + ${activeReport.onSiteDurationHours ?? 0}h site`
+                    : `${activeReport.durationHoursSpent}h`}
+                  )
                 </div>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
               <span className="text-stone-300">
-                Spent: <strong className="text-rose-300">{activeReport.totalGoldSpent}g</strong>
+                Spent:{' '}
+                <strong className="text-rose-300">
+                  {activeReport.totalGoldSpent.toLocaleString()}g
+                </strong>
               </span>
               <span className="text-stone-300">
                 Haul Value:{' '}
                 <strong className="text-emerald-300">
-                  ~{activeReport.estimatedLootValueGold}g
+                  ~{activeReport.estimatedLootValueGold.toLocaleString()}g
                 </strong>
               </span>
               <span
                 className={
-                  activeReport.netProfitGold >= 0 ? 'text-emerald-300 font-bold' : 'text-rose-300 font-bold'
+                  activeReport.netProfitGold >= 0
+                    ? 'text-emerald-300 font-bold'
+                    : 'text-rose-300 font-bold'
                 }
               >
-                Net: {activeReport.netProfitGold >= 0 ? `+${activeReport.netProfitGold}g` : `${activeReport.netProfitGold}g`}
+                Net:{' '}
+                {activeReport.netProfitGold >= 0
+                  ? `+${activeReport.netProfitGold.toLocaleString()}g`
+                  : `${activeReport.netProfitGold.toLocaleString()}g`}
               </span>
             </div>
           </div>
@@ -905,12 +1418,20 @@ export function ExpeditionCommandCenter() {
             <span className="px-2.5 py-1 rounded bg-[#181C24] text-amber-300">
               +{activeReport.guildXpGained} Guild XP
             </span>
-            <span className="px-2.5 py-1 rounded bg-[#181C24] text-sky-300">
-              +{activeReport.workerXpGained} Squad XP
-            </span>
-            <span className="px-2.5 py-1 rounded bg-[#181C24] text-stone-300">
-              -{activeReport.durabilityLost} Gear Durability
-            </span>
+            {activeReport.dispatchMode === 'external_charter' ? (
+              <span className="px-2.5 py-1 rounded bg-purple-500/15 border border-purple-500/35 text-purple-200">
+                0% Injury · 0 Gear Wear · 100% Loot Kept
+              </span>
+            ) : (
+              <>
+                <span className="px-2.5 py-1 rounded bg-[#181C24] text-sky-300">
+                  +{activeReport.workerXpGained} Squad XP
+                </span>
+                <span className="px-2.5 py-1 rounded bg-[#181C24] text-stone-300">
+                  -{activeReport.durabilityLost} Gear Durability
+                </span>
+              </>
+            )}
             {activeReport.leveledUpWorkerNames.length > 0 && (
               <span className="px-2.5 py-1 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300">
                 Level Up: {activeReport.leveledUpWorkerNames.join(', ')}!
@@ -918,7 +1439,10 @@ export function ExpeditionCommandCenter() {
             )}
             {activeReport.injuredWorkers.length > 0 && (
               <span className="px-2.5 py-1 rounded bg-rose-500/15 border border-rose-500/35 text-rose-300">
-                Injured: {activeReport.injuredWorkers.map((i) => `${i.workerName} (${i.daysLeft}d)`).join(', ')}
+                Injured:{' '}
+                {activeReport.injuredWorkers
+                  .map((i) => `${i.workerName} (${i.daysLeft}d)`)
+                  .join(', ')}
               </span>
             )}
           </div>
@@ -929,7 +1453,7 @@ export function ExpeditionCommandCenter() {
               {activeReport.totalLoot.length > 0 && (
                 <div className="space-y-1.5">
                   <div className="text-[11px] font-mono uppercase text-emerald-300 flex items-center gap-1.5">
-                    <Package className="w-3.5 h-3.5" /> Recovered Materials Deposited to Silo
+                    <Package className="w-3.5 h-3.5" /> Recovered Materials Deposited to Silo (100% Kept)
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {activeReport.totalLoot.map((item, idx) => (
